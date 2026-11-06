@@ -20,6 +20,7 @@ This repository type owns public API surface, package compatibility, semantic ve
 - `@0disoft/laqu/events`
 - `@0disoft/laqu/theme`
 - `@0disoft/laqu/width`
+- `@0disoft/laqu/testing`
 
 The package root exports `LaquOutputError` and `LaquOutputErrorCode` so callers can distinguish
 status-output delivery failure from application task failure.
@@ -149,6 +150,35 @@ task records without direct progress fall back to the aggregate. The viewer vali
 finite numbers and hierarchy, bounds lines/state, and sanitizes literal output. A final summary is
 authoritative after terminal retention; missing summaries label retained counts as incomplete.
 This CLI introduces no new library import path and requires no runtime dependencies.
+
+## Testing Utilities
+
+The additive `/testing` export provides `createTestProgress`, `createTestStream`, `createTestClock`,
+`parseEvents`, `assertTaskEvent` and `assertSummaryEvent`, plus `TestProgress`, `TestProgressOptions`,
+`TestStream`, `TestStreamOptions`, `TestClock` and `TaskEventExpectation` types. It uses only Node
+built-ins; assertions throw standard Node assertion errors. Root imports do not load testing code.
+
+`createTestProgress(options?)` returns a real `runtime`, private `stdout`/`stderr`, a manual `clock`,
+`events()`, `flush()` and `close()`. Options select `ndjson` (default), `plain` or `live` mode, stream
+dimensions/byte cap, a clock, and runtime timing/retention/theme/row settings. Harness flush drains
+pending output then samples current measurements; close delegates to normal runtime cleanup.
+Events are available only in NDJSON mode. No global clock/stream mutations, process handlers,
+update checks or external CI writes occur. Application code must use the injected runtime/streams.
+
+Test streams capture bounded raw strings, expose snapshot `chunks`, `text()`, `byteLength`, `clear()`,
+resize events, block/drain backpressure, error injection and listener counts. Default capacity is
+1 MiB per stream; overflow throws, and runtime output errors remain observable. This is a fake TTY
+stream, not a terminal screen emulator. Errors emitted with no listener follow EventEmitter rules.
+Clocks start monotonic time at zero and wall time at the supplied value (default zero); advance
+accepts finite non-negative deltas and does not execute timers. Measurement injection is internal;
+the production runtime options and clocks stay unchanged. Event timestamps use snapshot time.
+
+The parser validates known v1 event fields, handles legacy direct-progress fallback, ignores
+unknown additive fields, and preserves numeric/text values without applying viewer UI field/depth
+limits. Lines are limited to 1 MiB. Task assertions require id/title, reject ambiguous titles and
+inspect latest state rather than historical matches; progress/timing expectations are partial.
+Summary assertions inspect the last summary and selected counts. These are additive minor APIs;
+the package adds only the testing export metadata, preserving all existing imports and schema v1.
 
 ## Compatibility Contract
 

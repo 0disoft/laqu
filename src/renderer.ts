@@ -206,7 +206,7 @@ export class JsonEventRenderer implements Renderer {
         continue;
       }
       this.#seenTaskStates.set(task.id, state);
-      events.push(taskEvent(task));
+      events.push(taskEvent(task, snapshot.createdAt));
     }
 
     return events.length === 0 ? { kind: "none" } : { kind: "json", events };

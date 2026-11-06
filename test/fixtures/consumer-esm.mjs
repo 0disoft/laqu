@@ -8,6 +8,38 @@ import { createLaqu, formatBytes, LaquOutputError, LaquProcessError } from "@0di
 import { LAQU_EVENT_SCHEMA_VERSION } from "@0disoft/laqu/events";
 import { compileTheme } from "@0disoft/laqu/theme";
 import { displayWidth } from "@0disoft/laqu/width";
+import {
+  assertSummaryEvent,
+  assertTaskEvent,
+  createTestClock,
+  createTestProgress,
+  createTestStream,
+  parseEvents,
+} from "@0disoft/laqu/testing";
+
+const testClock = createTestClock(1_000);
+const harness = createTestProgress({ timing: true, clock: testClock });
+const measured = harness.runtime.createTask("installed testing", { total: 10 });
+testClock.advance(1_000);
+measured.advance(2);
+await harness.flush();
+assert.equal(
+  assertTaskEvent(harness.events(), {
+    title: "installed testing",
+    status: "running",
+    timing: { elapsedMs: 1_000, ratePerSecond: 2 },
+  }).createdAt,
+  2_000,
+);
+measured.succeed();
+await harness.close();
+assertSummaryEvent(parseEvents(harness.stderr.text()), { total: 1, succeeded: 1 });
+assert.equal(harness.stdout.text(), "");
+const testStream = createTestStream({ isTTY: true });
+testStream.resize(100, 30);
+assert.equal(testStream.columns, 100);
+assert.equal(testStream.write("test capture"), true);
+assert.equal(testStream.text(), "test capture");
 
 if (typeof createLaqu !== "function") {
   throw new TypeError("createLaqu export is not callable");

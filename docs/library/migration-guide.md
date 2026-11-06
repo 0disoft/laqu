@@ -5,6 +5,13 @@
 
 ## Unreleased Additions
 
+The optional `@0disoft/laqu/testing` entrypoint supplies private streams, a manual clock and event
+assertions for consumer tests. Existing imports and production options do not change. Inject its
+runtime/streams into application code; global process output is not intercepted. Clock advance
+changes measurements without running timers. Await harness flush before task assertions and close
+before summary assertions; use task ids when titles repeat. Prefer state assertions to live ANSI
+snapshots, which intentionally depend on terminal dimensions and renderer details.
+
 `workflow()` optionally runs declarative steps using existing task renderers/events. Existing manual
 and scoped task usage needs no migration. Use sequential execution for dependent context writes;
 parallel callbacks share context without synchronization. Retries are opt-in and must be safe to

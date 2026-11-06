@@ -52,6 +52,10 @@
     "./width": {
       "types": "./dist/width-entry.d.ts",
       "import": "./dist/width-entry.js"
+    },
+    "./testing": {
+      "types": "./dist/testing-entry.d.ts",
+      "import": "./dist/testing-entry.js"
     }
   },
   "publishConfig": {

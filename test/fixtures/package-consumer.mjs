@@ -106,6 +106,15 @@ try {
     !workflow.stderr.includes("Compile")
   )
     throw new Error("workflow example must run ordered steps and keep caller stdout clean");
+  const testing = runExample("testing.mjs");
+  if (
+    !JSON.parse(testing.stdout).tested ||
+    JSON.parse(testing.stdout).rate !== 2 ||
+    testing.stderr !== ""
+  )
+    throw new Error(
+      "testing example must verify deterministic captured output without process stderr",
+    );
   const wrapped = JSON.parse(runExample("iterable-stream.mjs").stdout);
   if (wrapped.copied !== "hello world" || wrapped.results?.length !== 3) {
     throw new Error("iterable/stream example must preserve caller results");
@@ -196,7 +205,7 @@ try {
       entryCount: packageRecord.entryCount,
       installedConsumer: true,
       strictTypes: true,
-      examplesExecuted: 10,
+      examplesExecuted: 11,
       viewerCli: true,
     })}\n`,
   );

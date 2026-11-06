@@ -127,6 +127,7 @@ same decision.
 - [`examples/clean-stdout.mjs`](examples/clean-stdout.mjs): progress on stderr with a JSON result on stdout
 - [`examples/ndjson-events.mjs`](examples/ndjson-events.mjs): versioned NDJSON task and summary events
 - [`examples/workflow.mjs`](examples/workflow.mjs): ordered steps with shared context and skip reasons
+- [`examples/testing.mjs`](examples/testing.mjs): deterministic timing and event assertions without a terminal
 
 Run an example after installing dependencies:
 
@@ -403,6 +404,60 @@ Fatal process events do not wait for application work to finish. The runtime can
 tasks, makes a best-effort terminal cleanup for up to 250 milliseconds, and then re-delivers the
 original signal or exception.
 
+## Testing CLIs
+
+Use the optional testing entrypoint with Node's test runner, Vitest, or any runner that handles
+standard assertion errors:
+
+```ts
+import { assertSummaryEvent, assertTaskEvent, createTestProgress } from "@0disoft/laqu/testing";
+
+const harness = createTestProgress({ timing: true });
+try {
+  const task = harness.runtime.createTask("Download", { total: 10 });
+  harness.clock.advance(1_000);
+  task.advance(2);
+  await harness.flush();
+  assertTaskEvent(harness.events(), {
+    title: "Download",
+    status: "running",
+    ownProgress: { current: 2 },
+    timing: { elapsedMs: 1_000, ratePerSecond: 2, etaMs: 4_000 },
+  });
+  task.succeed();
+  await harness.close();
+  assertSummaryEvent(harness.events(), { total: 1, succeeded: 1, failed: 0 });
+} finally {
+  await harness.close();
+}
+```
+
+The harness creates a real runtime with private captured streams and a manual measurement clock.
+Default `mode: "ndjson"` enables `events()`; await harness `flush()` before task assertions and
+`close()` before summary assertions. `assertTaskEvent()` checks the latest state for the selected
+task, with partial progress/timing expectations. Duplicate titles require selection by `id`.
+`assertSummaryEvent()` checks selected counts in the final summary; both return the matched event.
+
+Choose `mode: "plain"` for stable text assertions, or `mode: "live"` with `columns`/`rows` to exercise
+real live rendering on a fake TTY. `stderr.text()` returns raw captured writes (including live ANSI
+redraw sequences), rather than an emulated terminal screen. `stderr.resize(width, height)` emits
+resize; `block()`/`drain()` simulate backpressure, and `fail(error)` simulates a stream error.
+Standalone `createTestStream()` provides the same stream for an application's own injected output.
+
+`createTestClock(initialTimeMs?)` supplies a reusable measurement clock. `clock.advance(ms)` changes
+event timestamps and progress timing only; it does not execute application timers, promises or
+runtime redraw timers. Use explicit harness `flush()` to sample a new time. Separate harnesses
+do not patch global clocks, redirect `process.stdout`/`stderr`, install process handlers, check for
+updates or write CI summary files. Capture application data through the supplied `stdout` or your
+own injected stream; writes directly to `process.stdout` are outside this harness.
+
+Each captured stream retains at most `maxBytes` UTF-8 bytes (default 1 MiB); overflow is observable
+rather than silently truncated. `clear()` releases captured bytes without resetting runtime state.
+`parseEvents(text)` also parses complete v1 NDJSON captures, accepting CRLF/blank lines, validating
+known fields and ignoring additive fields, with a 1 MiB per-line limit and line-numbered errors.
+These utilities are exported only from `/testing` and add no runtime dependencies or test-runner
+requirement to the normal root import.
+
 ## Public Imports
 
 The root import exposes the stable runtime API and common helpers:
@@ -417,6 +472,7 @@ Focused subpath exports are available for narrower consumers:
 import { LAQU_EVENT_SCHEMA_VERSION } from "@0disoft/laqu/events";
 import { compileTheme } from "@0disoft/laqu/theme";
 import { displayWidth } from "@0disoft/laqu/width";
+import { createTestProgress } from "@0disoft/laqu/testing";
 ```
 
 ## Output Contract

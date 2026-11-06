@@ -53,6 +53,14 @@ export function createLaqu(options: RuntimeOptions = {}): ProgressRuntime {
 }
 
 export function createProgressRuntime(options: RuntimeOptions = {}): ProgressRuntime {
+  return createRuntime(options);
+}
+
+/** Internal injection point used by the isolated testing entrypoint. */
+export function createRuntime(
+  options: RuntimeOptions,
+  clock?: { readonly now: () => number; readonly monotonicNow: () => number },
+): ProgressRuntime {
   assertRuntimeOptions(options);
   const timing = timingColumns(options.timing);
   const stderr = options.statusStream ?? options.stderr ?? process.stderr;
@@ -78,6 +86,7 @@ export function createProgressRuntime(options: RuntimeOptions = {}): ProgressRun
     maxTerminalTasks: options.retention?.maxTerminalTasks,
     recordOutput: !decision.live && policy !== "silent" && policy !== "never",
     trackTiming: timing.length > 0,
+    ...(clock === undefined ? {} : { now: () => clock.monotonicNow(), wallNow: () => clock.now() }),
   });
   const statusStreamLease = acquireStatusStreamLease(stderr);
   if (statusStreamLease === undefined) {

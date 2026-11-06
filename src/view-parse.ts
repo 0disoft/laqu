@@ -53,7 +53,8 @@ export async function* readEventRecords(
   }
 }
 
-export function parseEvent(text: string): LaquEvent {
+export function parseEvent(text: string, viewerLimits = true): LaquEvent {
+  const textLimit = viewerLimits ? 65_536 : Infinity;
   let raw: unknown;
   try {
     raw = JSON.parse(text);
@@ -69,7 +70,11 @@ export function parseEvent(text: string): LaquEvent {
     createdAt: number(event["createdAt"], "createdAt"),
   } as const;
   if (event["type"] === "log")
-    return { ...base, type: "log", message: string(event["message"], "message", 1_048_576) };
+    return {
+      ...base,
+      type: "log",
+      message: string(event["message"], "message", viewerLimits ? 1_048_576 : Infinity),
+    };
   if (event["type"] === "summary") {
     const rawCounts = object(event["tasks"]);
     const tasks = {
@@ -100,7 +105,7 @@ export function parseEvent(text: string): LaquEvent {
   )
     throw new Error("invalid task status");
   const depth = integer(task["depth"], "depth");
-  if (depth > 256) throw new Error("task depth exceeds 256");
+  if (viewerLimits && depth > 256) throw new Error("task depth exceeds 256");
   const progress = aggregate(task["progress"]);
   const ownProgress =
     task["ownProgress"] === undefined
@@ -115,21 +120,29 @@ export function parseEvent(text: string): LaquEvent {
     ...base,
     type: "task",
     task: {
-      id: nonempty(task["id"], "id", 1024),
-      title: string(task["title"], "title"),
+      id: nonempty(task["id"], "id", viewerLimits ? 1024 : Infinity),
+      title: string(task["title"], "title", textLimit),
       status,
       depth,
       progress,
       ownProgress,
       ...(task["parentId"] === undefined
         ? {}
-        : { parentId: nonempty(task["parentId"], "parentId", 1024) }),
-      ...(task["message"] === undefined ? {} : { message: string(task["message"], "message") }),
-      ...(task["detail"] === undefined ? {} : { detail: string(task["detail"], "detail") }),
-      ...(task["unit"] === undefined ? {} : { unit: nonempty(task["unit"], "unit", 256) }),
+        : { parentId: nonempty(task["parentId"], "parentId", viewerLimits ? 1024 : Infinity) }),
+      ...(task["message"] === undefined
+        ? {}
+        : { message: string(task["message"], "message", textLimit) }),
+      ...(task["detail"] === undefined
+        ? {}
+        : { detail: string(task["detail"], "detail", textLimit) }),
+      ...(task["unit"] === undefined
+        ? {}
+        : { unit: nonempty(task["unit"], "unit", viewerLimits ? 256 : Infinity) }),
       ...(byteBase === undefined ? {} : { byteBase }),
       ...(task["timing"] === undefined ? {} : { timing: timing(task["timing"]) }),
-      ...(task["location"] === undefined ? {} : { location: location(task["location"]) }),
+      ...(task["location"] === undefined
+        ? {}
+        : { location: location(task["location"], viewerLimits ? 4096 : Infinity) }),
     },
   };
 }
@@ -205,10 +218,10 @@ function timing(value: unknown): TaskTiming {
   };
 }
 
-function location(value: unknown): TaskLocation {
+function location(value: unknown, maxFileLength: number): TaskLocation {
   const source = object(value);
   const result = {
-    file: nonempty(source["file"], "file", 4096),
+    file: nonempty(source["file"], "file", maxFileLength),
     ...(source["line"] === undefined ? {} : { line: integer(source["line"], "line") }),
     ...(source["column"] === undefined ? {} : { column: integer(source["column"], "column") }),
   };

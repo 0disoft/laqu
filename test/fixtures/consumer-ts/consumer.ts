@@ -33,6 +33,42 @@ import {
 import { LAQU_EVENT_SCHEMA, LAQU_EVENT_SCHEMA_VERSION, type LaquEvent } from "@0disoft/laqu/events";
 import { compileTheme, type CompiledTheme } from "@0disoft/laqu/theme";
 import { displayWidth, tokenizeAnsi, type AnsiToken, type WidthOptions } from "@0disoft/laqu/width";
+import {
+  assertSummaryEvent,
+  assertTaskEvent,
+  createTestClock,
+  createTestProgress,
+  createTestStream,
+  parseEvents,
+  type TestClock,
+  type TestProgress,
+  type TestProgressOptions,
+  type TestStream,
+  type TestStreamOptions,
+  type TaskEventExpectation,
+} from "@0disoft/laqu/testing";
+
+const testClock: TestClock = createTestClock(10_000);
+const testOptions: TestProgressOptions = { clock: testClock, timing: true };
+const harness: TestProgress = createTestProgress(testOptions);
+harness.runtime.createTask("typed test").succeed();
+await harness.close();
+const expectation: TaskEventExpectation = {
+  title: "typed test",
+  status: "succeeded",
+  timing: { elapsedMs: 0 },
+};
+const taskEvent: LaquEvent = assertTaskEvent(harness.events(), expectation);
+const summaryEvent: LaquEvent = assertSummaryEvent(parseEvents(harness.stderr.text()), {
+  succeeded: 1,
+});
+const streamOptions: TestStreamOptions = { isTTY: true, maxBytes: 1024 };
+const testStream: TestStream = createTestStream(streamOptions);
+testStream.resize(120, 30);
+testStream.block();
+testStream.drain();
+void taskEvent;
+void summaryEvent;
 
 const timing: readonly TimingColumn[] = ["eta", "rate", "elapsed"];
 const runtime: ProgressRuntime = createLaqu({

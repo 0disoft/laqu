@@ -22,6 +22,7 @@ Supported imports are:
 - `@0disoft/laqu/events`
 - `@0disoft/laqu/theme`
 - `@0disoft/laqu/width`
+- `@0disoft/laqu/testing`
 
 Deep imports into `dist/` or `src/` are unsupported. TypeScript consumers use declarations emitted
 for the same export map. CommonJS `require()` is not a declared package surface.

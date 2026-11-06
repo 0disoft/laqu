@@ -127,6 +127,7 @@ export class TaskStore {
   readonly #recordOutput: boolean;
   readonly #trackTiming: boolean;
   readonly #now: () => number;
+  readonly #wallNow: () => number;
   #outputRecords: OutputRecord[] = [];
   #outputOverflowed = false;
   readonly #summaryCounts = {
@@ -149,6 +150,7 @@ export class TaskStore {
       readonly recordOutput?: boolean | undefined;
       readonly trackTiming?: boolean;
       readonly now?: () => number;
+      readonly wallNow?: () => number;
     } = {},
   ) {
     this.#maxLogs = validatedMaxRecords(options.maxLogs ?? 1_000, "maxLogs");
@@ -159,6 +161,7 @@ export class TaskStore {
     this.#recordOutput = options.recordOutput ?? false;
     this.#trackTiming = options.trackTiming ?? false;
     this.#now = options.now ?? (() => performance.now());
+    this.#wallNow = options.wallNow ?? (() => Date.now());
   }
 
   createTask(title: string, options: TaskOptions = {}, parentId?: string): string {
@@ -169,7 +172,7 @@ export class TaskStore {
     const weight = validatedWeight(options.weight);
     const id = `task-${this.#nextId}`;
     this.#nextId += 1;
-    const now = Date.now();
+    const now = this.#wallNow();
     const node: TaskNode = {
       location: options.location === undefined ? undefined : { ...options.location },
       unit: options.unit,
@@ -217,7 +220,7 @@ export class TaskStore {
       return;
     }
     const previousStatus = node.status;
-    applyUpdate(node, update);
+    applyUpdate(node, update, this.#wallNow());
     node.timing?.update(node.progress, isTerminalStatus(node.status));
     this.#markChanged(node);
     this.#recordStatusTransition(node.id, previousStatus, node.status);
@@ -229,7 +232,7 @@ export class TaskStore {
       throw new Error(`Unknown task id: ${id}`);
     }
     const previousStatus = node.status;
-    applyUpdate(node, update);
+    applyUpdate(node, update, this.#wallNow());
     node.timing?.update(node.progress, isTerminalStatus(node.status));
     this.#markChanged(node);
     this.#recordStatusTransition(node.id, previousStatus, node.status);
@@ -260,7 +263,7 @@ export class TaskStore {
       this.#nextLogSequence += 1;
       return;
     }
-    const log = { message, createdAt: Date.now(), sequence: this.#nextLogSequence };
+    const log = { message, createdAt: this.#wallNow(), sequence: this.#nextLogSequence };
     this.#nextLogSequence += 1;
     if (this.#logs.length < this.#maxLogs) {
       this.#logs.push(log);
@@ -294,7 +297,7 @@ export class TaskStore {
         : this.#snapshotTasks(),
       logs: this.#snapshotLogs(),
       summary: { ...this.#summaryCounts },
-      createdAt: Date.now(),
+      createdAt: this.#wallNow(),
       ...(incremental ? { removedTaskIds: [...this.#removedTaskIds] } : {}),
       ...(this.#recordOutput
         ? {
@@ -457,7 +460,7 @@ export class TaskStore {
       this.#appendOutput({
         kind: "task",
         task: { ...snapshot, children: [] },
-        createdAt: Date.now(),
+        createdAt: this.#wallNow(),
       });
     }
   }
@@ -854,7 +857,7 @@ function requireSnapshot(snapshots: ReadonlyMap<string, TaskSnapshot>, id: strin
   return snapshot;
 }
 
-function applyUpdate(node: TaskNode, update: TaskNodeUpdate): void {
+function applyUpdate(node: TaskNode, update: TaskNodeUpdate, now: number): void {
   const { title, status, progress, weight } = update;
   const hasMessage = Object.hasOwn(update, "message");
   const hasDetail = Object.hasOwn(update, "detail");
@@ -891,7 +894,7 @@ function applyUpdate(node: TaskNode, update: TaskNodeUpdate): void {
   if (nextWeight !== undefined) {
     node.weight = nextWeight;
   }
-  node.updatedAt = Date.now();
+  node.updatedAt = now;
 }
 
 function assertFiniteNonNegative(value: number, name: string): void {

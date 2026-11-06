@@ -7,6 +7,8 @@ Notable user-facing changes to `@0disoft/laqu` are recorded here. The project fo
 
 ### Added
 
+- Added `@0disoft/laqu/testing` with isolated real-runtime captures, manual measurement clocks,
+  fake TTY/backpressure/error streams, NDJSON parsing and latest-state task/summary assertions.
 - Added declarative `workflow()` steps with typed context, sequential/bounded parallel execution,
   async skip conditions, explicit retries, failure collection and cooperative cancellation.
 - Added `laqu view` for file/stdin NDJSON with live/plain rendering, recorded units/timing/hierarchy,
