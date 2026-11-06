@@ -1,3 +1,5 @@
+import type { Transform } from "node:stream";
+
 export type OutputFormat = "human" | "json" | "ndjson";
 export type StreamCapability = "tty" | "ci" | "pipe" | "dumb";
 export type ChannelRole = "data" | "status" | "log";
@@ -73,7 +75,23 @@ export interface TaskHandle {
   child(title: string, options?: TaskOptions): TaskHandle;
 }
 
+export interface IterateOptions extends Omit<TaskOptions, "completed" | "ratio"> {
+  readonly title?: string;
+}
+
+export interface MeterOptions {
+  readonly objectMode?: boolean;
+  readonly highWaterMark?: number;
+  readonly signal?: AbortSignal;
+  readonly size?: (chunk: unknown) => number;
+}
+
 export interface ProgressRuntime {
+  iterate<T>(
+    source: Iterable<T> | AsyncIterable<T>,
+    options?: IterateOptions,
+  ): AsyncIterableIterator<Awaited<T>>;
+  meter(task: TaskHandle, options?: MeterOptions): Transform;
   task<T>(title: string, callback: (task: TaskHandle) => T | Promise<T>): Promise<Awaited<T>>;
   task<T>(
     title: string,

@@ -40,6 +40,15 @@ tracked secret files, ignored build/cache artifacts, and generated-output drift.
 - Public export, package metadata, dist artifact, or release surface changes: `bun run pack:check` after `bun run check`.
 - Scaffold provenance changes: `ssealed doctor . --json`.
 
+## Iterable and Stream Helpers — 2026-11-07
+
+- `bun run check` passed: typecheck, lint, formatting, build, and 247 tests; one PTY test skipped
+  because its platform harness was unavailable. New cases cover iterable exit/failure/abort and
+  byte/object meters, custom sizes, pipeline failure, cancellation, and slow-consumer backpressure.
+- `bun run pack:check` passed: offline tarball install, ESM wrapper execution, strict TypeScript
+  declarations, all public imports, and four examples. No dependency, CI, or version changes.
+- Real terminal and other Node.js/OS runtime combinations were not exercised in this local run.
+
 ## Repository Shape
 
 library validation must protect public API compatibility, runtime compatibility, package exports, generated declarations, and consumer fixture behavior.

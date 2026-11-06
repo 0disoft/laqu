@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { Readable, Writable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 
 import { createLaqu, LaquOutputError } from "@0disoft/laqu";
 import { LAQU_EVENT_SCHEMA_VERSION } from "@0disoft/laqu/events";
@@ -9,6 +11,25 @@ import { displayWidth } from "@0disoft/laqu/width";
 if (typeof createLaqu !== "function") {
   throw new TypeError("createLaqu export is not callable");
 }
+
+const wrappers = createLaqu({ progressPolicy: "silent", stderr: { write: () => true } });
+const wrappedValues = [];
+for await (const value of wrappers.iterate([Promise.resolve(1), Promise.resolve(2)]))
+  wrappedValues.push(value);
+assert.deepEqual(wrappedValues, [1, 2]);
+const metered = [];
+await pipeline(
+  Readable.from([Buffer.from("installed wrapper")]),
+  wrappers.meter(wrappers.createTask("installed meter")),
+  new Writable({
+    write(chunk, _encoding, callback) {
+      metered.push(chunk);
+      callback();
+    },
+  }),
+);
+assert.equal(Buffer.concat(metered).toString(), "installed wrapper");
+await wrappers.close();
 
 if (new LaquOutputError("LAQU_OUTPUT_WRITE_FAILED", "probe").code !== "LAQU_OUTPUT_WRITE_FAILED") {
   throw new Error("LaquOutputError export is not functional");

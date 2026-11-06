@@ -5,6 +5,12 @@ Notable user-facing changes to `@0disoft/laqu` are recorded here. The project fo
 
 ## [Unreleased]
 
+### Added
+
+- Added lazy `iterate()` helpers for synchronous/asynchronous sources and backpressure-aware Node
+  stream `meter()` transforms, with automatic counts, completion, failure, and cancellation states.
+  These additive public APIs are intended for the next minor release; existing usage is unchanged.
+
 ## [2.1.2] - 2026-10-25
 
 ### Fixed

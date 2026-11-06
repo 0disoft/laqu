@@ -201,6 +201,44 @@ progress output.
 Abort signals still cancel their tasks safely while close waits for scoped callbacks, including
 manual root and child tasks. This internal cancellation does not permit new caller mutations.
 
+## Iterables and Streams
+
+Wrap a synchronous or asynchronous iterable without manually updating a task:
+
+```ts
+for await (const item of progress.iterate(items, { title: "Process items" })) {
+  await processItem(item);
+}
+```
+
+The task starts lazily on the first `next()`. Arrays supply their length automatically; other
+iterables are counters unless you pass `total`. Each yielded item advances the count by one.
+Values are awaited using normal `for await` semantics. Exhaustion succeeds; source errors fail
+and rethrow the original error. `break`, `return`, and errors in the consumer's loop body close the
+source iterator and cancel the task: an iterator cannot distinguish those consumer exit causes.
+`signal` checks cancellation before the first pull and between items, rethrowing `signal.reason`;
+it does not interrupt a pending source `next()`. Pass the same signal to an interruptible source.
+
+For Node.js streams, insert a metering Transform into a pipeline:
+
+```ts
+import { pipeline } from "node:stream/promises";
+
+const download = progress.createTask("Download", { total: contentLength });
+await pipeline(source, progress.meter(download), destination);
+```
+
+`meter()` forwards content with normal stream backpressure and counts bytes by default. Use
+`{ objectMode: true }` to count objects, or `size: (chunk) => number` for custom units. Sizes must
+be finite and non-negative. `highWaterMark` controls buffering; `signal` aborts the meter.
+The meter succeeds when its input ends, fails on stream errors, and cancels on abort or premature
+destruction. Success measures passage through the meter, not completion of a downstream upload or
+file commit. Use an enclosing `task()` when that final operation needs its own status.
+
+Prefer `pipeline()` to bare `.pipe()` so source/destination errors destroy every stage. Await the
+iteration or pipeline before closing the runtime. Neither helper closes the runtime for you.
+See [`examples/iterable-stream.mjs`](examples/iterable-stream.mjs) for a runnable example.
+
 ## Logs
 
 ```ts

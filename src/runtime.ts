@@ -1,9 +1,11 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import type { Transform } from "node:stream";
 
 import { LaquOutputError, OutputCoordinator } from "./output-coordinator.js";
 import { chooseRenderer } from "./renderer.js";
 import { packageVersion } from "./package-info.js";
 import { updateNotifier } from "./update-notifier.js";
+import { createMeter, iterateProgress } from "./wrappers.js";
 import {
   advanceProgress,
   ratioProgress,
@@ -14,6 +16,8 @@ import {
 } from "./task-store.js";
 import { compileTheme } from "./theme.js";
 import type {
+  IterateOptions,
+  MeterOptions,
   ProgressPolicy,
   ProgressRuntime,
   RuntimeEnvironment,
@@ -214,6 +218,22 @@ class LaquRuntime implements ProgressRuntime {
       throw cleanupFailure.error;
     }
     return result;
+  }
+
+  iterate<T>(
+    source: Iterable<T> | AsyncIterable<T>,
+    options?: IterateOptions,
+  ): AsyncIterableIterator<Awaited<T>> {
+    return iterateProgress(
+      (title, taskOptions) => this.createTask(title, taskOptions),
+      source,
+      options,
+    );
+  }
+
+  meter(task: TaskHandle, options?: MeterOptions): Transform {
+    this.#assertOpen();
+    return createMeter(task, options);
   }
 
   createTask(title: string, options: TaskOptions = {}): TaskHandle {

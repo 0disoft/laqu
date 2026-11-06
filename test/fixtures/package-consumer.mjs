@@ -100,6 +100,10 @@ try {
   }
 
   runExample("nested-tasks.mjs");
+  const wrapped = JSON.parse(runExample("iterable-stream.mjs").stdout);
+  if (wrapped.copied !== "hello world" || wrapped.results?.length !== 3) {
+    throw new Error("iterable/stream example must preserve caller results");
+  }
   const ndjson = runExample("ndjson-events.mjs");
   const events = ndjson.stderr
     .trim()
@@ -116,7 +120,7 @@ try {
       entryCount: packageRecord.entryCount,
       installedConsumer: true,
       strictTypes: true,
-      examplesExecuted: 3,
+      examplesExecuted: 4,
     })}\n`,
   );
 } finally {

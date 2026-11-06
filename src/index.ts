@@ -30,6 +30,8 @@ export {
   type LaquTaskEvent,
 } from "./events.js";
 export type {
+  IterateOptions,
+  MeterOptions,
   ChannelRole,
   OutputFormat,
   ProgressPolicy,

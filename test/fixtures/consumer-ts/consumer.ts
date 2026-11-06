@@ -4,6 +4,8 @@ import {
   renderSegments,
   text,
   type LaquOutputErrorCode,
+  type IterateOptions,
+  type MeterOptions,
   type ProgressRuntime,
   type RenderableSegment,
 } from "@0disoft/laqu";
@@ -19,6 +21,18 @@ const runtime: ProgressRuntime = createLaqu({
 });
 const task = runtime.createTask("consumer types", { ratio: 0.25 });
 task.setPercent(50);
+const iterateOptions: IterateOptions = { title: "typed items", total: 2 };
+for await (const value of runtime.iterate(
+  [Promise.resolve("a"), Promise.resolve("b")],
+  iterateOptions,
+)) {
+  const textValue: string = value;
+  void textValue;
+}
+const meterOptions: MeterOptions = { objectMode: true, size: () => 1 };
+const meter = runtime.meter(runtime.createTask("typed meter"), meterOptions);
+meter.resume();
+meter.end("item");
 
 const event: LaquEvent = {
   schema: LAQU_EVENT_SCHEMA,

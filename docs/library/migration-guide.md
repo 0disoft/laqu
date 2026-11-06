@@ -3,6 +3,12 @@
 - Status: Active
 - Owner: Maintainers
 
+## Unreleased Additions
+
+`iterate()` and `meter()` are optional additions for the next minor release. Existing manual and
+scoped task calls need no migration. Await each wrapper before closing its runtime; early iterable
+exit cancels, while stream success covers input passage rather than downstream persistence.
+
 ## Upgrading to 2.0.0
 
 Only one active runtime can use a status-stream object. Creating a second runtime for the same

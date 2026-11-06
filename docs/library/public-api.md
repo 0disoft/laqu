@@ -37,6 +37,20 @@ are cancelled when the last subscribed runtime closes. Checks never block flush 
 The live ledger header uses the version embedded from package metadata during the build.
 Runtime imports do not resolve Laqu's own package or read its package.json, including in bundled CLIs.
 
+## Iterable and Stream Helpers
+
+`ProgressRuntime.iterate(source, options?)` returns an async iterator of awaited values. Exported
+`IterateOptions` accepts `title` and task options except `completed` and `ratio`. Arrays infer their
+total; unknown-length sources count yielded items. Creation is lazy, exhaustion succeeds, source
+failure preserves the rejection, and consumer early exit cancels. Abort checks occur at iteration
+boundaries; cancellation of an in-flight source read belongs to the source.
+
+`ProgressRuntime.meter(task, options?)` returns a Node.js `Transform`. Exported `MeterOptions`
+supports `objectMode`, `highWaterMark`, `signal`, and `size`. It counts bytes or objects without
+replacing stream buffering/backpressure. Input completion succeeds the supplied task; error or
+premature destruction fails/cancels it. It does not certify downstream completion. Await the
+pipeline and then close the runtime. Existing root and subpath imports remain compatible.
+
 ## Compatibility Contract
 
 - Runtime target: Node.js 22+
