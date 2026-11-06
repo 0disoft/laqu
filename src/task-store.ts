@@ -1,6 +1,7 @@
 import { ProgressTiming } from "./timing.js";
+import { assertTaskLocation } from "./github-actions.js";
 import { assertTaskFormatting } from "./format.js";
-import type { ByteBase, TaskFormatters, TaskOptions, TaskTiming } from "./types.js";
+import type { ByteBase, TaskFormatters, TaskLocation, TaskOptions, TaskTiming } from "./types.js";
 
 export type TaskStatus = "pending" | "running" | "succeeded" | "failed" | "skipped" | "cancelled";
 
@@ -23,6 +24,7 @@ export type AggregateProgress =
   | { readonly kind: "mixed" };
 
 export interface TaskSnapshot {
+  readonly location?: TaskLocation;
   readonly unit?: string;
   readonly byteBase?: ByteBase;
   readonly formatters?: TaskFormatters;
@@ -72,6 +74,7 @@ export interface LogRecord {
 }
 
 interface TaskNode {
+  location: TaskLocation | undefined;
   unit: string | undefined;
   byteBase: ByteBase | undefined;
   formatters: TaskFormatters | undefined;
@@ -168,6 +171,7 @@ export class TaskStore {
     this.#nextId += 1;
     const now = Date.now();
     const node: TaskNode = {
+      location: options.location === undefined ? undefined : { ...options.location },
       unit: options.unit,
       byteBase: options.unit === "bytes" ? (options.byteBase ?? 1000) : options.byteBase,
       formatters: options.formatters === undefined ? undefined : { ...options.formatters },
@@ -374,6 +378,7 @@ export class TaskStore {
       const children = [...node.children].map((childId) => requireSnapshot(snapshots, childId));
       const aggregateFromChildren = children.length > 0 || node.prunedChildren !== undefined;
       snapshots.set(node.id, {
+        ...(node.location === undefined ? {} : { location: node.location }),
         ...(node.unit === undefined ? {} : { unit: node.unit }),
         ...(node.byteBase === undefined ? {} : { byteBase: node.byteBase }),
         ...(node.formatters === undefined ? {} : { formatters: node.formatters }),
@@ -802,6 +807,7 @@ function assertTaskOptions(options: TaskOptions): void {
     throw new TypeError("task options must be an object");
   }
   assertTaskFormatting(options);
+  assertTaskLocation(options.location);
   if (options.message !== undefined) {
     assertString(options.message, "message");
   }

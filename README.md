@@ -528,6 +528,45 @@ budget. ANSI sequences, grapheme boundaries, and explicit newlines remain intact
 Wrapping consumes graphemes incrementally, without an intermediate array containing every
 grapheme. The returned lines and input text still require memory proportional to their size.
 
+## GitHub Actions Output
+
+Opt in to GitHub Actions commands while keeping caller stdout clean:
+
+```ts
+const progress = createLaqu({ githubActions: true });
+const task = progress.createTask("Compile", {
+  location: { file: "src/app.ts", line: 12, column: 3 },
+});
+task.fail(new Error("Missing configuration"));
+await progress.close();
+```
+
+Human status output becomes append-only on the status stream. One runtime-wide log group encloses
+concurrent tasks; each changed failure produces an error annotation with optional source location.
+Locations also work on scoped tasks and `trackProcess()` and are preserved in task events.
+Annotations do not post PR comments or change your process exit code: applications still own failure exit status.
+
+On close, a Markdown table of task results and elapsed times is appended to `GITHUB_STEP_SUMMARY`
+when that environment variable is present. Lifetime counts remain accurate after task retention;
+the table retains at most 200 recently observed tasks, with bounded text per cell. Missing summary
+paths are skipped; a write failure rejects close with `LAQU_OUTPUT_SUMMARY_FAILED`.
+
+```ts
+const progress = createLaqu({
+  githubActions: { group: "Build and test", summary: true },
+  // group: false disables grouping; summary: false disables the file write.
+  // summary: "/path/to/summary.md" overrides the environment path.
+});
+```
+
+GitHub mode is off by default and is not automatically enabled by `CI`. JSON/NDJSON and silent/never
+policies take precedence and do not emit commands or write summaries. Command values/properties
+are escaped, and ordinary task/log text neutralizes both current and legacy runner command markers
+with zero-width separators. The runner handles status commands from stderr as well as stdout;
+see the [runner implementation](https://github.com/actions/runner/blob/main/src/Runner.Worker/Handlers/ScriptHandler.cs)
+and [workflow command reference](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-commands).
+See [`examples/github-actions.mjs`](examples/github-actions.mjs).
+
 ## Child Process Output
 
 Attach a freshly spawned process to the task UI while keeping its result out of status logs:

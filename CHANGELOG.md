@@ -7,6 +7,8 @@ Notable user-facing changes to `@0disoft/laqu` are recorded here. The project fo
 
 ### Added
 
+- Added opt-in GitHub Actions output with runtime-wide grouping, escaped failure annotations,
+  source locations, and bounded Job Summary tables without writing caller stdout.
 - Added `trackProcess()` for existing piped child processes with explicit stdout routing, bounded
   binary capture, coordinated UTF-8 logs, exit/error tracking, and signal-driven cancellation.
 - Added decimal/IEC byte units, custom unit labels, public `formatBytes()`, and per-task COUNT/RATE

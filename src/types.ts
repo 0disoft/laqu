@@ -30,6 +30,7 @@ export interface RuntimeEnvironment {
 }
 
 export interface RuntimeOptions {
+  readonly githubActions?: boolean | GitHubActionsOptions;
   /** Opt in to timing columns and event metrics; true selects all three columns. */
   readonly timing?: boolean | readonly TimingColumn[];
   readonly stdout?: StreamTarget;
@@ -44,6 +45,19 @@ export interface RuntimeOptions {
   readonly theme?: ThemeInput;
   readonly manageProcessLifecycle?: boolean;
   readonly checkForUpdates?: boolean;
+}
+
+export interface GitHubActionsOptions {
+  /** One runtime-wide group, safe for concurrent tasks; default "Laqu tasks". */
+  readonly group?: string | false;
+  /** Append to GITHUB_STEP_SUMMARY, a supplied path, or disable with false. */
+  readonly summary?: boolean | string;
+}
+
+export interface TaskLocation {
+  readonly file: string;
+  readonly line?: number;
+  readonly column?: number;
 }
 
 export type TimingColumn = "eta" | "rate" | "elapsed";
@@ -63,6 +77,7 @@ export interface RuntimeRetentionOptions {
 }
 
 export interface TaskOptions {
+  readonly location?: TaskLocation;
   readonly unit?: string;
   readonly byteBase?: ByteBase;
   readonly formatters?: TaskFormatters;
@@ -126,6 +141,7 @@ export interface MeterOptions {
 export type ProcessOutputMode = "capture" | "log" | "ignore";
 
 export interface TrackProcessOptions {
+  readonly location?: TaskLocation;
   readonly title?: string;
   /** Explicitly choose where the child's stdout goes; never writes parent stdout. */
   readonly stdout: ProcessOutputMode;

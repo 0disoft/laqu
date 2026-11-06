@@ -5,6 +5,11 @@
 
 ## Unreleased Additions
 
+`githubActions` is optional and off by default. Use `true` or group/summary options for native
+human CI output. Task/process `location` metadata optionally connects annotations to files. Existing
+machine output remains untouched; consumers may ignore additive `location` fields. Handle summary
+write failures from explicit `close()` like other output delivery failures.
+
 `trackProcess()` optionally connects existing piped Node child processes to scoped tasks. Specify
 stdout capture/log/ignore explicitly; capture results are Buffers. Runtime close waits for tracked
 work. Use caller-owned signals to cancel long-running processes. Existing spawning code and manual

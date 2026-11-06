@@ -18,6 +18,7 @@ interface PendingWrite {
 }
 
 export type LaquOutputErrorCode =
+  | "LAQU_OUTPUT_SUMMARY_FAILED"
   | "LAQU_OUTPUT_WRITE_FAILED"
   | "LAQU_OUTPUT_WRITE_TIMEOUT"
   | "LAQU_OUTPUT_STREAM_IN_USE"

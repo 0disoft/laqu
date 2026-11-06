@@ -32,6 +32,8 @@ export {
   type LaquTaskEvent,
 } from "./events.js";
 export type {
+  GitHubActionsOptions,
+  TaskLocation,
   TrackProcessOptions,
   ProcessOutputMode,
   ProcessResult,

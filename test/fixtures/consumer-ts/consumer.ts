@@ -2,6 +2,8 @@ import { spawn } from "node:child_process";
 
 import {
   createLaqu,
+  type GitHubActionsOptions,
+  type TaskLocation,
   LaquProcessError,
   type TrackProcessOptions,
   type ProcessResult,
@@ -36,6 +38,10 @@ const runtime: ProgressRuntime = createLaqu({
   checkForUpdates: false,
 });
 const task = runtime.createTask("consumer types", { ratio: 0.25 });
+const githubOptions: GitHubActionsOptions = { group: "Types", summary: false };
+const location: TaskLocation = { file: "src/types.ts", line: 1, column: 1 };
+runtime.createTask("typed location", { location }).succeed();
+void githubOptions;
 const outputMode: ProcessOutputMode = "capture";
 const tracking: TrackProcessOptions = {
   title: "typed process",

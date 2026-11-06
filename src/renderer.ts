@@ -1,5 +1,6 @@
 import { logEvent, summaryEvent, taskEvent, type LaquEvent } from "./events.js";
 import { packageVersion } from "./package-info.js";
+import { GitHubActionsRenderer } from "./github-actions.js";
 import { formatCount, formatTiming } from "./format.js";
 import { renderSegments, text, type CompiledTheme } from "./theme.js";
 import type { OutputFormat, ProgressPolicy, StreamCapability, TimingColumn } from "./types.js";
@@ -22,6 +23,7 @@ export interface Renderer {
 }
 
 export interface RendererDecision {
+  readonly githubActions?: GitHubActionsRenderer;
   readonly renderer: Renderer;
   readonly live: boolean;
   readonly jsonSerialization: JsonSerialization;
@@ -30,6 +32,7 @@ export interface RendererDecision {
 export type JsonSerialization = "none" | "ndjson" | "array";
 
 export interface RendererOptions {
+  readonly githubActions?: { readonly group: string | false } | undefined;
   readonly timing?: readonly TimingColumn[];
   readonly format: OutputFormat;
   readonly policy: ProgressPolicy;
@@ -50,6 +53,13 @@ export function chooseRenderer(options: RendererOptions): RendererDecision {
       jsonSerialization:
         options.policy === "jsonl" || options.format === "ndjson" ? "ndjson" : "array",
     };
+  }
+  if (options.githubActions !== undefined) {
+    const renderer = new GitHubActionsRenderer(
+      new PlainLogRenderer(options.theme, undefined, undefined, options.timing),
+      options.githubActions.group,
+    );
+    return { renderer, githubActions: renderer, live: false, jsonSerialization: "none" };
   }
   if (options.policy === "plain") {
     return {

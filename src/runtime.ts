@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import type { Transform } from "node:stream";
 import type { ChildProcess } from "node:child_process";
 import { trackChildProcess } from "./process.js";
+import { githubActionsOptions, type GitHubActionsRenderer } from "./github-actions.js";
 
 import { LaquOutputError, OutputCoordinator } from "./output-coordinator.js";
 import { chooseRenderer } from "./renderer.js";
@@ -52,6 +53,7 @@ export function createProgressRuntime(options: RuntimeOptions = {}): ProgressRun
   const timing = timingColumns(options.timing);
   const stderr = options.statusStream ?? options.stderr ?? process.stderr;
   const env = options.env ?? process.env;
+  const github = githubActionsOptions(options.githubActions, env);
   const capability = options.streamCapability ?? detectCapability(stderr, env);
   const policy = options.progressPolicy ?? "auto";
   const theme = compileTheme({ useColor: defaultUseColor(capability, env), ...options.theme });
@@ -62,6 +64,7 @@ export function createProgressRuntime(options: RuntimeOptions = {}): ProgressRun
     capability,
     theme,
     timing,
+    githubActions: github,
     columns: () => normalizedColumns(stderr.columns),
     maxRows: () => normalizedRows(stderr.rows, configuredMaxRows),
   };
@@ -92,6 +95,8 @@ export function createProgressRuntime(options: RuntimeOptions = {}): ProgressRun
       statusStreamLease,
       decision.live ? stderr : undefined,
       timing.length > 0,
+      decision.githubActions,
+      decision.githubActions === undefined ? undefined : github?.summaryFile,
     );
     if (options.manageProcessLifecycle === true) {
       runtime.manageProcessLifecycle();
@@ -142,6 +147,8 @@ class LaquRuntime implements ProgressRuntime {
     private readonly statusStreamLease: StatusStreamLease,
     resizeTarget: StreamTarget | undefined,
     trackTiming: boolean,
+    private readonly github?: GitHubActionsRenderer,
+    private readonly summaryFile?: string,
   ) {
     if (resizeTarget !== undefined) {
       if (trackTiming) {
@@ -251,7 +258,10 @@ class LaquRuntime implements ProgressRuntime {
   trackProcess(child: ChildProcess, options: TrackProcessOptions): Promise<ProcessResult> {
     return this.task(
       options?.title ?? "Process",
-      options?.signal === undefined ? {} : { signal: options.signal },
+      {
+        ...(options?.signal === undefined ? {} : { signal: options.signal }),
+        ...(options?.location === undefined ? {} : { location: options.location }),
+      },
       async () => {
         const scope = this.#taskCloseContext.getStore()!;
         return trackChildProcess(
@@ -387,6 +397,19 @@ class LaquRuntime implements ProgressRuntime {
         this.coordinator.finalize(this.store.snapshot(true));
       } catch (error) {
         outputFailure ??= error;
+      }
+      if (this.github !== undefined && this.summaryFile !== undefined) {
+        try {
+          await this.github.writeSummary(this.summaryFile, this.store.snapshot(true).summary);
+        } catch (error) {
+          const failure = new LaquOutputError(
+            "LAQU_OUTPUT_SUMMARY_FAILED",
+            "GitHub Actions summary could not be written",
+            { cause: error },
+          );
+          this.coordinator.reportFailure(failure);
+          outputFailure ??= failure;
+        }
       }
       try {
         await this.coordinator.close();

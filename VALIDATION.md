@@ -87,6 +87,18 @@ tracked secret files, ignored build/cache artifacts, and generated-output drift.
 - Updated README, public API, migration guide, changelog, and consumer fixtures. No new dependencies,
   package metadata/version, CI, repository hygiene, or default process-global handler changes.
 
+## GitHub Actions Output — 2026-11-07
+
+- `bun run check` passed: typecheck, lint, format, build, and 287 tests. One ConPTY smoke test
+  was skipped because its harness is unavailable. Eight cases cover concurrent grouping,
+  annotation escaping, literal logs, source locations, bounded/pruned summaries and delivery failure.
+- `bun run pack:check` passed: offline installed consumers, strict public declarations and eight
+  examples, including annotations on stderr, caller JSON on stdout and a temporary summary file.
+- Command syntax and stderr support were checked against GitHub's toolkit/runner source. No actual
+  hosted Actions run or GitHub UI verification was performed; local checks do not establish that.
+- README, public API, migration guide, changelog and consumer fixtures were updated. No version,
+  dependency, package metadata, CI workflow, or repository hygiene changes.
+
 ## Repository Shape
 
 library validation must protect public API compatibility, runtime compatibility, package exports, generated declarations, and consumer fixture behavior.

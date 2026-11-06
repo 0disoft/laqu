@@ -119,6 +119,20 @@ try {
   ) {
     throw new Error("process example must route child logs and preserve captured result stdout");
   }
+  const githubSummary = join(temporaryRoot, "github-summary.md");
+  const github = runExample("github-actions.mjs", {
+    ...commandEnvironment,
+    GITHUB_STEP_SUMMARY: githubSummary,
+  });
+  if (
+    !JSON.parse(github.stdout).ready ||
+    !github.stderr.includes(
+      "::error title=Lint,file=src/app.ts,line=16,col=3::Example diagnostic",
+    ) ||
+    !readFileSync(githubSummary, "utf8").includes("Failed: 1")
+  ) {
+    throw new Error("GitHub example must emit annotations and summary while preserving stdout");
+  }
   const ndjson = runExample("ndjson-events.mjs");
   const events = ndjson.stderr
     .trim()
@@ -135,7 +149,7 @@ try {
       entryCount: packageRecord.entryCount,
       installedConsumer: true,
       strictTypes: true,
-      examplesExecuted: 7,
+      examplesExecuted: 8,
     })}\n`,
   );
 } finally {
@@ -148,10 +162,11 @@ function writeFixture(targetName, sourcePath) {
   writeFileSync(target, readFileSync(resolve(sourcePath)));
 }
 
-function runExample(name) {
+function runExample(name, env = commandEnvironment) {
   const result = spawnSync(process.execPath, [join(installedPackage, "examples", name)], {
     cwd: consumerDirectory,
     encoding: "utf8",
+    env,
     stdio: ["ignore", "pipe", "pipe"],
   });
   if (result.status !== 0) {

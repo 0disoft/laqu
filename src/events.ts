@@ -4,7 +4,7 @@ import type {
   TaskSummaryCounts,
   TaskStatus,
 } from "./task-store.js";
-import type { ByteBase, TaskTiming } from "./types.js";
+import type { ByteBase, TaskLocation, TaskTiming } from "./types.js";
 
 export const LAQU_EVENT_SCHEMA = "laqu.event";
 export const LAQU_EVENT_SCHEMA_VERSION = 1;
@@ -21,6 +21,7 @@ export interface LaquEventBase {
 export interface LaquTaskEvent extends Omit<LaquEventBase, "type"> {
   readonly type: "task";
   readonly task: {
+    readonly location?: TaskLocation;
     readonly unit?: string;
     readonly byteBase?: ByteBase;
     readonly timing?: TaskTiming;
@@ -84,6 +85,7 @@ export function taskEvent(task: TaskSnapshot, createdAt = Date.now()): LaquTaskE
       progress: eventProgress(task.aggregate),
       ownProgress: task.progress,
       depth: task.depth,
+      ...(task.location === undefined ? {} : { location: task.location }),
       ...(task.unit === undefined ? {} : { unit: task.unit }),
       ...(task.byteBase === undefined ? {} : { byteBase: task.byteBase }),
       ...(task.timing === undefined ? {} : { timing: task.timing }),

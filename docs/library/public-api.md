@@ -102,6 +102,20 @@ period. No process-global handlers or process-tree management are added.
 (at least 2); `killTimeoutMs` defaults to 1000. Validation leaves child ownership with the caller.
 These additive APIs are intended for the next minor release; existing tasks and event schema stay compatible.
 
+## GitHub Actions
+
+`RuntimeOptions.githubActions` enables native human output with `true` or `GitHubActionsOptions`.
+Options select one runtime-wide `group` (string or false) and `summary` (boolean or path). Default
+group is `Laqu tasks`; default summary appends to `GITHUB_STEP_SUMMARY` when present. Machine and
+silent/never output take precedence. No automatic CI detection or process exit-code changes occur.
+Summary write failure is sticky `LAQU_OUTPUT_SUMMARY_FAILED`; the table is bounded to 200 observed
+tasks and counts use the full lifetime summary. Normal stream backpressure/error handling still applies.
+
+Exported `TaskLocation` is accepted by task and process options: `file`, optional positive `line`,
+and optional positive `column` requiring a line. Failure annotations use escaped location metadata;
+task events preserve optional `location` without changing schema version 1. Generic task/log text
+cannot issue workflow commands in this renderer. Both options and metadata are additive minor APIs.
+
 ## Compatibility Contract
 
 - Runtime target: Node.js 22+
