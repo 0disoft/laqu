@@ -528,6 +528,44 @@ budget. ANSI sequences, grapheme boundaries, and explicit newlines remain intact
 Wrapping consumes graphemes incrementally, without an intermediate array containing every
 grapheme. The returned lines and input text still require memory proportional to their size.
 
+## View NDJSON Records
+
+The installed package provides a `laqu` executable:
+
+```sh
+laqu view events.ndjson
+laqu view - --plain
+laqu view events.ndjson --max-rows 8 --max-tasks 2000
+```
+
+`view` accepts one UTF-8 NDJSON file or reads stdin when the file is omitted or `-`. A TTY stdin
+requires a file, so accidental interactive invocation does not wait silently. Use `--` before a
+filename beginning with a dash. In this repository, run `bun run build` and then
+`node dist/cli.js view events.ndjson`. `laqu --help` prints usage to stdout; the viewer itself writes
+only to stderr. See [`examples/view.mjs`](examples/view.mjs) for a complete capture-and-view example.
+
+Task hierarchy, logs, byte units, failure details and final counts use the existing renderers.
+Live terminals redraw as records arrive and on resize; `--plain`, CI and dumb terminals use
+append-only text. ETA, throughput, elapsed and aggregate progress come directly from the recording;
+the viewer does not recalculate them using playback speed. It reads available records immediately,
+without timestamp delays or file-follow polling. SIGINT/SIGTERM close input and restore the cursor.
+
+Inputs must contain one schema-v1 run with task/log/summary events. Extra fields are ignored;
+older v1 task records without `ownProgress` use the recorded aggregate as a fallback. Invalid JSON,
+versions, numeric fields, cyclic/inconsistent trees and records after a final summary fail with
+line numbers. Input record contents are not echoed in parse errors. Terminal controls and workflow
+command markers in records are sanitized/neutralized when displayed.
+
+The default limit is 1000 retained tasks (`--max-tasks` adjusts it), 200 retained logs and 16 MiB
+of retained source payload. Older terminal task rows/logs may be removed; a final source summary
+still supplies lifetime counts. If active tasks exceed limits the viewer fails explicitly. Records
+are limited to 1 MiB and hierarchy depth to 256. Task text fields are limited to 65,536 UTF-16 code
+units. Without a final summary the output explicitly labels its retained counts as incomplete.
+
+Exit `0` means valid input was viewed, including recordings with failed tasks. Argument, input and
+output errors exit `2`; SIGINT/SIGTERM exit `130`/`143`. The CLI does not change recorded task states
+or add a public replay API to the library root.
+
 ## GitHub Actions Output
 
 Opt in to GitHub Actions commands while keeping caller stdout clean:

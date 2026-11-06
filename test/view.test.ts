@@ -1,0 +1,341 @@
+import { deepStrictEqual, ok, rejects, strictEqual, throws } from "node:assert";
+import { spawnSync } from "node:child_process";
+import { EventEmitter } from "node:events";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { PassThrough, Readable } from "node:stream";
+import { fileURLToPath } from "node:url";
+import test from "node:test";
+
+import { createLaqu, type LaquEvent, type LaquTaskEvent } from "../src/index.js";
+import { runViewCommand } from "../src/view-cli.js";
+import { parseEvent, readEventRecords } from "../src/view-parse.js";
+import { ViewState } from "../src/view-state.js";
+
+const base = { schema: "laqu.event", version: 1, createdAt: 1000 } as const;
+function task(
+  id: string,
+  status: LaquTaskEvent["task"]["status"] = "running",
+  extra: Partial<LaquTaskEvent["task"]> = {},
+): LaquTaskEvent {
+  return {
+    ...base,
+    type: "task",
+    task: {
+      id,
+      title: id,
+      status,
+      depth: 0,
+      progress: { kind: "none" },
+      ownProgress: { kind: "none" },
+      ...extra,
+    },
+  };
+}
+function summary(total = 1, failed = 0): LaquEvent {
+  return {
+    ...base,
+    type: "summary",
+    tasks: { total, running: 0, succeeded: total - failed, failed, skipped: 0, cancelled: 0 },
+  };
+}
+function encoded(...events: LaquEvent[]): string {
+  return events.map((event) => JSON.stringify(event)).join("\n");
+}
+
+class Terminal extends EventEmitter {
+  isTTY = false;
+  columns = 120;
+  rows = 12;
+  chunks: string[] = [];
+  write(chunk: string) {
+    this.chunks.push(chunk);
+    return true;
+  }
+  text() {
+    return this.chunks.join("");
+  }
+}
+function io(text: string) {
+  return {
+    stdin: Readable.from([Buffer.from(text)]),
+    stdout: new Terminal(),
+    stderr: new Terminal(),
+    env: {},
+  };
+}
+
+test("NDJSON reader handles split UTF-8, CRLF, blanks and missing final newline", async () => {
+  const event: LaquEvent = { ...base, type: "log", message: "한글 😀" };
+  const bytes = Buffer.from(`\r\n${JSON.stringify(event)}\r\n\n${JSON.stringify(event)}`);
+  const source = Readable.from([...bytes].map((byte) => Buffer.from([byte])));
+  const records = [];
+  for await (const record of readEventRecords(source)) records.push(record);
+  deepStrictEqual(
+    records.map((record) => record.event),
+    [event, event],
+  );
+  deepStrictEqual(
+    records.map((record) => record.line),
+    [2, 4],
+  );
+});
+
+test("parser accepts additive fields and legacy schema-v1 task records without ownProgress", () => {
+  const legacy = JSON.parse(JSON.stringify(task("legacy"))) as Record<string, unknown>;
+  const body = legacy["task"] as Record<string, unknown>;
+  delete body["ownProgress"];
+  legacy["future"] = { ignored: true };
+  const event = parseEvent(JSON.stringify(legacy));
+  ok(event.type === "task");
+  deepStrictEqual(event.task.ownProgress, { kind: "none" });
+  strictEqual("future" in event, false);
+});
+
+test("parser rejects invalid versions, nonfinite numbers, malformed counts and excessive depth", () => {
+  for (const raw of [
+    { ...task("a"), version: 2 },
+    { ...task("a"), createdAt: -1 },
+    task("a", "running", { depth: 257 }),
+    task("a", "running", { timing: { elapsedMs: Infinity } }),
+    { ...summary(), tasks: { total: 0, succeeded: 2 } },
+  ])
+    throws(() => parseEvent(JSON.stringify(raw)));
+});
+
+test("line limits and errors identify the line without echoing untrusted input", async () => {
+  await rejects(async () => {
+    for await (const _record of readEventRecords(
+      Readable.from([encoded(task("safe")) + "\nsecret-payload"]),
+    )) {
+      /* consume */
+    }
+  }, /line 2: invalid JSON/u);
+  await rejects(async () => {
+    for await (const _record of readEventRecords(Readable.from(["x".repeat(100)]), 20)) {
+      /* consume */
+    }
+  }, /line 1: record exceeds 20/u);
+  await rejects(async () => {
+    for await (const _record of readEventRecords(Readable.from([Buffer.from([255])]))) {
+      /* consume */
+    }
+  }, /line 1:/u);
+});
+
+test("viewer state restores hierarchy and uses recorded aggregates/timing without recalculation", () => {
+  const state = new ViewState();
+  state.apply(
+    task("parent", "running", { progress: { kind: "ratio", ratio: 0.75, overrun: false } }),
+  );
+  state.apply(
+    task("child", "running", {
+      parentId: "parent",
+      depth: 1,
+      ownProgress: { kind: "determinate", current: 1, total: 10, ratio: 0.1, overrun: false },
+      progress: { kind: "ratio", ratio: 0.1, overrun: false },
+      timing: { elapsedMs: 1000, ratePerSecond: 5, etaMs: 1800 },
+    }),
+  );
+  const snapshot = state.snapshot();
+  strictEqual(snapshot.tasks.length, 1);
+  strictEqual(snapshot.tasks[0]?.children[0]?.id, "child");
+  deepStrictEqual(snapshot.tasks[0]?.aggregate, { kind: "ratio", ratio: 0.75, overrun: false });
+  deepStrictEqual(snapshot.tasks[0]?.children[0]?.timing, {
+    elapsedMs: 1000,
+    ratePerSecond: 5,
+    etaMs: 1800,
+  });
+  strictEqual(snapshot.tasks[0]?.aggregateFromChildren, true);
+});
+
+test("viewer state bounds terminal rows and takes final counts from the source summary", () => {
+  const state = new ViewState(1);
+  for (let index = 0; index < 3; index++) state.apply(task(`task-${index}`, "succeeded"));
+  state.apply(summary(3));
+  const snapshot = state.snapshot();
+  strictEqual(snapshot.tasks.length, 1);
+  strictEqual(snapshot.summary.total, 3);
+  ok(state.summaryText(snapshot).join("\n").includes("Older completed rows"));
+  throws(() => state.apply(task("next")), /one run per input/u);
+});
+
+test("viewer rejects cyclic trees, changed parents, wrong depth and active retention overflow", () => {
+  const state = new ViewState(2);
+  throws(() => state.apply(task("self", "running", { parentId: "self" })), /cyclic/u);
+  state.apply(task("parent"));
+  throws(() => state.apply(task("child", "running", { parentId: "parent", depth: 0 })), /depth/u);
+  state.apply(task("child", "running", { parentId: "parent", depth: 1 }));
+  throws(() => state.apply(task("child", "running", { depth: 1 })), /parent changed/u);
+  throws(() => state.apply(task("third")), /retention limit/u);
+});
+
+test("real producer records can be viewed with clean stdout, failure details and final summary", async () => {
+  const chunks: string[] = [];
+  const runtime = createLaqu({
+    format: "ndjson",
+    env: {},
+    stderr: {
+      write: (chunk) => {
+        chunks.push(chunk);
+        return true;
+      },
+    },
+    retention: { maxTerminalTasks: 0 },
+  });
+  runtime.createTask("build").succeed();
+  runtime.createTask("failed download").fail(new Error("connection refused"));
+  await runtime.close();
+  const target = io(chunks.join(""));
+  strictEqual(await runViewCommand(["view", "--plain"], target), 0);
+  strictEqual(target.stdout.text(), "");
+  ok(target.stderr.text().includes("connection refused"));
+  ok(target.stderr.text().includes("Recorded summary: 2 total"));
+  ok(target.stderr.text().includes("1 failed"));
+});
+
+test("viewer shows recorded byte counts and rates and neutralizes terminal/CI commands", async () => {
+  const target = io(
+    encoded(
+      task("download", "succeeded", {
+        unit: "bytes",
+        byteBase: 1024,
+        ownProgress: {
+          kind: "determinate",
+          current: 1_048_576,
+          total: 2_097_152,
+          ratio: 0.5,
+          overrun: false,
+        },
+        progress: { kind: "ratio", ratio: 0.5, overrun: false },
+        timing: { elapsedMs: 1000, ratePerSecond: 1_048_576 },
+      }),
+      { ...base, type: "log", message: "\u001b[2J::error::forged ##[error]legacy" },
+      summary(),
+    ),
+  );
+  strictEqual(await runViewCommand(["view", "--plain"], target), 0);
+  const text = target.stderr.text();
+  ok(text.includes("1 MiB / 2 MiB"));
+  ok(text.includes("RATE 1 MiB/s"));
+  strictEqual(text.includes("\u001b[2J"), false);
+  strictEqual(text.includes("::error::"), false);
+  strictEqual(text.includes("##[error]"), false);
+});
+
+test("viewer reports incomplete input, invalid arguments and line-numbered parse errors", async () => {
+  const incomplete = io(encoded(task("unfinished")));
+  strictEqual(await runViewCommand(["view"], incomplete), 0);
+  ok(incomplete.stderr.text().includes("No final summary"));
+  for (const args of [
+    ["bad"],
+    ["view", "--unknown"],
+    ["view", "a", "b"],
+    ["view", "--max-tasks", "0"],
+  ])
+    strictEqual(await runViewCommand(args, io("")), 2);
+  const bad = io("{}\nsecret-invalid-input");
+  strictEqual(await runViewCommand(["view"], bad), 2);
+  ok(bad.stderr.text().includes("line 1: unsupported event schema"));
+  strictEqual(bad.stderr.text().includes("secret-invalid-input"), false);
+});
+
+test("live viewer updates before EOF, handles resize and restores the cursor on abort", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const input = new PassThrough();
+  const stderr = new Terminal();
+  stderr.isTTY = true;
+  const controller = new AbortController();
+  const viewing = runViewCommand(["view"], {
+    stdin: input,
+    stdout: new Terminal(),
+    stderr,
+    env: {},
+    signal: controller.signal,
+  });
+  input.write(encoded(task("live task")) + "\n");
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  t.mock.timers.tick(67);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  ok(stderr.text().includes("live task"));
+  stderr.columns = 24;
+  stderr.emit("resize");
+  controller.abort();
+  strictEqual(await viewing, 130);
+  ok(stderr.text().includes("\u001b[?25h"));
+  strictEqual(stderr.listenerCount("resize"), 0);
+});
+
+test("viewer throttles input while its status stream is backpressured", async () => {
+  let read = 0;
+  let ready!: () => void;
+  const started = new Promise<void>((resolve) => {
+    ready = resolve;
+  });
+  class SlowTerminal extends Terminal {
+    first = true;
+    override write(chunk: string) {
+      this.chunks.push(chunk);
+      if (this.first) {
+        this.first = false;
+        ready();
+        return false;
+      }
+      return true;
+    }
+  }
+  async function* source() {
+    while (read < 100) {
+      read++;
+      yield Buffer.from(encoded({ ...base, type: "log", message: `line-${read}` }) + "\n");
+    }
+  }
+  const stderr = new SlowTerminal();
+  const viewing = runViewCommand(["view", "--plain"], {
+    stdin: Readable.from(source(), { highWaterMark: 1 }),
+    stdout: new Terminal(),
+    stderr,
+    env: {},
+  });
+  await started;
+  ok(read < 100);
+  stderr.emit("drain");
+  strictEqual(await viewing, 0);
+  ok(stderr.text().includes("line-100"));
+});
+
+test("packaged CLI entry reads files/stdin, prints help and reports missing files", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "laqu-view-"));
+  try {
+    const entry = fileURLToPath(new URL("../src/cli.js", import.meta.url));
+    const file = join(directory, "events.ndjson");
+    const events = encoded(task("from-file", "succeeded"), summary());
+    await writeFile(file, events);
+    for (const args of [
+      ["view", file, "--plain"],
+      ["view", "-", "--plain"],
+    ]) {
+      const result = spawnSync(process.execPath, [entry, ...args], {
+        input: events,
+        encoding: "utf8",
+        env: { ...process.env, CI: "true" },
+      });
+      strictEqual(result.status, 0, result.stderr);
+      strictEqual(result.stdout, "");
+      ok(result.stderr.includes("from-file"));
+    }
+    const help = spawnSync(process.execPath, [entry, "--help"], { encoding: "utf8" });
+    strictEqual(help.status, 0);
+    ok(help.stdout.includes("Usage: laqu view"));
+    const missing = spawnSync(
+      process.execPath,
+      [entry, "view", join(directory, "missing.ndjson")],
+      { encoding: "utf8" },
+    );
+    strictEqual(missing.status, 2);
+    ok(missing.stderr.includes("ENOENT"));
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});

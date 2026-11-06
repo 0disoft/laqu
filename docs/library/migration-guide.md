@@ -5,6 +5,10 @@
 
 ## Unreleased Additions
 
+The optional `laqu view` executable reads existing v1 NDJSON files/stdin. Existing import paths
+and event production need no migration. Use a single-run recording and UTF-8 input; viewer exit
+status reports whether viewing succeeded, not the recorded command's exit status.
+
 `githubActions` is optional and off by default. Use `true` or group/summary options for native
 human CI output. Task/process `location` metadata optionally connects annotations to files. Existing
 machine output remains untouched; consumers may ignore additive `location` fields. Handle summary

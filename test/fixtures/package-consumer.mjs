@@ -141,6 +141,47 @@ try {
   if (events.length === 0 || events.some((event) => event.schema !== "laqu.event")) {
     throw new Error("NDJSON example must emit versioned laqu events");
   }
+  const viewed = runExample("view.mjs");
+  if (!JSON.parse(viewed.stdout).viewed || !viewed.stderr.includes("Recorded summary: 2 total")) {
+    throw new Error("viewer example must render a real recording and keep stdout clean");
+  }
+  const cli = join(installedPackage, "dist", "cli.js");
+  const installedBinHelp = runNpm(["exec", "--offline", "--yes=false", "--", "laqu", "--help"], {
+    cwd: consumerDirectory,
+    encoding: "utf8",
+    env: commandEnvironment,
+  });
+  if (!installedBinHelp.includes("Usage: laqu view"))
+    throw new Error("installed laqu executable must resolve through npm exec");
+  const viewerHelp = spawnSync(process.execPath, [cli, "--help"], { encoding: "utf8" });
+  const viewerStdin = spawnSync(process.execPath, [cli, "view", "-", "--plain"], {
+    input: ndjson.stderr,
+    encoding: "utf8",
+  });
+  const recording = join(consumerDirectory, "events.ndjson");
+  writeFileSync(recording, ndjson.stderr, "utf8");
+  const viewerFile = spawnSync(process.execPath, [cli, "view", recording, "--plain"], {
+    encoding: "utf8",
+  });
+  if (
+    !existsSync(
+      join(
+        consumerDirectory,
+        "node_modules",
+        ".bin",
+        process.platform === "win32" ? "laqu.cmd" : "laqu",
+      ),
+    ) ||
+    viewerHelp.status !== 0 ||
+    !viewerHelp.stdout.includes("Usage: laqu view") ||
+    viewerStdin.status !== 0 ||
+    viewerStdin.stdout !== "" ||
+    !viewerStdin.stderr.includes("Recorded summary") ||
+    viewerFile.status !== 0 ||
+    viewerFile.stdout !== ""
+  ) {
+    throw new Error("installed viewer bin/help/file/stdin checks failed");
+  }
 
   process.stdout.write(
     `${JSON.stringify({
@@ -149,7 +190,8 @@ try {
       entryCount: packageRecord.entryCount,
       installedConsumer: true,
       strictTypes: true,
-      examplesExecuted: 8,
+      examplesExecuted: 9,
+      viewerCli: true,
     })}\n`,
   );
 } finally {

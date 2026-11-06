@@ -7,6 +7,8 @@ Notable user-facing changes to `@0disoft/laqu` are recorded here. The project fo
 
 ### Added
 
+- Added `laqu view` for file/stdin NDJSON with live/plain rendering, recorded units/timing/hierarchy,
+  final summaries, bounded input/retention, line-numbered errors and CLI signal cleanup.
 - Added opt-in GitHub Actions output with runtime-wide grouping, escaped failure annotations,
   source locations, and bounded Job Summary tables without writing caller stdout.
 - Added `trackProcess()` for existing piped child processes with explicit stdout routing, bounded

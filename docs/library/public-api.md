@@ -116,6 +116,20 @@ and optional positive `column` requiring a line. Failure annotations use escaped
 task events preserve optional `location` without changing schema version 1. Generic task/log text
 cannot issue workflow commands in this renderer. Both options and metadata are additive minor APIs.
 
+## NDJSON Viewer CLI
+
+The additive package bin `laqu` points to `dist/cli.js`. `laqu view [file|-]` displays one recorded
+v1 NDJSON run; `--plain`, `--max-rows N` and `--max-tasks N` control presentation and retention.
+`--help` writes usage to stdout, while viewing uses stderr. Valid input returns 0 even if recorded
+tasks failed; malformed input/arguments/output failures return 2. The executable owns its signal
+cleanup and returns 130/143 for SIGINT/SIGTERM. Importing the library installs no new handlers.
+
+Counts/rates/times/aggregates are read from events. Unknown additive fields are ignored; older v1
+task records without direct progress fall back to the aggregate. The viewer validates input shape,
+finite numbers and hierarchy, bounds lines/state, and sanitizes literal output. A final summary is
+authoritative after terminal retention; missing summaries label retained counts as incomplete.
+This CLI introduces no new library import path and requires no runtime dependencies.
+
 ## Compatibility Contract
 
 - Runtime target: Node.js 22+

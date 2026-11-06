@@ -99,6 +99,21 @@ tracked secret files, ignored build/cache artifacts, and generated-output drift.
 - README, public API, migration guide, changelog and consumer fixtures were updated. No version,
   dependency, package metadata, CI workflow, or repository hygiene changes.
 
+## NDJSON Viewer — 2026-11-07
+
+- `bun run check` passed: typecheck, lint without warnings, format, build, and 300 tests. The
+  existing Windows ConPTY smoke test was skipped because its harness is unavailable.
+- Thirteen viewer tests cover split UTF-8/CRLF, schema/numeric/hierarchy validation, line limits,
+  legacy/additive fields, source aggregates/timing, bounded state, real producer records, safe
+  terminal/CI text, live refresh before EOF, resize/abort cleanup, backpressure and real CLI inputs.
+- `bun run pack:check` passed with offline tarball installation, strict consumers, nine examples,
+  installed bin resolution through offline `npm exec`, help, file input and stdin execution.
+- The package adds only the `laqu` bin metadata; root/subpath exports, dependencies, package
+  version, CI workflows and repository hygiene stay unchanged. README, API/migration docs,
+  changelog and package-consumer checks were updated.
+- Live output used a simulated terminal locally. Hosted Actions UI, real ConPTY and other OS/Node
+  combinations remain unverified; benchmarks were omitted because this is a viewer/API extension.
+
 ## Repository Shape
 
 library validation must protect public API compatibility, runtime compatibility, package exports, generated declarations, and consumer fixture behavior.
