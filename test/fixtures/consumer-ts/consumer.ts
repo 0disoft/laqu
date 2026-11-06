@@ -1,5 +1,10 @@
 import {
   createLaqu,
+  formatBytes,
+  type ByteBase,
+  type TaskFormatters,
+  type CountFormatContext,
+  type RateFormatContext,
   LaquOutputError,
   renderSegments,
   text,
@@ -24,6 +29,14 @@ const runtime: ProgressRuntime = createLaqu({
   checkForUpdates: false,
 });
 const task = runtime.createTask("consumer types", { ratio: 0.25 });
+const byteBase: ByteBase = 1024;
+const formattedBytes: string = formatBytes(1024, byteBase);
+const formatters: TaskFormatters = {
+  count: (context: CountFormatContext) => `${context.current}/${context.total}`,
+  rate: (context: RateFormatContext) => `${context.ratePerSecond}/s`,
+};
+runtime.createTask("typed bytes", { unit: "bytes", byteBase, total: 1024, formatters }).succeed();
+void formattedBytes;
 task.setPercent(50);
 const iterateOptions: IterateOptions = { title: "typed items", total: 2 };
 for await (const value of runtime.iterate(

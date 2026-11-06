@@ -1,4 +1,5 @@
 export { createLaqu, createProgressRuntime } from "./runtime.js";
+export { formatBytes } from "./format.js";
 export { LaquOutputError, type LaquOutputErrorCode } from "./output-coordinator.js";
 export {
   compileTheme,
@@ -30,6 +31,10 @@ export {
   type LaquTaskEvent,
 } from "./events.js";
 export type {
+  ByteBase,
+  CountFormatContext,
+  RateFormatContext,
+  TaskFormatters,
   TaskTiming,
   TimingColumn,
   IterateOptions,

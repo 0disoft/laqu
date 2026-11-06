@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { Readable, Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 
-import { createLaqu, LaquOutputError } from "@0disoft/laqu";
+import { createLaqu, formatBytes, LaquOutputError } from "@0disoft/laqu";
 import { LAQU_EVENT_SCHEMA_VERSION } from "@0disoft/laqu/events";
 import { compileTheme } from "@0disoft/laqu/theme";
 import { displayWidth } from "@0disoft/laqu/width";
@@ -11,6 +11,7 @@ import { displayWidth } from "@0disoft/laqu/width";
 if (typeof createLaqu !== "function") {
   throw new TypeError("createLaqu export is not callable");
 }
+assert.equal(formatBytes(1_048_576, 1024), "1 MiB");
 
 const wrappers = createLaqu({ progressPolicy: "silent", stderr: { write: () => true } });
 const wrappedValues = [];
@@ -63,11 +64,13 @@ const live = createLaqu({
   theme: { useColor: false },
 });
 live.createTask("package version", { ratio: 0.5 });
+live.createTask("byte surface", { unit: "bytes", total: 80_000_000, completed: 12_400_000 });
 await live.close();
 const metadata = JSON.parse(
   readFileSync(new URL("../package.json", import.meta.resolve("@0disoft/laqu")), "utf8"),
 );
 assert.ok(liveChunks.join("").includes(`laqu ${metadata.version}`));
+assert.ok(liveChunks.join("").includes("12.4 MB / 80 MB"));
 for (const column of ["ETA", "RATE", "ELAPSED"]) assert.ok(liveChunks.join("").includes(column));
 
 const chunks = [];

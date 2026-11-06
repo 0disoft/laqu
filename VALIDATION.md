@@ -62,6 +62,17 @@ tracked secret files, ignored build/cache artifacts, and generated-output drift.
 - Cross-platform/Node.js-version runs, a real terminal, and benchmarks were not exercised; this
   run covers local source, fake terminals, and installed-package consumers only.
 
+## Byte Units and Formatters — 2026-11-07
+
+- `bun run check` passed: typecheck, lint, format, build, and 265 tests. One Windows ConPTY
+  test was skipped because its harness is unavailable. New cases cover decimal/IEC boundaries,
+  raw event metadata, custom units, callback fallback/sanitization, and responsive columns.
+- `bun run pack:check` verifies the installed public formatter/types and six examples, including
+  byte metering with clean caller stdout. Real terminals and other Node.js/OS versions were not
+  exercised locally; benchmarks were omitted because this is a display/API extension.
+- Updated README, public API, migration guide, changelog, and consumer fixtures. No version,
+  dependencies, CI, package metadata, or repository hygiene changes.
+
 ## Repository Shape
 
 library validation must protect public API compatibility, runtime compatibility, package exports, generated declarations, and consumer fixture behavior.

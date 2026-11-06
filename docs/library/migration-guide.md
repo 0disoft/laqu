@@ -5,6 +5,10 @@
 
 ## Unreleased Additions
 
+Task `unit`, `byteBase`, and COUNT/RATE `formatters` are optional. Existing unitless output retains
+its original format. Consumers can ignore additive event unit metadata and keep computing with
+raw counts/rates. Display formatter functions are never part of the event payload.
+
 `iterate()` and `meter()` are optional additions for the next minor release. Existing manual and
 scoped task calls need no migration. Await each wrapper before closing its runtime; early iterable
 exit cancels, while stream success covers input passage rather than downstream persistence.

@@ -108,6 +108,10 @@ try {
   if (JSON.parse(timed.stdout).processed !== 20 || !timed.stderr.includes("ELAPSED")) {
     throw new Error("timing example must preserve stdout results and display status timing");
   }
+  const bytes = runExample("bytes.mjs");
+  if (JSON.parse(bytes.stdout).bytes !== 4_000_000 || !bytes.stderr.includes("4 MB")) {
+    throw new Error("byte example must show units and preserve caller stdout");
+  }
   const ndjson = runExample("ndjson-events.mjs");
   const events = ndjson.stderr
     .trim()
@@ -124,7 +128,7 @@ try {
       entryCount: packageRecord.entryCount,
       installedConsumer: true,
       strictTypes: true,
-      examplesExecuted: 5,
+      examplesExecuted: 6,
     })}\n`,
   );
 } finally {

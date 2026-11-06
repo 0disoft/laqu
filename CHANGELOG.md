@@ -7,6 +7,8 @@ Notable user-facing changes to `@0disoft/laqu` are recorded here. The project fo
 
 ### Added
 
+- Added decimal/IEC byte units, custom unit labels, public `formatBytes()`, and per-task COUNT/RATE
+  formatters with safe fallback, responsive column widths, and numeric event metadata preservation.
 - Added opt-in ETA, direct count rate, and elapsed timing with responsive live columns, a recent
   five-second moving average, idle refresh, and optional finite `task.timing` event fields.
 - Added lazy `iterate()` helpers for synchronous/asynchronous sources and backpressure-aware Node

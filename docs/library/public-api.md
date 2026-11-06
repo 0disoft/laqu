@@ -67,6 +67,20 @@ and total changes reset estimates. Terminal timing freezes. All fields are finit
 estimates are omitted, preserving event schema version 1. These optional additions require no
 migration and are intended for a minor release.
 
+## Units and Formatters
+
+`TaskOptions.unit` accepts a non-empty unit label. `"bytes"` enables byte counts and rates;
+`byteBase: 1000 | 1024` selects decimal or IEC prefixes (default 1000 for byte tasks). Custom
+units append their label to direct counts and rates; child aggregates do not invent a shared unit.
+The root exports `formatBytes(value, base?)`, `ByteBase`, `TaskFormatters`, `CountFormatContext`,
+and `RateFormatContext`. Byte values must be finite and non-negative.
+
+Per-task `formatters.count` and `formatters.rate` return human text from raw numeric contexts.
+Contexts carry optional unit/total metadata and resolved byte base. Output is sanitized; exceptions
+and non-string results fall back. Formatters are pure display functions, may run multiple times
+per frame, and do not run for events. Events add optional `unit` and `byteBase` fields while
+retaining numeric `ownProgress`/`timing` and schema version 1. These are additive minor-release APIs.
+
 ## Compatibility Contract
 
 - Runtime target: Node.js 22+

@@ -62,6 +62,9 @@ export interface RuntimeRetentionOptions {
 }
 
 export interface TaskOptions {
+  readonly unit?: string;
+  readonly byteBase?: ByteBase;
+  readonly formatters?: TaskFormatters;
   readonly total?: number;
   readonly completed?: number;
   readonly ratio?: number;
@@ -69,6 +72,26 @@ export interface TaskOptions {
   readonly message?: string;
   readonly detail?: string;
   readonly signal?: AbortSignal;
+}
+
+export type ByteBase = 1000 | 1024;
+
+export interface CountFormatContext {
+  readonly current: number;
+  readonly total?: number;
+  readonly unit?: string;
+  readonly byteBase: ByteBase;
+}
+
+export interface RateFormatContext {
+  readonly ratePerSecond: number;
+  readonly unit?: string;
+  readonly byteBase: ByteBase;
+}
+
+export interface TaskFormatters {
+  readonly count?: (context: CountFormatContext) => string;
+  readonly rate?: (context: RateFormatContext) => string;
 }
 
 export interface TaskHandle {

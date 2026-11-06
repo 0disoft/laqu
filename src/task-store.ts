@@ -1,5 +1,6 @@
 import { ProgressTiming } from "./timing.js";
-import type { TaskOptions, TaskTiming } from "./types.js";
+import { assertTaskFormatting } from "./format.js";
+import type { ByteBase, TaskFormatters, TaskOptions, TaskTiming } from "./types.js";
 
 export type TaskStatus = "pending" | "running" | "succeeded" | "failed" | "skipped" | "cancelled";
 
@@ -22,6 +23,9 @@ export type AggregateProgress =
   | { readonly kind: "mixed" };
 
 export interface TaskSnapshot {
+  readonly unit?: string;
+  readonly byteBase?: ByteBase;
+  readonly formatters?: TaskFormatters;
   readonly timing?: TaskTiming;
   readonly id: string;
   readonly parentId: string | undefined;
@@ -68,6 +72,9 @@ export interface LogRecord {
 }
 
 interface TaskNode {
+  unit: string | undefined;
+  byteBase: ByteBase | undefined;
+  formatters: TaskFormatters | undefined;
   timing: ProgressTiming | undefined;
   id: string;
   parentId: string | undefined;
@@ -161,6 +168,9 @@ export class TaskStore {
     this.#nextId += 1;
     const now = Date.now();
     const node: TaskNode = {
+      unit: options.unit,
+      byteBase: options.unit === "bytes" ? (options.byteBase ?? 1000) : options.byteBase,
+      formatters: options.formatters === undefined ? undefined : { ...options.formatters },
       timing: this.#trackTiming ? new ProgressTiming(progress, this.#now) : undefined,
       id,
       parentId,
@@ -364,6 +374,9 @@ export class TaskStore {
       const children = [...node.children].map((childId) => requireSnapshot(snapshots, childId));
       const aggregateFromChildren = children.length > 0 || node.prunedChildren !== undefined;
       snapshots.set(node.id, {
+        ...(node.unit === undefined ? {} : { unit: node.unit }),
+        ...(node.byteBase === undefined ? {} : { byteBase: node.byteBase }),
+        ...(node.formatters === undefined ? {} : { formatters: node.formatters }),
         id: node.id,
         parentId: node.parentId,
         title: node.title,
@@ -788,6 +801,7 @@ function assertTaskOptions(options: TaskOptions): void {
   if (typeof options !== "object" || options === null || Array.isArray(options)) {
     throw new TypeError("task options must be an object");
   }
+  assertTaskFormatting(options);
   if (options.message !== undefined) {
     assertString(options.message, "message");
   }

@@ -201,6 +201,47 @@ progress output.
 Abort signals still cancel their tasks safely while close waits for scoped callbacks, including
 manual root and child tasks. This internal cancellation does not permit new caller mutations.
 
+## Units and Formatters
+
+Use task units to make counts and speed readable without changing the measured numbers:
+
+```ts
+const download = progress.createTask("Download", {
+  total: 80_000_000,
+  unit: "bytes",
+  byteBase: 1000, // default: kB / MB / GB; 1024 selects KiB / MiB / GiB
+});
+await pipeline(source, progress.meter(download), destination);
+```
+
+With `timing: true`, a live row can show `12.4 MB / 80 MB`, `3.1 MB/s`, and `ETA 22s`.
+Other unit names, such as `unit: "items"`, display `2 / 10 items` and `5 items/s`. Units belong
+to individual tasks and are not inherited by children. Aggregate parents do not combine child
+counts or rates into their own unit. `formatBytes(value, base?)` is also exported from the root.
+
+Override human COUNT and RATE text per task:
+
+```ts
+const task = progress.createTask("Index", {
+  total: 100,
+  unit: "files",
+  formatters: {
+    count: ({ current, total }) => `${current} of ${total} files`,
+    rate: ({ ratePerSecond }) => `${ratePerSecond.toFixed(1)} files/s`,
+  },
+});
+```
+
+Callbacks receive raw numeric values, optional `unit`, and resolved `byteBase`. A counter's total
+is absent. Rate formatters run only when a measured rate exists. Keep callbacks pure: layout may
+call them more than once. Text is sanitized and clipped to terminal cell widths; thrown errors
+or non-string returns fall back to the built-in formatter. COUNT/RATE columns expand within the
+available width, while plain output retains full text.
+
+JSON/NDJSON keeps original counts and timing numbers and adds optional `task.unit` and
+`task.byteBase` metadata. Formatter callbacks never run for machine output and are not serialized.
+These additive fields retain schema version 1. See [`examples/bytes.mjs`](examples/bytes.mjs).
+
 ## ETA, Speed, and Elapsed Time
 
 Opt in to timing without changing your task updates:

@@ -1,6 +1,6 @@
 import { logEvent, summaryEvent, taskEvent, type LaquEvent } from "./events.js";
 import { packageVersion } from "./package-info.js";
-import { timingValue } from "./timing.js";
+import { formatCount, formatTiming } from "./format.js";
 import { renderSegments, text, type CompiledTheme } from "./theme.js";
 import type { OutputFormat, ProgressPolicy, StreamCapability, TimingColumn } from "./types.js";
 import { displayWidth, sanitizeText, truncateToColumns, wrapToColumns } from "./width.js";
@@ -306,18 +306,33 @@ function ledgerLayout(
   timing: readonly TimingColumn[],
 ): LedgerLayout {
   const selected: TimingColumn[] = [];
+  const count = tasks.reduce(
+    (width, task) =>
+      Math.max(
+        width,
+        Math.min(
+          task.unit !== undefined || task.formatters?.count !== undefined ? 24 : 12,
+          displayWidth(ledgerCount(task)),
+        ),
+      ),
+    5,
+  );
+  const rateWidth = tasks.reduce(
+    (width, task) => Math.max(width, Math.min(18, displayWidth(formatTiming(task, "rate")))),
+    10,
+  );
+  const minimumBase = Math.max(68, 14 + 22 + count + 5 + 8 + 8);
   let available = columns;
   for (const column of ["eta", "rate", "elapsed"] as const) {
-    const cost = column === "rate" ? 12 : 11;
-    if (timing.includes(column) && available - cost >= 68) {
+    const cost = column === "rate" ? rateWidth + 2 : 11;
+    if (timing.includes(column) && available - cost >= minimumBase) {
       selected.push(column);
       available -= cost;
     }
   }
-  const title = Math.max(14, Math.min(32, Math.floor(available * 0.28)));
-  const count = tasks.reduce(
-    (width, task) => Math.max(width, Math.min(12, displayWidth(ledgerCount(task)))),
-    5,
+  const title = Math.max(
+    14,
+    Math.min(32, Math.floor(available * 0.28), available - 22 - count - 5 - 8 - 8),
   );
   // Five cells, separated by two spaces each; keep the bar at exactly 20 cells.
   const countWidth = Math.min(count, available - title - 22 - 5 - 8 - 8);
@@ -327,7 +342,7 @@ function ledgerLayout(
       22,
       countWidth,
       5,
-      ...selected.map((column) => (column === "rate" ? 10 : 9)),
+      ...selected.map((column) => (column === "rate" ? rateWidth : 9)),
       available - title - 22 - countWidth - 5 - 8,
     ],
     timing: selected,
@@ -375,7 +390,7 @@ function renderLedgerRow(task: TaskSnapshot, theme: CompiledTheme, layout: Ledge
     bar,
     count,
     percent,
-    ...layout.timing.map((column) => timingValue(task.timing, column)),
+    ...layout.timing.map((column) => formatTiming(task, column)),
     `${state}${detail}`,
   ];
   return cells
@@ -392,13 +407,7 @@ function renderLedgerRow(task: TaskSnapshot, theme: CompiledTheme, layout: Ledge
 }
 
 function ledgerCount(task: TaskSnapshot): string {
-  return !task.aggregateFromChildren
-    ? task.progress.kind === "determinate"
-      ? `${task.progress.current}/${task.progress.total}`
-      : task.progress.kind === "counter"
-        ? String(task.progress.current)
-        : ""
-    : "";
+  return formatCount(task);
 }
 
 function ledgerProgress(
@@ -533,9 +542,7 @@ function renderTaskRow(
   const timingText =
     task.timing === undefined
       ? ""
-      : timing
-          .map((column) => `${column.toUpperCase()} ${timingValue(task.timing, column)}`)
-          .join(" · ");
+      : timing.map((column) => `${column.toUpperCase()} ${formatTiming(task, column)}`).join(" · ");
   const suffix = timingText === "" ? "" : `${theme.tokens.gap}${timingText}`;
   const rendered = `${row}${detail}`;
   if (columns !== undefined && columns >= 32 && suffix !== "") {
@@ -599,14 +606,14 @@ function progressText(task: TaskSnapshot, theme: CompiledTheme): string {
     return theme.tokens.progressIndeterminate;
   }
   if (!task.aggregateFromChildren && task.progress.kind === "counter") {
-    return String(task.progress.current);
+    return formatCount(task);
   }
   if (task.aggregate.kind === "ratio") {
     const percent = Math.round(task.aggregate.ratio * 100);
     const suffix = task.aggregate.overrun ? "+" : "";
     const count =
       !task.aggregateFromChildren && task.progress.kind === "determinate"
-        ? `${task.progress.current}/${task.progress.total} `
+        ? `${formatCount(task)} `
         : "";
     return `${progressBar(task.aggregate.ratio, task.aggregate.overrun, theme)} ${count}${percent}${suffix}%`;
   }
