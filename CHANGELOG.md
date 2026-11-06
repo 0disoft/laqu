@@ -7,6 +7,8 @@ Notable user-facing changes to `@0disoft/laqu` are recorded here. The project fo
 
 ### Added
 
+- Added `trackProcess()` for existing piped child processes with explicit stdout routing, bounded
+  binary capture, coordinated UTF-8 logs, exit/error tracking, and signal-driven cancellation.
 - Added decimal/IEC byte units, custom unit labels, public `formatBytes()`, and per-task COUNT/RATE
   formatters with safe fallback, responsive column widths, and numeric event metadata preservation.
 - Added opt-in ETA, direct count rate, and elapsed timing with responsive live columns, a recent

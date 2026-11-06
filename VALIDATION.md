@@ -73,6 +73,20 @@ tracked secret files, ignored build/cache artifacts, and generated-output drift.
 - Updated README, public API, migration guide, changelog, and consumer fixtures. No version,
   dependencies, CI, package metadata, or repository hygiene changes.
 
+## Child Process Adapter — 2026-11-07
+
+- `bun run check` passed: typecheck, lint, format, build, and 279 tests; one Windows ConPTY
+  smoke test was skipped because its harness is unavailable. Fourteen new tests cover binary
+  output routing, native spawn failure, exit/signal errors, abort cleanup, bounded capture,
+  UTF-8 fragments, runtime draining, late/duplicate attachment, and kill escalation.
+- `bun run pack:check` passed: offline installed-package ESM and strict public TypeScript consumers,
+  all public imports, and seven examples, including real Node subprocess logs and captured JSON.
+- Real subprocess paths ran locally on Windows; stubborn-child escalation and inherited open
+  pipes used simulated processes. Unix process trees, real terminal rendering, external process
+  libraries, and other Node.js versions were not verified locally. Benchmarks were outside scope.
+- Updated README, public API, migration guide, changelog, and consumer fixtures. No new dependencies,
+  package metadata/version, CI, repository hygiene, or default process-global handler changes.
+
 ## Repository Shape
 
 library validation must protect public API compatibility, runtime compatibility, package exports, generated declarations, and consumer fixture behavior.

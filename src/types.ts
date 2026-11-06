@@ -1,4 +1,5 @@
 import type { Transform } from "node:stream";
+import type { ChildProcess } from "node:child_process";
 
 export type OutputFormat = "human" | "json" | "ndjson";
 export type StreamCapability = "tty" | "ci" | "pipe" | "dumb";
@@ -122,7 +123,31 @@ export interface MeterOptions {
   readonly size?: (chunk: unknown) => number;
 }
 
+export type ProcessOutputMode = "capture" | "log" | "ignore";
+
+export interface TrackProcessOptions {
+  readonly title?: string;
+  /** Explicitly choose where the child's stdout goes; never writes parent stdout. */
+  readonly stdout: ProcessOutputMode;
+  readonly stderr?: ProcessOutputMode;
+  readonly signal?: AbortSignal;
+  /** Combined captured bytes; default 1 MiB. */
+  readonly maxBuffer?: number;
+  /** Maximum log fragment in UTF-16 code units; default 16 KiB. */
+  readonly maxLineLength?: number;
+  /** SIGTERM grace period before SIGKILL; default 1000 ms. */
+  readonly killTimeoutMs?: number;
+}
+
+export interface ProcessResult {
+  readonly exitCode: number | null;
+  readonly signal: NodeJS.Signals | null;
+  readonly stdout?: Buffer;
+  readonly stderr?: Buffer;
+}
+
 export interface ProgressRuntime {
+  trackProcess(child: ChildProcess, options: TrackProcessOptions): Promise<ProcessResult>;
   iterate<T>(
     source: Iterable<T> | AsyncIterable<T>,
     options?: IterateOptions,

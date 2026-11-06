@@ -530,7 +530,54 @@ grapheme. The returned lines and input text still require memory proportional to
 
 ## Child Process Output
 
-Do not mix child process output with live rendering through `stdio: "inherit"`. Pipe child output through the parent process and write it with `runtime.log()`, close the runtime before handing the terminal directly to the child process, or run progress output in plain/log mode.
+Attach a freshly spawned process to the task UI while keeping its result out of status logs:
+
+```ts
+import { spawn } from "node:child_process";
+
+const child = spawn(process.execPath, ["build.mjs"], {
+  stdio: ["ignore", "pipe", "pipe"],
+});
+const result = await progress.trackProcess(child, {
+  title: "Build",
+  stdout: "capture",
+  // stderr defaults to "log"
+});
+await progress.close();
+process.stdout.write(result.stdout!);
+```
+
+`stdout` is required: select `"capture"`, `"log"`, or `"ignore"`. `stderr` accepts the same modes
+and defaults to `"log"`. Capture returns optional `Buffer` fields in `{ exitCode, signal, stdout?,
+stderr? }`, preserving binary bytes. Log mode decodes UTF-8 lines and uses the runtime's coordinated
+status stream; ignore mode drains without retaining output. The helper never writes parent stdout.
+Both child output streams must be piped. Attach immediately after spawning, before consuming its
+output; late attachment after stdio closes and duplicate trackers reject. Compatible Node
+`ChildProcess` objects can come from an existing process library; spawning and stdin remain caller-owned.
+
+Exit code zero succeeds only after child close and output consumption. Nonzero exit and external
+signal termination reject with exported `LaquProcessError` (`LAQU_PROCESS_EXIT` or
+`LAQU_PROCESS_SIGNAL`) and a `result` containing captured output. Native spawn/I/O errors retain
+their original identity. `runtime.close()` waits for tracked work and its trailing logs.
+
+`maxBuffer` limits combined captured bytes (default 1 MiB); exceeding it rejects with
+`LAQU_PROCESS_OUTPUT_LIMIT` and the partial captured result at the limit. Log lines are split into
+fragments of at most `maxLineLength` UTF-16 code units (default 16 KiB, minimum 2), keeping surrogate
+pairs together. Log forwarding yields to status delivery in batches; ordinary retention/output
+failure policies still apply.
+
+Pass `signal` to cancel: the task becomes cancelled, the promise rejects with `signal.reason`,
+and the helper sends SIGTERM to the direct child, followed by SIGKILL after `killTimeoutMs`
+(default 1000 ms) if it has not closed. Output/stream failure also stops the direct child.
+Process trees, interactive terminal ownership, and application-wide shutdown remain caller-owned.
+On failure the helper closes its read ends, including pipes held open by descendants after the
+direct child has exited.
+Use a caller-controlled abort signal or `AbortSignal.timeout()` for commands with a time budget.
+Validation errors leave the supplied child under caller control.
+
+For interactive commands, close the runtime before handing over the terminal or use plain/log
+output. The tracked process path uses piped output rather than shared `stdio: "inherit"`.
+See [`examples/process.mjs`](examples/process.mjs) for a runnable local example.
 
 ## Documentation And Support
 

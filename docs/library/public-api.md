@@ -81,6 +81,27 @@ and non-string results fall back. Formatters are pure display functions, may run
 per frame, and do not run for events. Events add optional `unit` and `byteBase` fields while
 retaining numeric `ownProgress`/`timing` and schema version 1. These are additive minor-release APIs.
 
+## Child Process Adapter
+
+`ProgressRuntime.trackProcess(child: ChildProcess, options: TrackProcessOptions)` returns
+`Promise<ProcessResult>` and owns a scoped progress task. Root exports include `TrackProcessOptions`,
+`ProcessOutputMode`, `ProcessResult`, `LaquProcessError`, and `LaquProcessErrorCode`.
+`stdout` explicitly selects capture/log/ignore; stderr defaults to log. Both streams must be
+piped and attachment must happen before output is consumed/closed. Only one tracker owns a child.
+Capture returns bytes in optional Buffer fields. This adapter consumes Node-compatible child
+streams without introducing a dependency on an external process runner.
+
+Success requires exit code zero, close, and drained output. Native spawn/stream failures retain
+identity. Nonzero exit, external signal termination, and capture overflow use stable process error
+codes with captured result metadata. Logging participates in normal runtime delivery; explicit
+delivery failure rejects. Runtime close drains tracked tasks. Abort preserves the supplied reason
+and cancels the task; abort/output failure terminates the direct child with a SIGTERM/SIGKILL grace
+period. No process-global handlers or process-tree management are added.
+
+`maxBuffer` defaults to 1 MiB combined capture; `maxLineLength` defaults to 16,384 UTF-16 code units
+(at least 2); `killTimeoutMs` defaults to 1000. Validation leaves child ownership with the caller.
+These additive APIs are intended for the next minor release; existing tasks and event schema stay compatible.
+
 ## Compatibility Contract
 
 - Runtime target: Node.js 22+

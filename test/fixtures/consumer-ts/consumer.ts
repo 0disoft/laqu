@@ -1,5 +1,12 @@
+import { spawn } from "node:child_process";
+
 import {
   createLaqu,
+  LaquProcessError,
+  type TrackProcessOptions,
+  type ProcessResult,
+  type ProcessOutputMode,
+  type LaquProcessErrorCode,
   formatBytes,
   type ByteBase,
   type TaskFormatters,
@@ -29,6 +36,21 @@ const runtime: ProgressRuntime = createLaqu({
   checkForUpdates: false,
 });
 const task = runtime.createTask("consumer types", { ratio: 0.25 });
+const outputMode: ProcessOutputMode = "capture";
+const tracking: TrackProcessOptions = {
+  title: "typed process",
+  stdout: outputMode,
+  maxBuffer: 1024,
+};
+const subprocess = spawn(process.execPath, ["-e", "process.stdout.write('typed result')"], {
+  stdio: ["ignore", "pipe", "pipe"],
+});
+const processResult: ProcessResult = await runtime.trackProcess(subprocess, tracking);
+const captured: Buffer | undefined = processResult.stdout;
+const processErrorCode: LaquProcessErrorCode = "LAQU_PROCESS_EXIT";
+const processError = new LaquProcessError(processErrorCode, "type probe", processResult);
+void captured;
+void processError;
 const byteBase: ByteBase = 1024;
 const formattedBytes: string = formatBytes(1024, byteBase);
 const formatters: TaskFormatters = {

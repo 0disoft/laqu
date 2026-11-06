@@ -1,5 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { Transform } from "node:stream";
+import type { ChildProcess } from "node:child_process";
+import { trackChildProcess } from "./process.js";
 
 import { LaquOutputError, OutputCoordinator } from "./output-coordinator.js";
 import { chooseRenderer } from "./renderer.js";
@@ -17,6 +19,8 @@ import {
 } from "./task-store.js";
 import { compileTheme } from "./theme.js";
 import type {
+  ProcessResult,
+  TrackProcessOptions,
   IterateOptions,
   MeterOptions,
   ProgressPolicy,
@@ -241,6 +245,22 @@ class LaquRuntime implements ProgressRuntime {
       (title, taskOptions) => this.createTask(title, taskOptions),
       source,
       options,
+    );
+  }
+
+  trackProcess(child: ChildProcess, options: TrackProcessOptions): Promise<ProcessResult> {
+    return this.task(
+      options?.title ?? "Process",
+      options?.signal === undefined ? {} : { signal: options.signal },
+      async () => {
+        const scope = this.#taskCloseContext.getStore()!;
+        return trackChildProcess(
+          child,
+          options,
+          (message) => this.#taskCloseContext.run(scope, () => this.log(message)),
+          () => this.flush(),
+        );
+      },
     );
   }
 

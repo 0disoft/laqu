@@ -112,6 +112,13 @@ try {
   if (JSON.parse(bytes.stdout).bytes !== 4_000_000 || !bytes.stderr.includes("4 MB")) {
     throw new Error("byte example must show units and preserve caller stdout");
   }
+  const tracked = runExample("process.mjs");
+  if (
+    JSON.parse(tracked.stdout).artifact !== "dist/app.js" ||
+    !tracked.stderr.includes("bundling artifacts")
+  ) {
+    throw new Error("process example must route child logs and preserve captured result stdout");
+  }
   const ndjson = runExample("ndjson-events.mjs");
   const events = ndjson.stderr
     .trim()
@@ -128,7 +135,7 @@ try {
       entryCount: packageRecord.entryCount,
       installedConsumer: true,
       strictTypes: true,
-      examplesExecuted: 6,
+      examplesExecuted: 7,
     })}\n`,
   );
 } finally {

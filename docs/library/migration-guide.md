@@ -5,6 +5,11 @@
 
 ## Unreleased Additions
 
+`trackProcess()` optionally connects existing piped Node child processes to scoped tasks. Specify
+stdout capture/log/ignore explicitly; capture results are Buffers. Runtime close waits for tracked
+work. Use caller-owned signals to cancel long-running processes. Existing spawning code and manual
+task/log integration remain supported; no default global lifecycle handlers are introduced.
+
 Task `unit`, `byteBase`, and COUNT/RATE `formatters` are optional. Existing unitless output retains
 its original format. Consumers can ignore additive event unit metadata and keep computing with
 raw counts/rates. Display formatter functions are never part of the event payload.

@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { spawn } from "node:child_process";
 import { Readable, Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 
-import { createLaqu, formatBytes, LaquOutputError } from "@0disoft/laqu";
+import { createLaqu, formatBytes, LaquOutputError, LaquProcessError } from "@0disoft/laqu";
 import { LAQU_EVENT_SCHEMA_VERSION } from "@0disoft/laqu/events";
 import { compileTheme } from "@0disoft/laqu/theme";
 import { displayWidth } from "@0disoft/laqu/width";
@@ -14,6 +15,15 @@ if (typeof createLaqu !== "function") {
 assert.equal(formatBytes(1_048_576, 1024), "1 MiB");
 
 const wrappers = createLaqu({ progressPolicy: "silent", stderr: { write: () => true } });
+const trackedChild = spawn(process.execPath, ["-e", "process.stdout.write('installed process')"], {
+  stdio: ["ignore", "pipe", "pipe"],
+});
+const processResult = await wrappers.trackProcess(trackedChild, { stdout: "capture" });
+assert.equal(processResult.stdout.toString(), "installed process");
+assert.equal(
+  new LaquProcessError("LAQU_PROCESS_EXIT", "probe", processResult).code,
+  "LAQU_PROCESS_EXIT",
+);
 const wrappedValues = [];
 for await (const value of wrappers.iterate([Promise.resolve(1), Promise.resolve(2)]))
   wrappedValues.push(value);
