@@ -15,6 +15,8 @@
 - Library semver source: docs/library/semver.md
 - Library compatibility source: docs/library/compatibility.md
 - Library migration source: docs/library/migration-guide.md
+- Library feature navigation: docs/library/README.md
+- Consumer test usage: docs/library/testing.md
 
 README.md remains the public usage and behavior contract. These documents explain why that
 behavior exists and which files must move together when it changes. Source code, tests, package

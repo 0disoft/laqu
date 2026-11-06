@@ -54,3 +54,12 @@ their task and are detached during cleanup.
 - `src/output-coordinator.ts`: stream writes, backpressure, terminal lease and cleanup.
 - `src/events.ts`: public event schema mapping.
 - `src/theme.ts` and `src/width.ts`: safe presentation primitives.
+- `src/wrappers.ts`: lazy iterable counting and backpressure-preserving stream transforms.
+- `src/workflow.ts`: bounded step dispatch, skip/retry policy and ordered results; the runtime
+  provides scoped child tasks and owns draining.
+- `src/process.ts`: piped child observation, bounded capture/log forwarding and direct-child abort.
+- `src/timing.ts` and `src/format.ts`: monotonic metrics and human-only unit/formatter presentation.
+- `src/github-actions.ts`: explicitly enabled workflow commands and bounded summary generation.
+- `src/view-*.ts` and `src/cli.ts`: recording validation/state and the standalone viewer lifecycle.
+- `src/testing-*.ts`: the optional testing entrypoint, captured streams, isolated clock injection
+  and event assertions. Production root imports do not load test assertion code.

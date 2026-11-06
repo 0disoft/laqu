@@ -32,6 +32,21 @@ package documentation must preserve.
   manual task mutations while allowing already-running scoped task trees to finish.
 - Finalization cancels unfinished task handles so the final summary cannot retain running work.
 
+### Composition and Process Adapters
+
+- `iterate()` lazily counts synchronous/asynchronous items, succeeds on exhaustion, cancels on
+  consumer exit, and preserves source rejection values. Arrays infer a total.
+- `meter()` forwards byte/object streams with normal backpressure. Success covers input passage
+  through the meter; callers must await the complete pipeline to establish downstream completion.
+- `workflow()` runs sequential or bounded parallel steps, returns results in definition order and
+  shares explicitly supplied context. Skip conditions run once; retries are explicit and do not
+  roll back context or external effects. Default failure stops dispatch and drains active work.
+- Workflow abort is cooperative and preserves its reason. Runtime close drains accepted queued
+  steps. Collect mode returns failures without setting the application exit code.
+- `trackProcess()` observes an already-spawned child with piped streams. Stdout routing is explicit;
+  capture is bounded, log forwarding is coordinated, and zero exit requires drained output.
+  Cancellation terminates the direct child, not its process tree. Spawning remains caller-owned.
+
 ### Output and Rendering
 
 - Status, log, human, JSON, and NDJSON output uses stderr by default; stdout remains caller-owned.
@@ -61,6 +76,23 @@ package documentation must preserve.
 - Ordinary text is sanitized. Raw ANSI requires `dangerouslyRawAnsi()`.
 - Width helpers preserve grapheme and ANSI boundaries and account for CJK, emoji, combining marks,
   tabs, and configurable ambiguous width.
+- Optional timing supplies finite numeric elapsed/rate/ETA fields from a monotonic clock, with a
+  recent five-second rate window. Timing is disabled by default and terminal durations freeze.
+- Byte/custom units and count/rate formatters affect human presentation while events retain raw
+  numeric values. Display formatter failures fall back without changing task results.
+- Explicit GitHub Actions mode groups output and escapes source annotations and summary Markdown.
+  Machine/silent modes take precedence; ordinary task/log text cannot issue workflow commands.
+- `laqu view` consumes a single v1 NDJSON run from file/stdin, bounds input/state, validates
+  hierarchy and reuses recorded timing. Viewer exit status describes viewing, not recorded failure.
+
+### Consumer Testing
+
+- `/testing` supplies real-runtime captures, fake TTY resize/backpressure/error streams and manual
+  measurement clocks without replacing process globals, checking updates or writing CI summaries.
+- Task assertions inspect latest state and reject ambiguous titles; summary assertions inspect
+  selected final counts. Clock advance measures time without executing timers.
+- Test stream capture is bounded and overflow is observable. Raw live writes are not a terminal
+  screen emulation; application output must use the supplied runtime/streams to be captured.
 
 ### Lifecycle and Compatibility
 

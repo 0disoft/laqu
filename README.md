@@ -10,6 +10,10 @@
 lists, or other caller-owned output. Human status goes to stderr by default; CI-safe text and
 versioned JSON/NDJSON events use the same task model when a terminal UI is not appropriate.
 
+Use [workflows](#declarative-workflows) for task lists, [iterable and stream helpers](#iterables-and-streams)
+for existing data pipelines, [GitHub Actions output](#github-actions-output) for CI diagnostics,
+and [the NDJSON viewer](#view-ndjson-records) to inspect a recorded run.
+
 ![Laqu live progress with aligned task and progress columns](media/terminal-preview.svg)
 
 The preview is generated from the live renderer at 100 terminal columns. Column positions adapt to
@@ -126,6 +130,12 @@ same decision.
 - [`examples/nested-tasks.mjs`](examples/nested-tasks.mjs): parent and child task hierarchy
 - [`examples/clean-stdout.mjs`](examples/clean-stdout.mjs): progress on stderr with a JSON result on stdout
 - [`examples/ndjson-events.mjs`](examples/ndjson-events.mjs): versioned NDJSON task and summary events
+- [`examples/iterable-stream.mjs`](examples/iterable-stream.mjs): iterable counts and stream byte metering
+- [`examples/timing.mjs`](examples/timing.mjs): opt-in ETA, rate and elapsed columns
+- [`examples/bytes.mjs`](examples/bytes.mjs): byte units and custom display formatters
+- [`examples/process.mjs`](examples/process.mjs): captured child data and coordinated process logs
+- [`examples/github-actions.mjs`](examples/github-actions.mjs): grouped CI output, annotations and Job Summary
+- [`examples/view.mjs`](examples/view.mjs): replay an actual event recording through the viewer
 - [`examples/workflow.mjs`](examples/workflow.mjs): ordered steps with shared context and skip reasons
 - [`examples/testing.mjs`](examples/testing.mjs): deterministic timing and event assertions without a terminal
 
@@ -438,25 +448,10 @@ Default `mode: "ndjson"` enables `events()`; await harness `flush()` before task
 task, with partial progress/timing expectations. Duplicate titles require selection by `id`.
 `assertSummaryEvent()` checks selected counts in the final summary; both return the matched event.
 
-Choose `mode: "plain"` for stable text assertions, or `mode: "live"` with `columns`/`rows` to exercise
-real live rendering on a fake TTY. `stderr.text()` returns raw captured writes (including live ANSI
-redraw sequences), rather than an emulated terminal screen. `stderr.resize(width, height)` emits
-resize; `block()`/`drain()` simulate backpressure, and `fail(error)` simulates a stream error.
-Standalone `createTestStream()` provides the same stream for an application's own injected output.
-
-`createTestClock(initialTimeMs?)` supplies a reusable measurement clock. `clock.advance(ms)` changes
-event timestamps and progress timing only; it does not execute application timers, promises or
-runtime redraw timers. Use explicit harness `flush()` to sample a new time. Separate harnesses
-do not patch global clocks, redirect `process.stdout`/`stderr`, install process handlers, check for
-updates or write CI summary files. Capture application data through the supplied `stdout` or your
-own injected stream; writes directly to `process.stdout` are outside this harness.
-
-Each captured stream retains at most `maxBytes` UTF-8 bytes (default 1 MiB); overflow is observable
-rather than silently truncated. `clear()` releases captured bytes without resetting runtime state.
-`parseEvents(text)` also parses complete v1 NDJSON captures, accepting CRLF/blank lines, validating
-known fields and ignoring additive fields, with a 1 MiB per-line limit and line-numbered errors.
-These utilities are exported only from `/testing` and add no runtime dependencies or test-runner
-requirement to the normal root import.
+Use `mode: "plain"` for text assertions or `mode: "live"` for fake-TTY resize/backpressure checks.
+The clock controls measurements without running timers, and direct `process.stdout` writes remain
+outside the harness. See the [consumer testing guide](docs/library/testing.md) for stream injection,
+capture limits, duplicate task titles and cleanup. These utilities add no runtime dependencies.
 
 ## Public Imports
 
@@ -768,6 +763,7 @@ See [`examples/process.mjs`](examples/process.mjs) for a runnable local example.
 - [Compatibility policy](docs/library/compatibility.md)
 - [SemVer policy](docs/library/semver.md)
 - [Migration guide](docs/library/migration-guide.md)
+- [Consumer testing guide](docs/library/testing.md)
 - [Changelog](CHANGELOG.md)
 - [Architecture and operating documentation](docs/README.md)
 - [Contributing](CONTRIBUTING.md)
@@ -799,6 +795,16 @@ git tag -a v2.1.2 -m "v2.1.2"
 git push origin main v2.1.2
 ```
 
-The npm package must define a Trusted Publisher connection for GitHub Actions with organization/user `0disoft`, repository `laqu`, workflow filename `release.yml`, environment name `npm`, and `npm publish` allowed. The GitHub repository must also define an `npm` environment with required reviewers and a deployment tag rule that allows only `v*.*.*` tags.
+The npm package must define a Trusted Publisher connection for GitHub Actions with organization/user
+`0disoft`, repository `laqu`, workflow filename `release.yml`, environment name `npm`, and npm publish
+permission. The publish job targets the GitHub `npm` environment and obeys its configured protection
+rules. Required reviewers or deployment restrictions, when configured, must be satisfied before it
+runs; repository workflow files do not establish those external settings.
 
-On a matching tag push, the workflow first verifies the tag, package metadata, tests, build, and installed-tarball consumer checks with read-only repository permissions. The publish job then waits on the `npm` environment gate, repeats package verification on the tagged commit, packs the release tarball, uploads that exact tarball as a retained workflow artifact, publishes the same tarball to npm with provenance through OIDC, and creates a GitHub Release from the matching `CHANGELOG.md` section.
+Before tagging, wait for main-branch CI, including Node.js 22 and the three-platform checks. On a
+matching tag push, the release workflow verifies the tag, package metadata, curated changelog,
+tests, build and installed-tarball consumers with read-only repository permissions. After any
+configured environment approvals, the publish job repeats package verification on the tagged
+commit, packs the release tarball, retains that exact artifact and publishes it with OIDC provenance.
+A final job creates the GitHub Release from the matching `CHANGELOG.md` section. Confirm the run,
+registry version/dist-tag and published tarball before treating publication as complete.

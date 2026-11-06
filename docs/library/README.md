@@ -22,6 +22,23 @@ This repository type owns public API surface, package compatibility, semantic ve
 - Package artifact and export surface: package.json files, types, and exports fields.
 - Deprecation and migration policy: docs/library/migration-guide.md.
 
+## Choose a Starting Point
+
+| Need                                       | Public API or tool               | Example                                             |
+| ------------------------------------------ | -------------------------------- | --------------------------------------------------- |
+| Ordered or bounded parallel steps          | `workflow()`                     | [Workflow](../../examples/workflow.mjs)             |
+| Count iterable items or stream bytes       | `iterate()` / `meter()`          | [Wrappers](../../examples/iterable-stream.mjs)      |
+| Estimate duration and throughput           | `timing`                         | [Timing](../../examples/timing.mjs)                 |
+| Download sizes or custom units             | `unit`, `byteBase`, `formatters` | [Bytes](../../examples/bytes.mjs)                   |
+| Coordinate an existing child process       | `trackProcess()`                 | [Process](../../examples/process.mjs)               |
+| Groups, source diagnostics and Job Summary | `githubActions`                  | [GitHub Actions](../../examples/github-actions.mjs) |
+| Inspect saved progress                     | `laqu view`                      | [Viewer](../../examples/view.mjs)                   |
+| Assert CLI behavior                        | `/testing`                       | [Testing guide](testing.md)                         |
+
+Use [public-api.md](public-api.md) for signatures and lifecycle contracts, and
+[migration-guide.md](migration-guide.md) for upgrades from an existing installation. Full usage
+examples remain in the root README; the testing guide covers capture and measurement details.
+
 ## Review Blockers
 
 - Public exports change without semver and migration notes.
