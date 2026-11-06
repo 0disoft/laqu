@@ -9,6 +9,7 @@ import { chooseRenderer } from "./renderer.js";
 import { packageVersion } from "./package-info.js";
 import { updateNotifier } from "./update-notifier.js";
 import { createMeter, iterateProgress } from "./wrappers.js";
+import { prepareWorkflow, runWorkflow } from "./workflow.js";
 import { timingColumns } from "./timing.js";
 import {
   advanceProgress,
@@ -20,6 +21,9 @@ import {
 } from "./task-store.js";
 import { compileTheme } from "./theme.js";
 import type {
+  WorkflowOptions,
+  WorkflowTask,
+  WorkflowTaskResult,
   ProcessResult,
   TrackProcessOptions,
   IterateOptions,
@@ -190,8 +194,20 @@ class LaquRuntime implements ProgressRuntime {
     if (callback === undefined) {
       throw new TypeError("task callback is required");
     }
+    return this.#runScopedTask(title, options, callback);
+  }
 
-    const handle = this.#createRootHandle(title, options, true);
+  async #runScopedTask<T>(
+    title: string,
+    options: TaskOptions,
+    callback: (task: TaskHandle) => T | Promise<T>,
+    parent?: TaskHandle,
+  ): Promise<Awaited<T>> {
+    const handle =
+      parent === undefined
+        ? this.#createRootHandle(title, options, true)
+        : this.#createChildHandle(parent.id, title, options, true);
+    if (parent !== undefined) this.store.retainForScope(handle.id);
     this.#activeScopedTasks += 1;
     let result!: Awaited<T>;
     let callbackFailure: { error: unknown } | undefined;
@@ -242,6 +258,30 @@ class LaquRuntime implements ProgressRuntime {
       throw cleanupFailure.error;
     }
     return result;
+  }
+
+  workflow(
+    tasks: readonly WorkflowTask[],
+    options?: WorkflowOptions,
+  ): Promise<readonly WorkflowTaskResult[]>;
+  workflow<Context>(
+    tasks: readonly WorkflowTask<Context>[],
+    options: WorkflowOptions<Context>,
+  ): Promise<readonly WorkflowTaskResult[]>;
+  async workflow<Context>(
+    tasks: readonly WorkflowTask<Context>[],
+    options: WorkflowOptions<Context> = {} as WorkflowOptions<Context>,
+  ): Promise<readonly WorkflowTaskResult[]> {
+    const definitions = prepareWorkflow(tasks, options);
+    const settings = { ...options };
+    return this.task(
+      settings.title ?? "Workflow",
+      settings.signal === undefined ? {} : { signal: settings.signal },
+      (parent) =>
+        runWorkflow(definitions, settings, parent, (title, taskOptions, callback) =>
+          this.#runScopedTask(title, taskOptions, callback, parent),
+        ),
+    );
   }
 
   iterate<T>(

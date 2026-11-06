@@ -15,6 +15,18 @@ if (typeof createLaqu !== "function") {
 assert.equal(formatBytes(1_048_576, 1024), "1 MiB");
 
 const wrappers = createLaqu({ progressPolicy: "silent", stderr: { write: () => true } });
+const workflowContext = { count: 0 };
+const workflow = await wrappers.workflow(
+  [
+    { title: "installed workflow", task: ({ context }) => ++context.count },
+    { title: "installed skip", skip: "cache hit", task: () => {} },
+  ],
+  { context: workflowContext },
+);
+assert.deepEqual(workflow, [
+  { status: "succeeded", attempts: 1, value: 1 },
+  { status: "skipped", attempts: 0, message: "cache hit" },
+]);
 const trackedChild = spawn(process.execPath, ["-e", "process.stdout.write('installed process')"], {
   stdio: ["ignore", "pipe", "pipe"],
 });

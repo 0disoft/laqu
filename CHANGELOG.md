@@ -7,6 +7,8 @@ Notable user-facing changes to `@0disoft/laqu` are recorded here. The project fo
 
 ### Added
 
+- Added declarative `workflow()` steps with typed context, sequential/bounded parallel execution,
+  async skip conditions, explicit retries, failure collection and cooperative cancellation.
 - Added `laqu view` for file/stdin NDJSON with live/plain rendering, recorded units/timing/hierarchy,
   final summaries, bounded input/retention, line-numbered errors and CLI signal cleanup.
 - Added opt-in GitHub Actions output with runtime-wide grouping, escaped failure annotations,

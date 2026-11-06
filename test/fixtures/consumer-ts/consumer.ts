@@ -2,6 +2,11 @@ import { spawn } from "node:child_process";
 
 import {
   createLaqu,
+  type WorkflowOptions,
+  type WorkflowTask,
+  type WorkflowTaskContext,
+  type WorkflowTaskHandle,
+  type WorkflowTaskResult,
   type GitHubActionsOptions,
   type TaskLocation,
   LaquProcessError,
@@ -38,6 +43,30 @@ const runtime: ProgressRuntime = createLaqu({
   checkForUpdates: false,
 });
 const task = runtime.createTask("consumer types", { ratio: 0.25 });
+const workflowOptions: WorkflowOptions<{ count: number }> = {
+  context: { count: 0 },
+  concurrency: 2,
+};
+const definitions: readonly WorkflowTask<{ count: number }>[] = [
+  {
+    title: "typed workflow",
+    retry: 1,
+    skip: async (context) => context.count > 10,
+    task: ({ task, context, signal, attempt }: WorkflowTaskContext<{ count: number }>) => {
+      const handle: WorkflowTaskHandle = task;
+      handle.advance(1);
+      signal.throwIfAborted();
+      return context.count + attempt;
+    },
+  },
+];
+const workflowResults: readonly WorkflowTaskResult[] = await runtime.workflow(
+  definitions,
+  workflowOptions,
+);
+void workflowResults;
+// @ts-expect-error Context-bearing steps must supply their context.
+void runtime.workflow(definitions);
 const githubOptions: GitHubActionsOptions = { group: "Types", summary: false };
 const location: TaskLocation = { file: "src/types.ts", line: 1, column: 1 };
 runtime.createTask("typed location", { location }).succeed();

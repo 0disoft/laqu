@@ -100,6 +100,12 @@ try {
   }
 
   runExample("nested-tasks.mjs");
+  const workflow = runExample("workflow.mjs");
+  if (
+    JSON.parse(workflow.stdout).states.join(",") !== "succeeded,skipped,succeeded" ||
+    !workflow.stderr.includes("Compile")
+  )
+    throw new Error("workflow example must run ordered steps and keep caller stdout clean");
   const wrapped = JSON.parse(runExample("iterable-stream.mjs").stdout);
   if (wrapped.copied !== "hello world" || wrapped.results?.length !== 3) {
     throw new Error("iterable/stream example must preserve caller results");
@@ -190,7 +196,7 @@ try {
       entryCount: packageRecord.entryCount,
       installedConsumer: true,
       strictTypes: true,
-      examplesExecuted: 9,
+      examplesExecuted: 10,
       viewerCli: true,
     })}\n`,
   );

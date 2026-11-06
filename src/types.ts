@@ -162,7 +162,51 @@ export interface ProcessResult {
   readonly stderr?: Buffer;
 }
 
+/** The runner owns the lifecycle of each workflow step. */
+export type WorkflowTaskHandle = Omit<TaskHandle, "succeed" | "fail" | "cancel" | "skip">;
+
+export interface WorkflowTaskContext<Context = undefined> {
+  readonly context: Context;
+  readonly task: WorkflowTaskHandle;
+  readonly signal: AbortSignal;
+  /** One-based execution attempt. */
+  readonly attempt: number;
+}
+
+export interface WorkflowTask<Context = undefined> {
+  readonly title: string;
+  readonly task: (scope: WorkflowTaskContext<Context>) => unknown | Promise<unknown>;
+  readonly options?: Omit<TaskOptions, "signal">;
+  readonly skip?:
+    | boolean
+    | string
+    | ((context: Context) => boolean | string | Promise<boolean | string>);
+  /** Extra attempts after callback failure, default zero. */
+  readonly retry?: number;
+}
+
+export type WorkflowOptions<Context = undefined> = {
+  readonly title?: string;
+  readonly concurrency?: number;
+  /** Stop starting steps after the first exhausted failure; default true. */
+  readonly exitOnError?: boolean;
+  readonly signal?: AbortSignal;
+} & (undefined extends Context ? { readonly context?: Context } : { readonly context: Context });
+
+export type WorkflowTaskResult =
+  | { readonly status: "succeeded"; readonly attempts: number; readonly value: unknown }
+  | { readonly status: "failed"; readonly attempts: number; readonly error: unknown }
+  | { readonly status: "skipped"; readonly attempts: 0; readonly message?: string };
+
 export interface ProgressRuntime {
+  workflow(
+    tasks: readonly WorkflowTask[],
+    options?: WorkflowOptions,
+  ): Promise<readonly WorkflowTaskResult[]>;
+  workflow<Context>(
+    tasks: readonly WorkflowTask<Context>[],
+    options: WorkflowOptions<Context>,
+  ): Promise<readonly WorkflowTaskResult[]>;
   trackProcess(child: ChildProcess, options: TrackProcessOptions): Promise<ProcessResult>;
   iterate<T>(
     source: Iterable<T> | AsyncIterable<T>,

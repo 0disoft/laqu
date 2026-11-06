@@ -37,6 +37,26 @@ are cancelled when the last subscribed runtime closes. Checks never block flush 
 The live ledger header uses the version embedded from package metadata during the build.
 Runtime imports do not resolve Laqu's own package or read its package.json, including in bundled CLIs.
 
+## Declarative Workflows
+
+`ProgressRuntime.workflow(tasks, options?)` returns ordered `WorkflowTaskResult[]`. Exported types
+include `WorkflowTask<Context>`, `WorkflowOptions<Context>`, `WorkflowTaskContext<Context>` and
+`WorkflowTaskHandle`. Context-bearing definitions require an options object with typed `context`.
+Callbacks return unknown values; narrow the result's status before reading value/error/message.
+
+Options select a parent `title`, positive integer `concurrency` (default 1), `exitOnError` (default
+true), and cooperative `signal`. Step definitions supply `title`, `task`, optional task `options`
+excluding signal, boolean/string/async `skip`, and extra-attempt `retry` (default zero). Definitions
+are validated and copied before application code runs. The runner owns terminal states; step handles
+only update progress/text or create caller-owned children. Parent and steps use normal v1 events.
+
+Default failure stops dispatch, drains active callbacks, then preserves the original rejection.
+Collect mode returns failed results and leaves the parent failed. Abort stops dispatch/retries and
+rejects with the supplied reason after cooperative cleanup. Skip errors are not retried. Retrying
+resets direct progress but never shared context, external side effects or children. Runtime close
+drains the entire accepted workflow, including queued steps. These are additive minor-release APIs;
+there are no default process-global hooks, dependency, package metadata or event schema changes.
+
 ## Iterable and Stream Helpers
 
 `ProgressRuntime.iterate(source, options?)` returns an async iterator of awaited values. Exported

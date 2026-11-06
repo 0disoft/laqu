@@ -114,6 +114,20 @@ tracked secret files, ignored build/cache artifacts, and generated-output drift.
 - Live output used a simulated terminal locally. Hosted Actions UI, real ConPTY and other OS/Node
   combinations remain unverified; benchmarks were omitted because this is a viewer/API extension.
 
+## Declarative Workflows — 2026-11-07
+
+- `bun run check` passed: typecheck, lint without warnings, format, build, and 313 tests; the
+  existing Windows ConPTY smoke test was skipped because its platform harness is unavailable.
+- Thirteen workflow tests cover typed context, ordered results, bounded concurrency, skip reasons,
+  original rejection values, explicit retries/progress reset, cooperative abort, retention and
+  external/in-callback close draining. Failures stop dispatch before scoped output cleanup.
+- `bun run pack:check` passed: offline installed ESM and strict TypeScript consumers, ten examples
+  with caller stdout preserved, and the existing installed viewer executable checks.
+- README, public API, migration guide, changelog, and consumer fixtures were updated. Public APIs
+  are additive minor-release changes. No version, dependencies, package metadata, CI, repository
+  hygiene or process-global handler changes. Cross-platform/Node-version and real terminal checks
+  were not run; arbitrary callbacks must cooperate with cancellation, and retries cannot undo effects.
+
 ## Repository Shape
 
 library validation must protect public API compatibility, runtime compatibility, package exports, generated declarations, and consumer fixture behavior.

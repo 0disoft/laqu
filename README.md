@@ -126,6 +126,7 @@ same decision.
 - [`examples/nested-tasks.mjs`](examples/nested-tasks.mjs): parent and child task hierarchy
 - [`examples/clean-stdout.mjs`](examples/clean-stdout.mjs): progress on stderr with a JSON result on stdout
 - [`examples/ndjson-events.mjs`](examples/ndjson-events.mjs): versioned NDJSON task and summary events
+- [`examples/workflow.mjs`](examples/workflow.mjs): ordered steps with shared context and skip reasons
 
 Run an example after installing dependencies:
 
@@ -165,6 +166,55 @@ Once the callback settles, its record follows the normal retention policy again.
 
 Error messages are read once. If an error object cannot be inspected safely, progress uses a
 generic message while the scoped task still rethrows the original value.
+
+## Declarative Workflows
+
+```ts
+const results = await progress.workflow(
+  [
+    {
+      title: "Compile",
+      options: { total: 2 },
+      task: async ({ context, task, signal, attempt }) => {
+        signal.throwIfAborted();
+        task.advance(1);
+        context.artifacts.push("dist/app.js");
+        task.advance(1);
+        return { artifact: context.artifacts[0], attempt };
+      },
+    },
+    { title: "Cache", skip: "cache hit", task: () => {} },
+  ],
+  { title: "Build", context: { artifacts: [] as string[] } },
+);
+```
+
+Steps run in array order by default. Set `concurrency: N` to bound parallel execution; results
+always retain definition order. Each step has `options` for normal progress/unit/location metadata,
+and runs under a workflow parent task. The parent and steps participate in the existing renderers,
+events, retention and runtime close/draining. Await the workflow and close the runtime in `finally`.
+
+`skip` accepts a boolean, a reason string (including an empty string), or an async context predicate.
+Only `false` runs the step; predicates are evaluated once when a worker reaches it. Predicate
+failure fails the step without retry. Callbacks receive shared `context`, a progress-only `task`
+handle, a `signal`, and one-based `attempt`. The runner owns step terminal states; child tasks
+created with `task.child()` remain caller-owned. Avoid depending on context writes from another
+parallel step; use sequential execution when a later step needs an earlier result.
+
+The default `exitOnError: true` stops dispatch on the first exhausted failure, waits for active
+callbacks and their output cleanup, then rejects with the original failure value. Unstarted steps
+are omitted from events. Active steps are allowed to finish. `exitOnError: false` runs all steps and
+returns an array of `{ status, attempts, value? | error? | message? }` results; the parent is still
+marked failed if any step failed. Error objects stay in memory and are not serialized into events.
+
+Per-step `retry: N` permits N additional callback attempts, immediately and on the same step task.
+The default is zero; enable retries only for operations safe to repeat. Direct progress is reset
+to the step's initial options; shared context, external side effects and caller-owned children
+are not rolled back. Intermediate failures do not mark the step failed or emit failure annotations.
+Pass a workflow `signal` for cooperative cancellation: no further steps/retries start after abort,
+callbacks receive the signal, and rejection preserves its reason after active callbacks settle.
+Callbacks must observe it to interrupt an in-flight operation; the runner cannot preempt arbitrary
+promises. No signal handlers, dependency graphs, rollback or automatic process exit changes are added.
 
 ## Manual Tasks
 

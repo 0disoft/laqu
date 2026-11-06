@@ -802,6 +802,12 @@ function validatedMaxRecords(value: number, name: string): number {
   return value;
 }
 
+export function validateTaskOptions(options: TaskOptions): void {
+  assertTaskOptions(options);
+  progressFromOptions(options);
+  validatedWeight(options.weight);
+}
+
 function assertTaskOptions(options: TaskOptions): void {
   if (typeof options !== "object" || options === null || Array.isArray(options)) {
     throw new TypeError("task options must be an object");

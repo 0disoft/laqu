@@ -5,6 +5,12 @@
 
 ## Unreleased Additions
 
+`workflow()` optionally runs declarative steps using existing task renderers/events. Existing manual
+and scoped task usage needs no migration. Use sequential execution for dependent context writes;
+parallel callbacks share context without synchronization. Retries are opt-in and must be safe to
+repeat. Default failure rejects after active work settles; collect mode returns failures and does
+not set the process exit code. Pass a signal to cancellable I/O and close the runtime in `finally`.
+
 The optional `laqu view` executable reads existing v1 NDJSON files/stdin. Existing import paths
 and event production need no migration. Use a single-run recording and UTF-8 input; viewer exit
 status reports whether viewing succeeded, not the recorded command's exit status.

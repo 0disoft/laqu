@@ -32,6 +32,11 @@ export {
   type LaquTaskEvent,
 } from "./events.js";
 export type {
+  WorkflowOptions,
+  WorkflowTask,
+  WorkflowTaskContext,
+  WorkflowTaskHandle,
+  WorkflowTaskResult,
   GitHubActionsOptions,
   TaskLocation,
   TrackProcessOptions,
