@@ -1,4 +1,5 @@
-import type { TaskOptions } from "./types.js";
+import { ProgressTiming } from "./timing.js";
+import type { TaskOptions, TaskTiming } from "./types.js";
 
 export type TaskStatus = "pending" | "running" | "succeeded" | "failed" | "skipped" | "cancelled";
 
@@ -21,6 +22,7 @@ export type AggregateProgress =
   | { readonly kind: "mixed" };
 
 export interface TaskSnapshot {
+  readonly timing?: TaskTiming;
   readonly id: string;
   readonly parentId: string | undefined;
   readonly title: string;
@@ -66,6 +68,7 @@ export interface LogRecord {
 }
 
 interface TaskNode {
+  timing: ProgressTiming | undefined;
   id: string;
   parentId: string | undefined;
   title: string;
@@ -112,6 +115,8 @@ export class TaskStore {
   readonly #maxLogs: number;
   readonly #maxTerminalTasks: number;
   readonly #recordOutput: boolean;
+  readonly #trackTiming: boolean;
+  readonly #now: () => number;
   #outputRecords: OutputRecord[] = [];
   #outputOverflowed = false;
   readonly #summaryCounts = {
@@ -132,6 +137,8 @@ export class TaskStore {
       readonly maxLogs?: number | undefined;
       readonly maxTerminalTasks?: number | undefined;
       readonly recordOutput?: boolean | undefined;
+      readonly trackTiming?: boolean;
+      readonly now?: () => number;
     } = {},
   ) {
     this.#maxLogs = validatedMaxRecords(options.maxLogs ?? 1_000, "maxLogs");
@@ -140,6 +147,8 @@ export class TaskStore {
       "maxTerminalTasks",
     );
     this.#recordOutput = options.recordOutput ?? false;
+    this.#trackTiming = options.trackTiming ?? false;
+    this.#now = options.now ?? (() => performance.now());
   }
 
   createTask(title: string, options: TaskOptions = {}, parentId?: string): string {
@@ -152,6 +161,7 @@ export class TaskStore {
     this.#nextId += 1;
     const now = Date.now();
     const node: TaskNode = {
+      timing: this.#trackTiming ? new ProgressTiming(progress, this.#now) : undefined,
       id,
       parentId,
       title,
@@ -194,6 +204,7 @@ export class TaskStore {
     }
     const previousStatus = node.status;
     applyUpdate(node, update);
+    node.timing?.update(node.progress, isTerminalStatus(node.status));
     this.#markChanged(node);
     this.#recordStatusTransition(node.id, previousStatus, node.status);
   }
@@ -205,6 +216,7 @@ export class TaskStore {
     }
     const previousStatus = node.status;
     applyUpdate(node, update);
+    node.timing?.update(node.progress, isTerminalStatus(node.status));
     this.#markChanged(node);
     this.#recordStatusTransition(node.id, previousStatus, node.status);
   }
@@ -256,6 +268,11 @@ export class TaskStore {
   }
 
   snapshot(incrementalOutput = false): RuntimeSnapshot {
+    if (this.#trackTiming) {
+      for (const node of this.#tasks.values()) {
+        if (!isTerminalStatus(node.status)) this.#markChanged(node);
+      }
+    }
     const incremental = incrementalOutput && this.#recordOutput;
     const snapshot = {
       tasks: incremental
@@ -345,6 +362,7 @@ export class TaskStore {
       }
 
       const children = [...node.children].map((childId) => requireSnapshot(snapshots, childId));
+      const aggregateFromChildren = children.length > 0 || node.prunedChildren !== undefined;
       snapshots.set(node.id, {
         id: node.id,
         parentId: node.parentId,
@@ -352,7 +370,8 @@ export class TaskStore {
         status: node.status,
         progress: node.progress,
         aggregate: aggregateProgress(node.progress, children, node.prunedChildren),
-        aggregateFromChildren: children.length > 0 || node.prunedChildren !== undefined,
+        aggregateFromChildren,
+        ...(node.timing === undefined ? {} : { timing: node.timing.read(aggregateFromChildren) }),
         message: node.message,
         detail: node.detail,
         weight: node.weight,

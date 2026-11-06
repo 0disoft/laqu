@@ -7,6 +7,8 @@ Notable user-facing changes to `@0disoft/laqu` are recorded here. The project fo
 
 ### Added
 
+- Added opt-in ETA, direct count rate, and elapsed timing with responsive live columns, a recent
+  five-second moving average, idle refresh, and optional finite `task.timing` event fields.
 - Added lazy `iterate()` helpers for synchronous/asynchronous sources and backpressure-aware Node
   stream `meter()` transforms, with automatic counts, completion, failure, and cancellation states.
   These additive public APIs are intended for the next minor release; existing usage is unchanged.

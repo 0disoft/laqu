@@ -51,7 +51,7 @@ const liveChunks = [];
 const live = createLaqu({
   stderr: {
     isTTY: true,
-    columns: 80,
+    columns: 120,
     write: (chunk) => {
       liveChunks.push(chunk);
       return true;
@@ -59,6 +59,7 @@ const live = createLaqu({
   },
   env: {},
   checkForUpdates: false,
+  timing: true,
   theme: { useColor: false },
 });
 live.createTask("package version", { ratio: 0.5 });
@@ -67,6 +68,7 @@ const metadata = JSON.parse(
   readFileSync(new URL("../package.json", import.meta.resolve("@0disoft/laqu")), "utf8"),
 );
 assert.ok(liveChunks.join("").includes(`laqu ${metadata.version}`));
+for (const column of ["ETA", "RATE", "ELAPSED"]) assert.ok(liveChunks.join("").includes(column));
 
 const chunks = [];
 const stderr = {
@@ -76,6 +78,7 @@ const stderr = {
   },
 };
 const runtime = createLaqu({
+  timing: true,
   stderr,
   env: {},
   format: "ndjson",
@@ -133,6 +136,8 @@ const terminal = events
   .at(-1);
 assert.equal(terminal.task.status, "failed");
 assert.equal(terminal.task.message, original.message);
+assert.equal(typeof terminal.task.timing.elapsedMs, "number");
+assert.ok(Number.isFinite(terminal.task.timing.elapsedMs));
 assert.deepEqual(events.find((event) => event.type === "summary").tasks, {
   total: 4,
   running: 0,

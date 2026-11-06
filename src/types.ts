@@ -29,6 +29,8 @@ export interface RuntimeEnvironment {
 }
 
 export interface RuntimeOptions {
+  /** Opt in to timing columns and event metrics; true selects all three columns. */
+  readonly timing?: boolean | readonly TimingColumn[];
   readonly stdout?: StreamTarget;
   readonly stderr?: StreamTarget;
   readonly statusStream?: StreamTarget;
@@ -41,6 +43,17 @@ export interface RuntimeOptions {
   readonly theme?: ThemeInput;
   readonly manageProcessLifecycle?: boolean;
   readonly checkForUpdates?: boolean;
+}
+
+export type TimingColumn = "eta" | "rate" | "elapsed";
+
+export interface TaskTiming {
+  /** Monotonic duration, frozen when the task reaches a terminal state. */
+  readonly elapsedMs: number;
+  /** Direct count units per second over the recent five seconds, including idle time. */
+  readonly ratePerSecond?: number;
+  /** Remaining milliseconds, present only for a running task with a usable count rate and total. */
+  readonly etaMs?: number;
 }
 
 export interface RuntimeRetentionOptions {

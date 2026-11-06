@@ -201,6 +201,45 @@ progress output.
 Abort signals still cancel their tasks safely while close waits for scoped callbacks, including
 manual root and child tasks. This internal cancellation does not permit new caller mutations.
 
+## ETA, Speed, and Elapsed Time
+
+Opt in to timing without changing your task updates:
+
+```ts
+const progress = createLaqu({ timing: true });
+// Or select just the columns you need:
+// const progress = createLaqu({ timing: ["eta", "elapsed"] });
+
+for await (const item of progress.iterate(items, { title: "Process items" })) {
+  await processItem(item);
+}
+await progress.close();
+```
+
+Wide live ledgers add `ETA`, `RATE`, and `ELAPSED` columns. Narrower ledgers prioritize ETA,
+then rate, then elapsed; compact rows between 32 and 63 columns reserve space for ETA when
+selected. Extremely narrow terminals retain the existing compact progress row. Live timing
+refreshes once per second even while progress is idle. Plain output includes selected metrics
+on ordinary task output without generating periodic CI log lines. Timing is off by default.
+
+Speed is direct count units per second (`/s`), using a time-weighted moving average over the
+recent five seconds, including idle time. A byte meter therefore measures bytes/s; an iterable
+measures items/s. Counts at task creation are a baseline, not work performed during this run.
+ETA needs a known total and positive speed. Samples shorter than 250 ms, resets, and total
+changes suppress the estimate until new samples are available. Unavailable values display `--`;
+after a five-second stall speed falls to zero and ETA is hidden. Completed tasks freeze elapsed
+time and stop estimating ETA. Child aggregates and ratio-only tasks show elapsed time without
+inventing a shared count unit or throughput.
+
+With timing enabled, JSON/NDJSON task events also include optional `task.timing`:
+
+```json
+{ "elapsedMs": 2000, "ratePerSecond": 25, "etaMs": 2000 }
+```
+
+Unknown rate/ETA fields are omitted. These additive fields keep event schema version 1; consumers
+should continue to ignore unfamiliar fields. See [`examples/timing.mjs`](examples/timing.mjs).
+
 ## Iterables and Streams
 
 Wrap a synchronous or asynchronous iterable without manually updating a task:

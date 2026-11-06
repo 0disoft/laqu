@@ -49,6 +49,19 @@ tracked secret files, ignored build/cache artifacts, and generated-output drift.
   declarations, all public imports, and four examples. No dependency, CI, or version changes.
 - Real terminal and other Node.js/OS runtime combinations were not exercised in this local run.
 
+## Timing Metrics — 2026-11-07
+
+- `bun run check` passed: typecheck, lint, formatting, build, and 257 tests; the Windows ConPTY
+  smoke test was skipped because its harness is unavailable. New cases use a deterministic
+  monotonic clock to check the moving window, idle decay, resets, terminal freezing, finite event
+  fields, responsive layouts, and live refresh timer cleanup.
+- `bun run pack:check` passed with offline tarball installation, ESM timing/wrapper usage, strict
+  public declarations, all package imports, and five examples with parseable caller stdout.
+- Updated README, public API, migration guide, and unreleased changelog. Timing is opt-in; event
+  schema remains version 1. No package metadata, dependencies, CI, or repository hygiene changes.
+- Cross-platform/Node.js-version runs, a real terminal, and benchmarks were not exercised; this
+  run covers local source, fake terminals, and installed-package consumers only.
+
 ## Repository Shape
 
 library validation must protect public API compatibility, runtime compatibility, package exports, generated declarations, and consumer fixture behavior.

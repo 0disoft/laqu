@@ -1,7 +1,8 @@
 import { logEvent, summaryEvent, taskEvent, type LaquEvent } from "./events.js";
 import { packageVersion } from "./package-info.js";
+import { timingValue } from "./timing.js";
 import { renderSegments, text, type CompiledTheme } from "./theme.js";
-import type { OutputFormat, ProgressPolicy, StreamCapability } from "./types.js";
+import type { OutputFormat, ProgressPolicy, StreamCapability, TimingColumn } from "./types.js";
 import { displayWidth, sanitizeText, truncateToColumns, wrapToColumns } from "./width.js";
 import type { LogRecord, RuntimeSnapshot, TaskSnapshot, TaskStatus } from "./task-store.js";
 
@@ -29,6 +30,7 @@ export interface RendererDecision {
 export type JsonSerialization = "none" | "ndjson" | "array";
 
 export interface RendererOptions {
+  readonly timing?: readonly TimingColumn[];
   readonly format: OutputFormat;
   readonly policy: ProgressPolicy;
   readonly capability: StreamCapability;
@@ -51,7 +53,7 @@ export function chooseRenderer(options: RendererOptions): RendererDecision {
   }
   if (options.policy === "plain") {
     return {
-      renderer: new PlainLogRenderer(options.theme),
+      renderer: new PlainLogRenderer(options.theme, undefined, undefined, options.timing),
       live: false,
       jsonSerialization: "none",
     };
@@ -61,13 +63,18 @@ export function chooseRenderer(options: RendererOptions): RendererDecision {
     (options.policy === "auto" && options.capability === "tty" && options.format === "human")
   ) {
     return {
-      renderer: new AnsiLiveRenderer(options.theme, options.columns, options.maxRows),
+      renderer: new AnsiLiveRenderer(
+        options.theme,
+        options.columns,
+        options.maxRows,
+        options.timing,
+      ),
       live: true,
       jsonSerialization: "none",
     };
   }
   return {
-    renderer: new PlainLogRenderer(options.theme),
+    renderer: new PlainLogRenderer(options.theme, undefined, undefined, options.timing),
     live: false,
     jsonSerialization: "none",
   };
@@ -81,6 +88,7 @@ export class AnsiLiveRenderer implements Renderer {
     private readonly theme: CompiledTheme,
     private readonly columns: number | (() => number),
     private readonly maxRows: number | (() => number),
+    private readonly timing: readonly TimingColumn[] = [],
   ) {}
 
   render(snapshot: RuntimeSnapshot): Frame {
@@ -108,7 +116,7 @@ export class AnsiLiveRenderer implements Renderer {
     return {
       kind: "live",
       scrollbackLines,
-      lines: rowsForSnapshot(snapshot, this.theme, columns, maxRows, rows),
+      lines: rowsForSnapshot(snapshot, this.theme, columns, maxRows, rows, this.timing),
     };
   }
 }
@@ -121,6 +129,7 @@ export class PlainLogRenderer implements Renderer {
     private readonly theme: CompiledTheme,
     _columns?: number,
     _maxRows?: number,
+    private readonly timing: readonly TimingColumn[] = [],
   ) {}
 
   render(snapshot: RuntimeSnapshot): Frame {
@@ -133,7 +142,7 @@ export class PlainLogRenderer implements Renderer {
         if (record.kind === "log") {
           lines.push(sanitizeText(record.log.message));
         } else {
-          lines.push(renderTaskRow(record.task, this.theme));
+          lines.push(renderTaskRow(record.task, this.theme, undefined, this.timing));
           this.#seenTaskStates.set(record.task.id, humanTaskStateKey(record.task));
         }
       }
@@ -149,7 +158,7 @@ export class PlainLogRenderer implements Renderer {
         continue;
       }
       this.#seenTaskStates.set(row.id, state);
-      lines.push(renderTaskRow(row, this.theme));
+      lines.push(renderTaskRow(row, this.theme, undefined, this.timing));
     }
 
     return lines.length === 0 ? { kind: "none" } : { kind: "plain", lines };
@@ -232,6 +241,7 @@ function rowsForSnapshot(
   columns: number,
   maxRows: number,
   rows: readonly TaskSnapshot[],
+  timing: readonly TimingColumn[],
 ): string[] {
   const prioritized = prioritizeTasks(rows);
   if (rows.length === 0) {
@@ -243,10 +253,10 @@ function rowsForSnapshot(
   const available = decorated ? maxRows - 5 : maxRows;
   const taskBudget = rows.length > available && available > 1 ? available - 1 : available;
   const visible = prioritized.slice(0, taskBudget);
-  const layout = ledger ? ledgerLayout(visible, columns) : undefined;
+  const layout = ledger ? ledgerLayout(visible, columns, timing) : undefined;
   const output = visible.map((task) =>
     layout === undefined
-      ? renderTaskRow(task, theme, columns)
+      ? renderTaskRow(task, theme, columns, timing.includes("eta") ? ["eta"] : [])
       : renderLedgerRow(task, theme, layout),
   );
   const hidden = rows.length - visible.length;
@@ -259,7 +269,21 @@ function rowsForSnapshot(
     output.unshift(
       `${theme.format(text("laqu", "accent"))} ${theme.format(text(packageVersion, "muted"))}  ${theme.format(text("─".repeat(Math.max(0, columns - displayWidth(heading) - 2)), "muted"))}`,
       theme.format(
-        text(ledgerCells(["TASK", "PROGRESS", "COUNT", "%", "STATE"], layout, theme), "muted"),
+        text(
+          ledgerCells(
+            [
+              "TASK",
+              "PROGRESS",
+              "COUNT",
+              "%",
+              ...layout.timing.map((column) => column.toUpperCase()),
+              "STATE",
+            ],
+            layout,
+            theme,
+          ),
+          "muted",
+        ),
       ),
       rule,
     );
@@ -271,17 +295,43 @@ function rowsForSnapshot(
   return output;
 }
 
-type LedgerLayout = readonly [number, number, number, number, number];
+interface LedgerLayout {
+  readonly widths: readonly number[];
+  readonly timing: readonly TimingColumn[];
+}
 
-function ledgerLayout(tasks: readonly TaskSnapshot[], columns: number): LedgerLayout {
-  const title = Math.max(14, Math.min(32, Math.floor(columns * 0.28)));
+function ledgerLayout(
+  tasks: readonly TaskSnapshot[],
+  columns: number,
+  timing: readonly TimingColumn[],
+): LedgerLayout {
+  const selected: TimingColumn[] = [];
+  let available = columns;
+  for (const column of ["eta", "rate", "elapsed"] as const) {
+    const cost = column === "rate" ? 12 : 11;
+    if (timing.includes(column) && available - cost >= 68) {
+      selected.push(column);
+      available -= cost;
+    }
+  }
+  const title = Math.max(14, Math.min(32, Math.floor(available * 0.28)));
   const count = tasks.reduce(
     (width, task) => Math.max(width, Math.min(12, displayWidth(ledgerCount(task)))),
     5,
   );
   // Five cells, separated by two spaces each; keep the bar at exactly 20 cells.
-  const countWidth = Math.min(count, columns - title - 22 - 5 - 8 - 8);
-  return [title, 22, countWidth, 5, columns - title - 22 - countWidth - 5 - 8];
+  const countWidth = Math.min(count, available - title - 22 - 5 - 8 - 8);
+  return {
+    widths: [
+      title,
+      22,
+      countWidth,
+      5,
+      ...selected.map((column) => (column === "rate" ? 10 : 9)),
+      available - title - 22 - countWidth - 5 - 8,
+    ],
+    timing: selected,
+  };
 }
 
 function ledgerCell(value: string, width: number, theme: CompiledTheme, right = false): string {
@@ -296,14 +346,16 @@ function ledgerCells(
   theme: CompiledTheme,
 ): string {
   return values
-    .map((value, index) => ledgerCell(value, layout[index] ?? 0, theme, index === 2 || index === 3))
+    .map((value, index) =>
+      ledgerCell(value, layout.widths[index] ?? 0, theme, index >= 2 && index < values.length - 1),
+    )
     .join("  ");
 }
 
 function renderLedgerRow(task: TaskSnapshot, theme: CompiledTheme, layout: LedgerLayout): string {
   const [bar, count, percent] = ledgerProgress(task, theme);
   const title = renderSegments(theme, [
-    text(theme.tokens.indent.repeat(Math.min(task.depth, layout[0]))),
+    text(theme.tokens.indent.repeat(Math.min(task.depth, layout.widths[0] ?? 0))),
     text(statusSymbol(task, theme), statusStyle(task.status)),
     text(theme.tokens.gap),
     text(
@@ -318,15 +370,22 @@ function renderLedgerRow(task: TaskSnapshot, theme: CompiledTheme, layout: Ledge
         : task.status
       : sanitizeText(task.message);
   const detail = task.detail === undefined ? "" : `${theme.tokens.gap}${sanitizeText(task.detail)}`;
-  const cells = [title, bar, count, percent, `${state}${detail}`];
+  const cells = [
+    title,
+    bar,
+    count,
+    percent,
+    ...layout.timing.map((column) => timingValue(task.timing, column)),
+    `${state}${detail}`,
+  ];
   return cells
     .map((value, index) => {
       if (index === 0 || index === 1) {
-        return ledgerCell(value, layout[index], theme);
+        return ledgerCell(value, layout.widths[index] ?? 0, theme);
       }
       const style = statusStyle(task.status);
       return theme.format(
-        text(ledgerCell(value, layout[index] ?? 0, theme, index === 2 || index === 3), style),
+        text(ledgerCell(value, layout.widths[index] ?? 0, theme, index < cells.length - 1), style),
       );
     })
     .join("  ");
@@ -448,7 +507,12 @@ function pruneSeenTaskStates(
   }
 }
 
-function renderTaskRow(task: TaskSnapshot, theme: CompiledTheme, columns?: number): string {
+function renderTaskRow(
+  task: TaskSnapshot,
+  theme: CompiledTheme,
+  columns?: number,
+  timing: readonly TimingColumn[] = [],
+): string {
   const symbol = statusSymbol(task, theme);
   const indent = theme.tokens.indent.repeat(task.depth);
   const progress = progressText(task, theme);
@@ -466,14 +530,32 @@ function renderTaskRow(task: TaskSnapshot, theme: CompiledTheme, columns?: numbe
     text(progress === "" ? "" : `${theme.tokens.gap}${progress}`, "accent"),
     text(message),
   ]);
+  const timingText =
+    task.timing === undefined
+      ? ""
+      : timing
+          .map((column) => `${column.toUpperCase()} ${timingValue(task.timing, column)}`)
+          .join(" · ");
+  const suffix = timingText === "" ? "" : `${theme.tokens.gap}${timingText}`;
   const rendered = `${row}${detail}`;
+  if (columns !== undefined && columns >= 32 && suffix !== "") {
+    const clippedSuffix = truncateToColumns(suffix, columns - 1, theme.tokens);
+    return `${truncateToColumns(rendered, columns - displayWidth(clippedSuffix), theme.tokens)}${clippedSuffix}`;
+  }
   return columns === undefined
-    ? rendered
+    ? `${rendered}${suffix}`
     : truncateToColumns(rendered, columns, { overflowMarker: theme.tokens.overflowMarker });
 }
 
 function taskStateKey(task: TaskSnapshot): string {
-  return JSON.stringify([task.status, task.message, task.detail, task.progress, task.aggregate]);
+  return JSON.stringify([
+    task.status,
+    task.message,
+    task.detail,
+    task.progress,
+    task.aggregate,
+    task.timing,
+  ]);
 }
 
 function humanTaskStateKey(task: TaskSnapshot): string {

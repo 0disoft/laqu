@@ -9,6 +9,10 @@
 scoped task calls need no migration. Await each wrapper before closing its runtime; early iterable
 exit cancels, while stream success covers input passage rather than downstream persistence.
 
+`timing: true` or a selected timing-column array enables ETA, direct count rate, elapsed display,
+and optional event `task.timing` fields. Timing remains off by default. Event schema version stays
+1: consumers should ignore these additive fields. No minimum runtime or package entrypoint changes.
+
 ## Upgrading to 2.0.0
 
 Only one active runtime can use a status-stream object. Creating a second runtime for the same

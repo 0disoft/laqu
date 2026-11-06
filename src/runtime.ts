@@ -6,6 +6,7 @@ import { chooseRenderer } from "./renderer.js";
 import { packageVersion } from "./package-info.js";
 import { updateNotifier } from "./update-notifier.js";
 import { createMeter, iterateProgress } from "./wrappers.js";
+import { timingColumns } from "./timing.js";
 import {
   advanceProgress,
   ratioProgress,
@@ -44,6 +45,7 @@ export function createLaqu(options: RuntimeOptions = {}): ProgressRuntime {
 
 export function createProgressRuntime(options: RuntimeOptions = {}): ProgressRuntime {
   assertRuntimeOptions(options);
+  const timing = timingColumns(options.timing);
   const stderr = options.statusStream ?? options.stderr ?? process.stderr;
   const env = options.env ?? process.env;
   const capability = options.streamCapability ?? detectCapability(stderr, env);
@@ -55,6 +57,7 @@ export function createProgressRuntime(options: RuntimeOptions = {}): ProgressRun
     policy,
     capability,
     theme,
+    timing,
     columns: () => normalizedColumns(stderr.columns),
     maxRows: () => normalizedRows(stderr.rows, configuredMaxRows),
   };
@@ -63,6 +66,7 @@ export function createProgressRuntime(options: RuntimeOptions = {}): ProgressRun
     maxLogs: options.retention?.maxLogs,
     maxTerminalTasks: options.retention?.maxTerminalTasks,
     recordOutput: !decision.live && policy !== "silent" && policy !== "never",
+    trackTiming: timing.length > 0,
   });
   const statusStreamLease = acquireStatusStreamLease(stderr);
   if (statusStreamLease === undefined) {
@@ -83,6 +87,7 @@ export function createProgressRuntime(options: RuntimeOptions = {}): ProgressRun
       policy,
       statusStreamLease,
       decision.live ? stderr : undefined,
+      timing.length > 0,
     );
     if (options.manageProcessLifecycle === true) {
       runtime.manageProcessLifecycle();
@@ -108,6 +113,7 @@ export function createProgressRuntime(options: RuntimeOptions = {}): ProgressRun
 }
 
 class LaquRuntime implements ProgressRuntime {
+  #timingTimer: ReturnType<typeof setInterval> | undefined;
   #timer: ReturnType<typeof setTimeout> | undefined;
   #flushPromise: Promise<void> | undefined;
   #gracefulClosePromise: Promise<void> | undefined;
@@ -131,8 +137,13 @@ class LaquRuntime implements ProgressRuntime {
     private readonly policy: ProgressPolicy,
     private readonly statusStreamLease: StatusStreamLease,
     resizeTarget: StreamTarget | undefined,
+    trackTiming: boolean,
   ) {
     if (resizeTarget !== undefined) {
+      if (trackTiming) {
+        this.#timingTimer = setInterval(() => this.markDirty(true), 1_000);
+        this.#timingTimer.unref();
+      }
       this.#terminalResizeCleanup = subscribeToResize(resizeTarget, () => {
         this.coordinator.invalidateLiveLayout(normalizedColumns(resizeTarget.columns));
         this.markDirty(true);
@@ -141,6 +152,8 @@ class LaquRuntime implements ProgressRuntime {
   }
 
   disposeInfrastructure(): void {
+    clearInterval(this.#timingTimer);
+    this.#timingTimer = undefined;
     this.#updateCheckCleanup?.();
     this.#updateCheckCleanup = undefined;
     this.#processLifecycle?.dispose();

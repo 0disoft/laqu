@@ -6,6 +6,8 @@ import {
   type LaquOutputErrorCode,
   type IterateOptions,
   type MeterOptions,
+  type TaskTiming,
+  type TimingColumn,
   type ProgressRuntime,
   type RenderableSegment,
 } from "@0disoft/laqu";
@@ -13,7 +15,9 @@ import { LAQU_EVENT_SCHEMA, LAQU_EVENT_SCHEMA_VERSION, type LaquEvent } from "@0
 import { compileTheme, type CompiledTheme } from "@0disoft/laqu/theme";
 import { displayWidth, tokenizeAnsi, type AnsiToken, type WidthOptions } from "@0disoft/laqu/width";
 
+const timing: readonly TimingColumn[] = ["eta", "rate", "elapsed"];
 const runtime: ProgressRuntime = createLaqu({
+  timing,
   format: "json",
   progressPolicy: "silent",
   manageProcessLifecycle: false,
@@ -53,6 +57,8 @@ const tokenKinds: readonly AnsiToken["kind"][] = tokenizeAnsi("\u001b[32mok\u001
 );
 const outputErrorCode: LaquOutputErrorCode = "LAQU_OUTPUT_BACKPRESSURE_TIMEOUT";
 const outputError = new LaquOutputError(outputErrorCode, "consumer probe");
+const timingMetrics: TaskTiming = { elapsedMs: 1_000, ratePerSecond: 5, etaMs: 2_000 };
+void timingMetrics;
 
 await runtime.close();
 

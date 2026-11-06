@@ -51,6 +51,22 @@ replacing stream buffering/backpressure. Input completion succeeds the supplied 
 premature destruction fails/cancels it. It does not certify downstream completion. Await the
 pipeline and then close the runtime. Existing root and subpath imports remain compatible.
 
+## Timing
+
+`RuntimeOptions.timing` accepts `true` or a readonly array of exported `TimingColumn` values
+(`"eta"`, `"rate"`, `"elapsed"`). `false`, omission, and an empty array disable collection and the
+live refresh timer. The selected columns adapt to terminal width with ETA taking priority.
+Plain output does not schedule periodic redraws. The runtime disposes its live timing timer on
+close; it does not keep a process alive.
+
+When enabled, task events expose optional exported `TaskTiming` in `task.timing`: `elapsedMs`,
+optional `ratePerSecond`, and optional `etaMs`. Clock measurements are monotonic. Direct counter
+or determinate progress supplies the rate unit; child aggregates and ratio-only progress expose
+elapsed only. The rate averages the recent five seconds; insufficient samples, progress resets,
+and total changes reset estimates. Terminal timing freezes. All fields are finite and missing
+estimates are omitted, preserving event schema version 1. These optional additions require no
+migration and are intended for a minor release.
+
 ## Compatibility Contract
 
 - Runtime target: Node.js 22+

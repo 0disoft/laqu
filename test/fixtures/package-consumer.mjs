@@ -104,6 +104,10 @@ try {
   if (wrapped.copied !== "hello world" || wrapped.results?.length !== 3) {
     throw new Error("iterable/stream example must preserve caller results");
   }
+  const timed = runExample("timing.mjs");
+  if (JSON.parse(timed.stdout).processed !== 20 || !timed.stderr.includes("ELAPSED")) {
+    throw new Error("timing example must preserve stdout results and display status timing");
+  }
   const ndjson = runExample("ndjson-events.mjs");
   const events = ndjson.stderr
     .trim()
@@ -120,7 +124,7 @@ try {
       entryCount: packageRecord.entryCount,
       installedConsumer: true,
       strictTypes: true,
-      examplesExecuted: 4,
+      examplesExecuted: 5,
     })}\n`,
   );
 } finally {
