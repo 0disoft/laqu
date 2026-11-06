@@ -145,6 +145,24 @@ tracked secret files, ignored build/cache artifacts, and generated-output drift.
   Vitest-specific integration and benchmarks were not exercised. The test clock measures time but
   does not execute timers; application work must use injected runtimes/streams and cooperate on abort.
 
+## 2.2.0 Release Preparation — 2026-11-07
+
+- `bun run check` passed on Windows/Node.js 24.18.0/Bun 1.4.4: typecheck, lint, format, build and
+  327 tests, zero failures. One Windows ConPTY smoke test was skipped because its harness is absent.
+- `bun run pack:check` passed for `@0disoft/laqu@2.2.0`: an offline tarball install, five public
+  imports, strict TypeScript consumers, eleven examples, and installed viewer file/stdin/help checks.
+- `node tools/extract-release-notes.mjs v2.2.0 <temporary-output>` extracted the curated release
+  section successfully. The existing preview generator refreshed the renderer-owned SVG for 2.2.0.
+- Updated README/examples navigation, consumer testing guide, product/architecture/operations docs,
+  public API and migration guidance, changelog and version-derived metadata. New capabilities are
+  additive; Node.js 22+, ESM, event schema v1 and zero third-party runtime dependencies are retained.
+- No dependency, CI workflow/runner, repository hygiene or environment protection settings changed.
+  External settings were inspected: the npm environment exists and currently has no protection
+  rules; documentation now describes configured rules rather than asserting nonexistent reviewers.
+- This records local preparation, not hosted CI or publication. Main CI, release workflow, registry
+  metadata and installed published-package verification provide the separate remote release evidence.
+  Benchmarks and manual terminal UI checks were omitted because no rendering behavior changed here.
+
 ## Repository Shape
 
 library validation must protect public API compatibility, runtime compatibility, package exports, generated declarations, and consumer fixture behavior.

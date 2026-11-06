@@ -2,6 +2,10 @@
 
 This document summarizes the public package surface for `@0disoft/laqu`.
 
+Version 2.2.0 adds workflow, iterable/stream, timing, unit/formatter, process and GitHub Actions APIs,
+the `laqu view` executable, and `/testing`. Existing imports and defaults remain supported; event
+schema version stays 1. See the migration guide for adopting these additions from 2.1.x.
+
 ## Repository Type Contract
 
 This repository type owns public API surface, package compatibility, semantic versioning, migration guidance, distribution artifacts, and consumer-facing deprecation policy.
@@ -86,7 +90,7 @@ or determinate progress supplies the rate unit; child aggregates and ratio-only 
 elapsed only. The rate averages the recent five seconds; insufficient samples, progress resets,
 and total changes reset estimates. Terminal timing freezes. All fields are finite and missing
 estimates are omitted, preserving event schema version 1. These optional additions require no
-migration and are intended for a minor release.
+migration and are available since 2.2.0.
 
 ## Units and Formatters
 
@@ -121,7 +125,7 @@ period. No process-global handlers or process-tree management are added.
 
 `maxBuffer` defaults to 1 MiB combined capture; `maxLineLength` defaults to 16,384 UTF-16 code units
 (at least 2); `killTimeoutMs` defaults to 1000. Validation leaves child ownership with the caller.
-These additive APIs are intended for the next minor release; existing tasks and event schema stay compatible.
+These additive APIs are available since 2.2.0; existing tasks and event schema stay compatible.
 
 ## GitHub Actions
 

@@ -5,6 +5,8 @@ Notable user-facing changes to `@0disoft/laqu` are recorded here. The project fo
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-11-07
+
 ### Added
 
 - Added `@0disoft/laqu/testing` with isolated real-runtime captures, manual measurement clocks,
@@ -23,7 +25,19 @@ Notable user-facing changes to `@0disoft/laqu` are recorded here. The project fo
   five-second moving average, idle refresh, and optional finite `task.timing` event fields.
 - Added lazy `iterate()` helpers for synchronous/asynchronous sources and backpressure-aware Node
   stream `meter()` transforms, with automatic counts, completion, failure, and cancellation states.
-  These additive public APIs are intended for the next minor release; existing usage is unchanged.
+
+### Changed
+
+- Expanded feature navigation and runnable examples, added a consumer testing guide, and updated
+  the product/architecture contracts and release verification instructions.
+
+### Compatibility
+
+- All features in this release are additive. Node.js 22+, ESM, clean caller stdout, and event
+  schema version 1 remain supported, with no third-party runtime dependencies.
+- Timing and GitHub Actions output are opt-in; workflow retries default to zero and cancellation
+  remains cooperative. Existing manual/scoped task APIs need no migration.
+- The package adds the `laqu` executable and `/testing` export while preserving existing imports.
 
 ## [2.1.2] - 2026-10-25
 
@@ -156,7 +170,8 @@ older Bun versions interpreted as a package specifier. The fixture now uses an a
 
 - Adopted the TypeScript 7 toolchain.
 
-[Unreleased]: https://github.com/0disoft/laqu/compare/v2.1.2...HEAD
+[Unreleased]: https://github.com/0disoft/laqu/compare/v2.2.0...HEAD
+[2.2.0]: https://github.com/0disoft/laqu/compare/v2.1.2...v2.2.0
 [2.1.2]: https://github.com/0disoft/laqu/compare/v2.1.1...v2.1.2
 [2.1.1]: https://github.com/0disoft/laqu/compare/v2.0.0...v2.1.1
 [2.0.0]: https://github.com/0disoft/laqu/compare/v1.1.9...v2.0.0

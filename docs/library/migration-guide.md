@@ -3,7 +3,12 @@
 - Status: Active
 - Owner: Maintainers
 
-## Unreleased Additions
+## Upgrading to 2.2.0
+
+This is an additive release for existing 2.x consumers. Upgrade the package, then opt into the
+integrations needed by your CLI. Existing manual/scoped tasks, output defaults and imports remain
+supported. The package adds a `laqu` executable and `/testing` import, and keeps Node.js 22+, ESM,
+no third-party runtime dependencies and event schema version 1.
 
 The optional `@0disoft/laqu/testing` entrypoint supplies private streams, a manual clock and event
 assertions for consumer tests. Existing imports and production options do not change. Inject its
@@ -36,13 +41,14 @@ Task `unit`, `byteBase`, and COUNT/RATE `formatters` are optional. Existing unit
 its original format. Consumers can ignore additive event unit metadata and keep computing with
 raw counts/rates. Display formatter functions are never part of the event payload.
 
-`iterate()` and `meter()` are optional additions for the next minor release. Existing manual and
+`iterate()` and `meter()` are optional additions in 2.2.0. Existing manual and
 scoped task calls need no migration. Await each wrapper before closing its runtime; early iterable
 exit cancels, while stream success covers input passage rather than downstream persistence.
 
 `timing: true` or a selected timing-column array enables ETA, direct count rate, elapsed display,
 and optional event `task.timing` fields. Timing remains off by default. Event schema version stays
-1: consumers should ignore these additive fields. No minimum runtime or package entrypoint changes.
+1: consumers should ignore these additive fields. Timing collection changes no existing import or
+minimum runtime requirements.
 
 ## Upgrading to 2.0.0
 
@@ -54,11 +60,12 @@ to independent runtimes. Close the first runtime before reusing its stream.
 Task events also include `ownProgress` alongside aggregate `progress`, so consumers can read direct
 counts without interpreting a counter as a percentage. Existing consumers may ignore the new field.
 
-## Upgrading Within 1.x
+## Upgrading Within a Compatible Major
 
 Read the release notes, keep imports on the documented package root or subpaths, and run the
-consumer's type check and representative CLI tests. Existing 1.x public behavior should remain
-compatible under the semantic versioning policy.
+consumer's type check and representative CLI tests. Existing usage within the same major should
+remain compatible under the semantic versioning policy; consult the relevant major migration
+section when crossing from 1.x to 2.x.
 
 Applications should always:
 
@@ -72,9 +79,9 @@ Applications should always:
 
 ## Deprecated or Breaking APIs
 
-There are no documented deprecated APIs or major-version migrations at version 1.1.0. Future
-deprecations and breaking changes must be added here with old usage, replacement usage, lifecycle
-differences, and the first version containing the change.
+There are no deprecated APIs as of 2.2.0. The 2.0.0 major change is documented above. Future
+deprecations and breaking changes must include old usage, replacement usage, lifecycle differences,
+and the first version containing the change.
 
 Version 1.1.0 makes output failure observable. Callers that previously ignored status-stream write
 failure should handle rejection from `flush()` and `close()`. Use `LaquOutputError.code` for stable
