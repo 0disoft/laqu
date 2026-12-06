@@ -4,7 +4,7 @@ import { neutralizeWorkflowCommands } from "./github-actions.js";
 import type { Frame, JsonSerialization, Renderer } from "./renderer.js";
 import type { RuntimeSnapshot } from "./task-store.js";
 import type { StreamTarget } from "./types.js";
-import { displayWidth } from "./width.js";
+import { TerminalScreen } from "./terminal-screen.js";
 
 type JsonEvents = Extract<Frame, { readonly kind: "json" }>["events"];
 
@@ -39,19 +39,9 @@ export class LaquOutputError extends Error {
   }
 }
 
-export class TerminalLease {
-  closed = false;
-  renderedLineCount = 0;
-  cursorHiddenByUs = 0;
-  rawModeChangedByUs = false;
-  activeBars = 0;
-  renderTimer: ReturnType<typeof setTimeout> | undefined;
-  partialLineKnownByUs = false;
-  lastLiveLines: readonly string[] = [];
-}
-
 export class OutputCoordinator {
-  readonly lease = new TerminalLease();
+  readonly lease = { closed: false };
+  readonly #screen: TerminalScreen;
   #waitingForDrain = false;
   #drainPromise: Promise<void> | undefined;
   #drainTimer: ReturnType<typeof setTimeout> | undefined;
@@ -59,7 +49,6 @@ export class OutputCoordinator {
   #protectWorkflowOutput = false;
   #jsonArrayStarted = false;
   #jsonArrayNeedsComma = false;
-  #liveLayoutInvalidated = false;
   readonly #pendingFrames: (Frame | undefined)[] = [];
   #pendingHead = 0;
   #pendingLiveFrame: PendingLiveFrame | undefined;
@@ -92,6 +81,7 @@ export class OutputCoordinator {
     private readonly backpressureTimeoutMs = 1_000,
     private readonly maxPendingFrames = 4_096,
   ) {
+    this.#screen = new TerminalScreen(live);
     if (target.on !== undefined && target.off !== undefined) {
       try {
         target.on("error", this.#onStreamError);
@@ -167,15 +157,7 @@ export class OutputCoordinator {
   }
 
   invalidateLiveLayout(columns: number): void {
-    if (!this.live || this.lease.closed || !Number.isSafeInteger(columns) || columns <= 0) {
-      return;
-    }
-    let physicalRows = 0;
-    for (const line of this.lease.lastLiveLines) {
-      physicalRows += Math.max(1, Math.ceil(displayWidth(line) / columns));
-    }
-    this.lease.renderedLineCount = physicalRows;
-    this.#liveLayoutInvalidated = true;
+    if (this.live && !this.lease.closed) this.#screen.resize(columns);
   }
 
   async flush(): Promise<void> {
@@ -226,13 +208,7 @@ export class OutputCoordinator {
         }
       }
       if (this.live) {
-        const cursor = this.#showCursor();
-        const cleanup =
-          this.lease.renderedLineCount > 0
-            ? `${cursor}\u001b[0m\n`
-            : cursor.length > 0
-              ? `${cursor}\u001b[0m`
-              : "";
+        const cleanup = this.#screen.cleanup();
         if (closeFailure === undefined && this.#outputError === undefined) {
           this.#writeRaw(cleanup);
           try {
@@ -259,12 +235,7 @@ export class OutputCoordinator {
       this.target.off?.("close", this.#onStreamClose);
       this.target.off?.("finish", this.#onStreamFinish);
       this.lease.closed = true;
-      this.lease.renderedLineCount = 0;
-      this.lease.cursorHiddenByUs = 0;
-      this.lease.activeBars = 0;
-      this.lease.partialLineKnownByUs = false;
-      this.lease.lastLiveLines = [];
-      this.#liveLayoutInvalidated = false;
+      this.#screen.reset();
       this.#jsonArrayStarted = false;
       this.#jsonArrayNeedsComma = false;
       this.#clearPending();
@@ -385,39 +356,10 @@ export class OutputCoordinator {
   }
 
   #writeLive(scrollbackLines: readonly string[], lines: readonly string[]): void {
-    if (
-      !this.#liveLayoutInvalidated &&
-      scrollbackLines.length === 0 &&
-      sameLines(lines, this.lease.lastLiveLines)
-    ) {
-      return;
-    }
-    const cursor = this.#hideCursor();
-    const clear = this.lease.renderedLineCount > 0 ? eraseLines(this.lease.renderedLineCount) : "";
-    const scrollback = scrollbackLines.length > 0 ? `${scrollbackLines.join("\n")}\n` : "";
-    const liveLines = lines.length > 0 ? lines.join("\n") : "";
-    const chunk = `${cursor}${clear}${scrollback}${liveLines}\u001b[0m`;
-    this.lease.renderedLineCount = lines.length;
-    this.lease.partialLineKnownByUs = lines.length > 0;
-    this.lease.lastLiveLines = [...lines];
-    this.#liveLayoutInvalidated = false;
+    const chunk = this.#screen.render(scrollbackLines, lines);
+    if (chunk === undefined) return;
+    this.#screen.recordFrame(lines);
     this.#writeRaw(chunk);
-  }
-
-  #hideCursor(): string {
-    if (!this.live || this.lease.cursorHiddenByUs > 0) {
-      return "";
-    }
-    this.lease.cursorHiddenByUs += 1;
-    return "\u001b[?25l";
-  }
-
-  #showCursor(): string {
-    if (!this.live || this.lease.cursorHiddenByUs === 0) {
-      return "";
-    }
-    this.lease.cursorHiddenByUs = 0;
-    return "\u001b[?25h";
   }
 
   #writeRaw(chunk: string): void {
@@ -603,16 +545,4 @@ export class OutputCoordinator {
       throw this.#outputError;
     }
   }
-}
-
-function sameLines(left: readonly string[], right: readonly string[]): boolean {
-  return left.length === right.length && left.every((line, index) => line === right[index]);
-}
-
-function eraseLines(count: number): string {
-  let output = "\r\u001b[2K";
-  for (let index = 1; index < count; index += 1) {
-    output += "\u001b[1A\r\u001b[2K";
-  }
-  return output;
 }
