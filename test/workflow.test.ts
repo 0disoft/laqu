@@ -3,6 +3,7 @@ import { setImmediate as turn } from "node:timers/promises";
 import test from "node:test";
 
 import { createLaqu, type LaquEvent, type LaquTaskEvent, type WorkflowTask } from "../src/index.js";
+import { createTestStream, parseEvents } from "../src/testing-entry.js";
 
 function recorder() {
   const chunks: string[] = [];
@@ -210,19 +211,37 @@ test("collect mode continues after failures and keeps the workflow failed", asyn
 });
 
 test("retry is explicit, resets progress, and uses one task without transient failures", async () => {
-  const { runtime, tasks } = recorder();
+  const stderr = createTestStream();
+  const runtime = createLaqu({
+    format: "ndjson",
+    stderr,
+    env: {},
+    retention: { maxTerminalTasks: 0 },
+  });
   const attempts: number[] = [];
   const ids = new Set<string>();
+  let retryState: LaquTaskEvent["task"] | undefined;
   const results = await runtime.workflow([
     {
       title: "retry",
       retry: 1,
-      options: { total: 2 },
-      task: ({ task, attempt }) => {
+      options: { total: 2, detail: "starting detail" },
+      task: async ({ task, attempt }) => {
         ids.add(task.id);
         attempts.push(attempt);
+        if (attempt === 1) {
+          task.advance(2);
+          task.setDetail("first attempt detail");
+          await runtime.flush();
+          throw new Error("temporary");
+        }
+        await runtime.flush();
+        const latest = parseEvents(stderr.text()).findLast(
+          (event) => event.type === "task" && event.task.id === task.id,
+        );
+        if (latest?.type !== "task") throw new Error("missing retry task event");
+        retryState = latest.task;
         task.advance(2);
-        if (attempt === 1) throw new Error("temporary");
         return "ok";
       },
     },
@@ -231,9 +250,29 @@ test("retry is explicit, resets progress, and uses one task without transient fa
   deepStrictEqual(attempts, [1, 2]);
   strictEqual(ids.size, 1);
   deepStrictEqual(results, [{ status: "succeeded", attempts: 2, value: "ok" }]);
-  const last = tasks().find((task) => task.title === "retry")!;
-  strictEqual(last.status, "succeeded");
-  deepStrictEqual(last.ownProgress, {
+  const states = parseEvents(stderr.text()).flatMap((event) =>
+    event.type === "task" && event.task.title === "retry" ? [event.task] : [],
+  );
+  deepStrictEqual(new Set(states.map((task) => task.id)), ids);
+  deepStrictEqual(
+    states.filter(({ status }) => status !== "running").map(({ status }) => status),
+    ["succeeded"],
+  );
+  strictEqual(
+    states.some((task) => task.detail === "first attempt detail"),
+    true,
+  );
+  strictEqual(retryState?.status, "running");
+  strictEqual(retryState?.detail, "starting detail");
+  deepStrictEqual(retryState?.ownProgress, {
+    kind: "determinate",
+    current: 0,
+    total: 2,
+    ratio: 0,
+    overrun: false,
+  });
+  strictEqual(states.at(-1)?.status, "succeeded");
+  deepStrictEqual(states.at(-1)?.ownProgress, {
     kind: "determinate",
     current: 2,
     total: 2,
