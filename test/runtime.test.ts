@@ -2,7 +2,9 @@ import { deepStrictEqual, rejects, strictEqual, throws } from "node:assert";
 import { spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { resolve } from "node:path";
+import { Writable } from "node:stream";
 import test from "node:test";
+import { setImmediate as turn } from "node:timers/promises";
 
 import type { LaquEvent } from "../src/events.js";
 import { createLaqu } from "../src/index.js";
@@ -180,6 +182,73 @@ test("json format emits a parseable event array", async () => {
     true,
   );
 });
+
+test(
+  "JSON close drains ordered records and waits for the array terminator",
+  { timeout: 5_000 },
+  async () => {
+    const chunks: string[] = [];
+    const releaseFirstWrite = Promise.withResolvers<void>();
+    const footerStarted = Promise.withResolvers<void>();
+    const releaseFooter = Promise.withResolvers<void>();
+    const stderr = new Writable({
+      highWaterMark: 1,
+      write(chunk: Buffer, _encoding, callback) {
+        const text = chunk.toString("utf8");
+        chunks.push(text);
+        if (chunks.length === 1) void releaseFirstWrite.promise.then(() => callback());
+        else if (text === "]\n") {
+          footerStarted.resolve();
+          void releaseFooter.promise.then(() => callback());
+        } else callback();
+      },
+    });
+    const runtime = createLaqu({ stderr, env: {}, format: "json" });
+    runtime.log("before the backlog");
+    const flushing = runtime.flush();
+    runtime.createTask("queued").succeed();
+    runtime.log("after the queued task");
+    let closed = false;
+    const closing = runtime.close().then(() => {
+      closed = true;
+    });
+    const completion = Promise.all([flushing, closing]);
+
+    try {
+      strictEqual(stderr.writableNeedDrain, true);
+      strictEqual(chunks.length, 1);
+      releaseFirstWrite.resolve();
+      await Promise.race([
+        footerStarted.promise,
+        completion.then(() => {
+          throw new Error("close completed before writing the array terminator");
+        }),
+      ]);
+      await turn();
+      strictEqual(closed, false);
+    } finally {
+      releaseFirstWrite.resolve();
+      releaseFooter.resolve();
+      await completion;
+    }
+
+    const events = JSON.parse(chunks.join("")) as LaquEvent[];
+    deepStrictEqual(
+      events.map((event) => {
+        if (event.type === "log") return [event.type, event.message];
+        if (event.type === "task") return [event.type, event.task.title, event.task.status];
+        return [event.type, event.tasks];
+      }),
+      [
+        ["log", "before the backlog"],
+        ["task", "queued", "running"],
+        ["task", "queued", "succeeded"],
+        ["log", "after the queued task"],
+        ["summary", { total: 1, running: 0, succeeded: 1, failed: 0, cancelled: 0, skipped: 0 }],
+      ],
+    );
+  },
+);
 
 test("ndjson format keeps newline-delimited event output", async () => {
   const stderr = new FakeStream();
