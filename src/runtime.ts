@@ -101,6 +101,12 @@ export function createRuntime(
       decision.live,
       decision.jsonSerialization,
     );
+    if (
+      decision.githubActions === undefined &&
+      (env["GITHUB_ACTIONS"] === "true" || capability === "ci")
+    ) {
+      coordinator.protectWorkflowOutput();
+    }
     runtime = new LaquRuntime(
       store,
       coordinator,

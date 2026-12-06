@@ -33,7 +33,11 @@ function streams() {
 
 test("GitHub output groups concurrent tasks once and preserves caller stdout", async () => {
   const output = streams();
-  const runtime = createLaqu({ ...output, env: {}, githubActions: { summary: false } });
+  const runtime = createLaqu({
+    ...output,
+    env: { GITHUB_ACTIONS: "true" },
+    githubActions: { summary: false },
+  });
   await Promise.all([
     runtime.task("build", async () => {
       runtime.log("build log");
@@ -84,6 +88,41 @@ test("ordinary logs and task text cannot issue GitHub workflow commands", async 
   strictEqual(text.match(/::error::forged/gu), null);
   strictEqual(text.includes("##[error]legacy"), false);
   strictEqual(text.match(/::endgroup::/gu)?.length, 1);
+});
+
+test("standard GitHub Actions status output keeps command markers inert", async () => {
+  const marker = "sample ##[marker] ::marker::";
+  for (const format of ["human", "json", "ndjson"] as const) {
+    const output = streams();
+    const runtime = createLaqu({ ...output, env: { GITHUB_ACTIONS: "true" }, format });
+    runtime.log(marker);
+    await runtime.close();
+    const status = output.status.join("");
+    strictEqual(status.includes("##["), false, format);
+    if (format === "human") {
+      ok(status.includes("sample #\u200b#[marker] :\u200b:marker:\u200b:"));
+    } else {
+      const events =
+        format === "json"
+          ? JSON.parse(status)
+          : status
+              .trim()
+              .split("\n")
+              .map((line) => JSON.parse(line));
+      ok(
+        events.some((event: unknown) => {
+          if (
+            typeof event !== "object" ||
+            event === null ||
+            !("type" in event) ||
+            !("message" in event)
+          )
+            return false;
+          return event.type === "log" && event.message === marker;
+        }),
+      );
+    }
+  }
 });
 
 test("summary preserves pruned task results, durations and safe Markdown and appends once", async () => {

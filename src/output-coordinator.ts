@@ -1,5 +1,6 @@
 import { Writable } from "node:stream";
 
+import { neutralizeWorkflowCommands } from "./github-actions.js";
 import type { Frame, JsonSerialization, Renderer } from "./renderer.js";
 import type { RuntimeSnapshot } from "./task-store.js";
 import type { StreamTarget } from "./types.js";
@@ -55,6 +56,7 @@ export class OutputCoordinator {
   #drainPromise: Promise<void> | undefined;
   #drainTimer: ReturnType<typeof setTimeout> | undefined;
   #settleDrain: (() => void) | undefined;
+  #protectWorkflowOutput = false;
   #jsonArrayStarted = false;
   #jsonArrayNeedsComma = false;
   #liveLayoutInvalidated = false;
@@ -103,6 +105,10 @@ export class OutputCoordinator {
     }
   }
 
+  protectWorkflowOutput(): void {
+    this.#protectWorkflowOutput = true;
+  }
+
   render(snapshot: RuntimeSnapshot): void {
     if (this.lease.closed || this.#outputError !== undefined) {
       return;
@@ -127,6 +133,17 @@ export class OutputCoordinator {
   writeFrame(frame: Frame): void {
     if (frame.kind === "none" || this.lease.closed || this.#outputError !== undefined) {
       return;
+    }
+    if (this.#protectWorkflowOutput) {
+      if (frame.kind === "plain") {
+        frame = { kind: "plain", lines: frame.lines.map(neutralizeWorkflowCommands) };
+      } else if (frame.kind === "live") {
+        frame = {
+          kind: "live",
+          lines: frame.lines.map(neutralizeWorkflowCommands),
+          scrollbackLines: frame.scrollbackLines.map(neutralizeWorkflowCommands),
+        };
+      }
     }
     if (this.#waitingForDrain) {
       this.#enqueuePending(frame);
@@ -337,13 +354,19 @@ export class OutputCoordinator {
         this.#jsonArrayStarted = true;
       }
       for (const event of events) {
-        chunk += `${this.#jsonArrayNeedsComma ? "," : ""}${JSON.stringify(event)}`;
+        chunk += `${this.#jsonArrayNeedsComma ? "," : ""}${this.#serializeEvent(event)}`;
         this.#jsonArrayNeedsComma = true;
       }
       this.#writeRaw(chunk);
       return;
     }
-    this.#writeRaw(`${events.map((event) => JSON.stringify(event)).join("\n")}\n`);
+    this.#writeRaw(`${events.map((event) => this.#serializeEvent(event)).join("\n")}\n`);
+  }
+
+  #serializeEvent(event: JsonEvents[number]): string {
+    const json = JSON.stringify(event);
+    // The legacy command marker is active even inside a JSON string.
+    return this.#protectWorkflowOutput ? json.replaceAll("##[", "\\u0023#[") : json;
   }
 
   #writeLive(scrollbackLines: readonly string[], lines: readonly string[]): void {

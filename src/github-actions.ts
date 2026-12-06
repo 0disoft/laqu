@@ -165,7 +165,11 @@ export class GitHubActionsRenderer implements Renderer {
 }
 
 function safeLog(line: string): string {
-  return sanitizeText(line).replaceAll("::", ":\u200b:").replaceAll("##[", "#\u200b#[");
+  return neutralizeWorkflowCommands(sanitizeText(line));
+}
+
+export function neutralizeWorkflowCommands(line: string): string {
+  return line.replaceAll("::", ":\u200b:").replaceAll("##[", "#\u200b#[");
 }
 
 function command(name: string, value: string, properties: Record<string, string> = {}): string {
