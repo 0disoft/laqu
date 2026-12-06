@@ -6,6 +6,7 @@ import test from "node:test";
 
 import {
   createLaqu,
+  LaquOutputError,
   LaquProcessError,
   type LaquEvent,
   type TrackProcessOptions,
@@ -183,6 +184,34 @@ test("runtime close waits for tracked work and still accepts its trailing log ou
   await closing;
   ok(f.events().some((event) => event.type === "log" && event.message === "trailing log"));
   ok(f.events().some((event) => event.type === "summary" && event.tasks.succeeded === 1));
+});
+
+test("a status output failure stops a child that is waiting after one log line", async () => {
+  const cause = new Error("status destination unavailable");
+  const marker = "child waiting for more work";
+  const runtime = createLaqu({
+    format: "ndjson",
+    env: {},
+    stderr: {
+      write(chunk) {
+        if (chunk.includes(marker)) throw cause;
+        return true;
+      },
+    },
+  });
+  const process = child(
+    `process.stdout.write(${JSON.stringify(marker + "\n")}); process.stdin.resume();`,
+  );
+  const failedWrite = (error: unknown) =>
+    error instanceof LaquOutputError &&
+    error.code === "LAQU_OUTPUT_WRITE_FAILED" &&
+    error.cause === cause;
+  await rejects(
+    runtime.trackProcess(process, { stdout: "log", signal: AbortSignal.timeout(5_000) }),
+    failedWrite,
+  );
+  await rejects(runtime.close(), failedWrite);
+  ok(process.exitCode !== null || process.signalCode !== null);
 });
 
 test("capture limits bound memory and terminate output-producing children", async () => {

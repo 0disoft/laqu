@@ -27,6 +27,7 @@ export async function trackChildProcess(
   options: TrackProcessOptions,
   log: (message: string) => void,
   flush: () => Promise<void>,
+  outputFailure: AbortSignal,
 ): Promise<ProcessResult> {
   validateOptions(child, options);
   if (trackedChildren.has(child)) throw new Error("child process is already tracked");
@@ -34,6 +35,8 @@ export async function trackChildProcess(
   const modes = { stdout: options.stdout, stderr: options.stderr ?? "log" };
   const maxBuffer = options.maxBuffer ?? 1_048_576;
   const maxLineLength = options.maxLineLength ?? 16_384;
+  const stopSignal =
+    options.signal === undefined ? outputFailure : AbortSignal.any([options.signal, outputFailure]);
   const captured: Record<"stdout" | "stderr", Buffer[]> = { stdout: [], stderr: [] };
   let capturedBytes = 0;
   let failure: { error: unknown } | undefined;
@@ -76,7 +79,7 @@ export async function trackChildProcess(
     child.stderr?.destroy();
   };
   const onError = (error: Error) => fail(error);
-  const onAbort = () => fail(options.signal!.reason);
+  const onAbort = () => fail(stopSignal.reason);
   let onClose!: (code: number | null, childSignal: NodeJS.Signals | null) => void;
   const closePromise = new Promise<void>((resolve) => {
     onClose = (code, childSignal) => {
@@ -158,8 +161,8 @@ export async function trackChildProcess(
   }
 
   try {
-    options.signal?.addEventListener("abort", onAbort, { once: true });
-    if (options.signal?.aborted === true) onAbort();
+    stopSignal.addEventListener("abort", onAbort, { once: true });
+    if (stopSignal.aborted) onAbort();
     await Promise.all([
       closePromise,
       pump(child.stdout!, "stdout", modes.stdout),
@@ -182,7 +185,7 @@ export async function trackChildProcess(
     return output;
   } finally {
     clearTimeout(killTimer);
-    options.signal?.removeEventListener("abort", onAbort);
+    stopSignal.removeEventListener("abort", onAbort);
     child.off("error", onError);
     child.off("close", onClose);
     trackedChildren.delete(child);

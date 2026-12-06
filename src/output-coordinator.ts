@@ -69,6 +69,7 @@ export class OutputCoordinator {
   #writePromise: Promise<void> | undefined;
   #resolveWrites: (() => void) | undefined;
   #outputError: LaquOutputError | undefined;
+  #failureController: AbortController | undefined;
   readonly #onStreamError = (error: unknown): void => {
     this.#fail(
       new LaquOutputError("LAQU_OUTPUT_WRITE_FAILED", "status stream emitted an error", {
@@ -114,6 +115,12 @@ export class OutputCoordinator {
       return;
     }
     this.writeFrame(this.renderer.render(snapshot));
+  }
+
+  get failureSignal(): AbortSignal {
+    if (this.#outputError !== undefined) return AbortSignal.abort(this.#outputError);
+    this.#failureController ??= new AbortController();
+    return this.#failureController.signal;
   }
 
   reportFailure(error: LaquOutputError): void {
@@ -588,6 +595,7 @@ export class OutputCoordinator {
     this.#resolveWrites?.();
     this.#resolveWrites = undefined;
     this.#writePromise = undefined;
+    this.#failureController?.abort(this.#outputError);
   }
 
   #throwIfFailed(): void {

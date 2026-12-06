@@ -324,6 +324,7 @@ class LaquRuntime implements ProgressRuntime {
           options,
           (message) => this.#taskCloseContext.run(scope, () => this.log(message)),
           () => this.flush(),
+          this.coordinator.failureSignal,
         );
       },
     );
