@@ -219,6 +219,34 @@ test("closing all subscribers aborts a pending request and suppresses late resul
   deepStrictEqual(notices, []);
 });
 
+test("a later subscriber starts a new check after cancellation and ignores the old result", async () => {
+  const { dependencies, writes } = fixture();
+  const attempts: Array<{ signal: AbortSignal; complete: (version: string) => void }> = [];
+  dependencies.fetchVersion = (signal) =>
+    new Promise((complete) => {
+      attempts.push({ signal, complete });
+    });
+  const notifier = createUpdateNotifier(dependencies);
+  const notices: string[] = [];
+
+  const stopFirst = notifier.subscribe((version) => notices.push(version));
+  await setImmediate();
+  stopFirst();
+  const stopSecond = notifier.subscribe((version) => notices.push(version));
+  await setImmediate();
+
+  strictEqual(attempts.length, 2);
+  strictEqual(attempts[0]?.signal.aborted, true);
+  strictEqual(attempts[1]?.signal.aborted, false);
+
+  attempts[0]?.complete("9.0.0");
+  attempts[1]?.complete("2.1.0");
+  await setImmediate();
+  deepStrictEqual(notices, ["2.1.0"]);
+  deepStrictEqual(writes, [JSON.stringify({ checkedAt: 100_000_000, latest: "2.1.0" })]);
+  stopSecond();
+});
+
 test("runtime gates checks and routes notices through live scrollback before close", async (context) => {
   throws(
     () => createLaqu({ checkForUpdates: "yes" as unknown as boolean }),

@@ -18,25 +18,24 @@ interface UpdateDependencies {
 
 export function createUpdateNotifier(dependencies: UpdateDependencies) {
   const listeners = new Set<(version: string) => void>();
-  const controller = new AbortController();
-  let started = false;
+  let pending: AbortController | undefined;
+  let checked = false;
   let announced = false;
-  let available: string | undefined;
 
-  function deliver(): void {
-    if (announced || available === undefined || controller.signal.aborted) return;
+  function deliver(version: string): void {
+    if (announced) return;
     for (const listener of listeners) {
       // At most one notice per process, even with concurrent runtimes.
       announced = true;
-      listener(available);
+      listener(version);
       break;
     }
   }
 
-  async function check(): Promise<void> {
+  async function check(signal: AbortSignal): Promise<void> {
     const now = dependencies.now();
     const cached = await dependencies.readCache().catch(() => undefined);
-    if (controller.signal.aborted) return;
+    if (signal.aborted) return;
     let latest: string | undefined;
     if (cached !== undefined && cached.length <= responseLimit) {
       try {
@@ -56,31 +55,34 @@ export function createUpdateNotifier(dependencies: UpdateDependencies) {
       }
     }
     if (latest === undefined) {
-      latest = await dependencies.fetchVersion(controller.signal);
-      if (controller.signal.aborted || latest === undefined || parseVersion(latest) === undefined)
-        return;
+      latest = await dependencies.fetchVersion(signal);
+      if (signal.aborted || latest === undefined || parseVersion(latest) === undefined) return;
       // Cache storage must not delay the notice or make an update check fail.
       void dependencies.writeCache(JSON.stringify({ checkedAt: now, latest })).catch(() => {});
     }
-    if (isNewerStableVersion(latest, dependencies.currentVersion)) {
-      available = latest;
-      deliver();
-    }
+    if (isNewerStableVersion(latest, dependencies.currentVersion)) deliver(latest);
   }
 
   return {
     subscribe(listener: (version: string) => void): () => void {
-      if (announced || controller.signal.aborted) return () => {};
+      if (announced || checked) return () => {};
       listeners.add(listener);
-      if (!started) {
-        started = true;
-        void check().catch(() => {});
-      } else {
-        queueMicrotask(() => deliver());
+      if (pending === undefined) {
+        const controller = new AbortController();
+        pending = controller;
+        void check(controller.signal)
+          .catch(() => {})
+          .finally(() => {
+            if (pending !== controller) return;
+            pending = undefined;
+            checked = true;
+          });
       }
       return () => {
-        listeners.delete(listener);
-        if (listeners.size === 0) controller.abort();
+        if (!listeners.delete(listener) || listeners.size > 0 || pending === undefined) return;
+        const controller = pending;
+        pending = undefined;
+        controller.abort();
       };
     },
   };
