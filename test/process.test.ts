@@ -213,6 +213,19 @@ test("long UTF-8 logs are fragmented without losing characters or the final part
   ok(logs.every((line) => line.length <= 4));
 });
 
+test("CRLF does not add fragments or remove carriage returns from log content", async () => {
+  const f = fixture();
+  const output = "abcd\r\n12345678\r\nabc\rX\n\r\n";
+  const process = child(`process.stdout.write(${JSON.stringify(output)});`);
+  await f.runtime.trackProcess(process, { stdout: "log", maxLineLength: 4 });
+  await f.close();
+  const logs = f
+    .events()
+    .filter((event) => event.type === "log")
+    .map((event) => event.message);
+  deepStrictEqual(logs, ["abcd", "1234", "5678", "abc\r", "X", ""]);
+});
+
 test("invalid output modes/bounds reject promptly; callers retain control of their process", async () => {
   for (const options of [
     {},

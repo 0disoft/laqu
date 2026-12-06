@@ -99,18 +99,21 @@ export async function trackChildProcess(
     let pending = "";
     let lines = 0;
     const emit = async (text: string) => {
-      log(text.endsWith("\r") ? text.slice(0, -1) : text);
+      log(text);
       if (++lines % 128 === 0) await flush();
     };
     const emitText = async (text: string, final = false) => {
       pending += text;
       while (pending.length > 0) {
         const newline = pending.indexOf("\n");
-        if (newline >= 0 && newline <= maxLineLength) {
-          const line = pending.slice(0, newline);
+        const lineEnd = newline > 0 && pending[newline - 1] === "\r" ? newline - 1 : newline;
+        if (lineEnd >= 0 && lineEnd <= maxLineLength) {
+          const line = pending.slice(0, lineEnd);
           pending = pending.slice(newline + 1);
           await emit(line);
         } else if (pending.length > maxLineLength) {
+          // Wait for the next chunk to distinguish a CRLF from a literal CR.
+          if (newline < 0 && pending.length === maxLineLength + 1 && pending.endsWith("\r")) break;
           // Keep surrogate pairs together when fragmenting long UTF-8 log lines.
           const end = /[\uD800-\uDBFF]/u.test(pending[maxLineLength - 1]!)
             ? maxLineLength - 1
@@ -120,7 +123,7 @@ export async function trackChildProcess(
         } else break;
       }
       if (final && pending !== "") {
-        await emit(pending);
+        await emit(pending.endsWith("\r") ? pending.slice(0, -1) : pending);
         pending = "";
       }
     };
