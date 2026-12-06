@@ -46,7 +46,13 @@ export function createMeter(task: TaskHandle, options: MeterOptions = {}): Trans
     ...(options.signal === undefined ? {} : { signal: options.signal }),
     transform(chunk: unknown, _encoding, callback) {
       try {
-        const size = options.size?.(chunk) ?? (options.objectMode ? 1 : byteLength(chunk));
+        const measure = options.size;
+        const size =
+          measure === undefined
+            ? options.objectMode
+              ? 1
+              : byteLength(chunk)
+            : Reflect.apply(measure, options, [chunk]);
         if (!Number.isFinite(size) || size < 0) {
           throw new RangeError("chunk size must be a non-negative finite number");
         }

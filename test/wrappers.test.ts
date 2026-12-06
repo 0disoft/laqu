@@ -1,4 +1,5 @@
 import { deepStrictEqual, rejects, strictEqual } from "node:assert";
+import { execFileSync } from "node:child_process";
 import { Readable, Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import test from "node:test";
@@ -282,6 +283,31 @@ test("invalid sizes fail without changing the counter", async () => {
       overrun: false,
     });
   }
+});
+
+test("JavaScript size callbacks cannot return null or undefined", () => {
+  const entry = new URL("../src/index.js", import.meta.url).href;
+  execFileSync(process.execPath, [
+    "--input-type=module",
+    "--eval",
+    `
+      import { rejects } from "node:assert/strict";
+      import { Readable, Writable } from "node:stream";
+      import { pipeline } from "node:stream/promises";
+      import { createLaqu } from ${JSON.stringify(entry)};
+
+      for (const size of [null, undefined]) {
+        const runtime = createLaqu({ format: "ndjson", env: {}, stderr: { write: () => true } });
+        const meter = runtime.meter(runtime.createTask("invalid"), { size: () => size });
+        const sink = new Writable({ write(_chunk, _encoding, callback) { callback(); } });
+        try {
+          await rejects(pipeline(Readable.from([Buffer.from("a")]), meter, sink), RangeError);
+        } finally {
+          await runtime.close();
+        }
+      }
+    `,
+  ]);
 });
 
 test("meter respects slow consumers without reading the entire source ahead", async () => {
