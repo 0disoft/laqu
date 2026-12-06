@@ -240,6 +240,14 @@ export class OutputCoordinator {
       }
     } finally {
       this.#settleDrain?.();
+      if (
+        this.target instanceof Writable &&
+        this.target.closed &&
+        this.#outputError !== undefined
+      ) {
+        // A completed destroy can still have its final stream events queued on nextTick.
+        await new Promise<void>((resolve) => process.nextTick(resolve));
+      }
       this.target.off?.("error", this.#onStreamError);
       this.target.off?.("close", this.#onStreamClose);
       this.target.off?.("finish", this.#onStreamFinish);
@@ -473,7 +481,12 @@ export class OutputCoordinator {
       return;
     }
     if (error != null) {
-      // Node emits the matching error event after the write callback.
+      this.#guardLateWriteError(error);
+      this.#fail(
+        new LaquOutputError("LAQU_OUTPUT_WRITE_FAILED", "status output write failed", {
+          cause: error,
+        }),
+      );
       return;
     }
     pending.settled = true;
@@ -488,17 +501,26 @@ export class OutputCoordinator {
 
   #guardLateWriteError(error: Error): void {
     const target = this.target;
-    if (!(target instanceof Writable) || target.listenerCount("error") > 0) {
+    if (
+      !(target instanceof Writable) ||
+      target.listenerCount("error") > Number(!this.lease.closed)
+    ) {
       return;
     }
-    // A timed-out write can complete after close removed our stream listeners.
-    // Node delivers this callback before its matching error event.
-    const onError = (emitted: Error): void => {
-      if (emitted !== error) throw emitted;
+    // Node can defer the matching error while the Writable destroys its underlying resource.
+    const release = (): void => {
+      target.off("error", onError);
+      target.off("close", release);
     };
-    target.once("error", onError);
-    // Also release the guard when a custom Writable suppresses the event.
-    setImmediate(() => target.off("error", onError));
+    const onError = (emitted: Error): void => {
+      if (emitted === error) release();
+      else if (target.listenerCount("error") === 1) throw emitted;
+    };
+    target.on("error", onError);
+    target.once("close", release);
+    setImmediate(() => {
+      if (!target.destroyed || target.closed) release();
+    });
   }
 
   #waitForDrain(): void {

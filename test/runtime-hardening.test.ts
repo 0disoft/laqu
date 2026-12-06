@@ -1,10 +1,12 @@
-import { deepStrictEqual, rejects, strictEqual, throws } from "node:assert";
+import { deepStrictEqual, ok, rejects, strictEqual, throws } from "node:assert";
 import { spawnSync } from "node:child_process";
 import { resolve } from "node:path";
+import { Writable } from "node:stream";
 import test from "node:test";
+import { setImmediate } from "node:timers/promises";
 
 import type { LaquEvent } from "../src/events.js";
-import { createLaqu } from "../src/index.js";
+import { createLaqu, LaquOutputError } from "../src/index.js";
 import { OutputCoordinator } from "../src/output-coordinator.js";
 import type { Renderer } from "../src/renderer.js";
 import type { StreamTarget } from "../src/types.js";
@@ -206,6 +208,34 @@ test("automatic flush does not leak unhandled rejections when status writes fail
   });
 
   strictEqual(unhandled, undefined);
+});
+
+test("a write failure survives delayed Writable destruction and runtime close", async () => {
+  const cause = new Error("status write failed");
+  let finishDestroy: (() => void) | undefined;
+  const stream = new Writable({
+    write(_chunk, _encoding, callback) {
+      callback(cause);
+    },
+    destroy(error, callback) {
+      finishDestroy = () => callback(error);
+    },
+  });
+  const runtime = createLaqu({ stderr: stream, env: {}, format: "ndjson" });
+  runtime.log("status message");
+
+  const failure = await runtime.flush().catch((error: unknown) => error);
+  ok(failure instanceof LaquOutputError);
+  strictEqual(failure.code, "LAQU_OUTPUT_WRITE_FAILED");
+  strictEqual(failure.cause, cause);
+  await rejects(runtime.close(), (error) => error === failure);
+
+  await setImmediate();
+  ok(finishDestroy);
+  finishDestroy();
+  await setImmediate();
+  strictEqual(stream.listenerCount("error"), 0);
+  strictEqual(stream.listenerCount("close"), 0);
 });
 
 test("scoped callback failure keeps its original error when status output also fails", async () => {
