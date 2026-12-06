@@ -5,6 +5,23 @@ Notable user-facing changes to `@0disoft/laqu` are recorded here. The project fo
 
 ## [Unreleased]
 
+## [2.2.1] - 2026-12-06
+
+### Fixed
+
+- Preserve CRLF child-process logs across chunks and reject invalid custom meter sizes. Meter
+  callback failures reach the stream with their cause.
+- Preserve status-stream write failures through delayed cleanup and stop tracked children when
+  status output fails.
+- Allow a later runtime to retry cancelled update checks and write update-cache files exclusively.
+- Keep CI command markers and Unicode bidirectional controls inert in ordinary status output.
+
+### Changed
+
+- Reduce work when wrapping ASCII text and fragmenting long child-process log lines.
+- Reuse formatted count and rate values across live ledger layout and rows.
+- Separate terminal screen state and progress calculations from stream delivery and task storage.
+
 ## [2.2.0] - 2026-11-07
 
 ### Added
