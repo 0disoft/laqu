@@ -138,6 +138,41 @@ test("long formatted COUNT/RATE cells fit responsive widths and are readable in 
   ok(plain.lines[0]?.includes("RATE 3.1 MB/s"));
 });
 
+test("live ledger layout and rows share one count and rate formatter result", () => {
+  let now = 0;
+  let countCalls = 0;
+  let rateCalls = 0;
+  const store = new TaskStore({ trackTiming: true, now: () => now });
+  const id = store.createTask("Fetch", {
+    total: 20,
+    formatters: {
+      count: ({ current, total }) => {
+        countCalls++;
+        return `${current} of ${total}`;
+      },
+      rate: ({ ratePerSecond }) => {
+        rateCalls++;
+        return `${ratePerSecond} rows/s`;
+      },
+    },
+  });
+  now = 2_000;
+  store.update(id, {
+    progress: { kind: "determinate", total: 20, current: 4, ratio: 0.2, overrun: false },
+  });
+  const snapshot = store.snapshot();
+  const withRate = new AnsiLiveRenderer(theme, 160, 7, ["rate"]).render(snapshot);
+  if (withRate.kind !== "live") throw new Error("expected live frame");
+  ok(withRate.lines.some((line) => line.includes("4 of 20") && line.includes("2 rows/s")));
+  deepStrictEqual([countCalls, rateCalls], [1, 1]);
+
+  const withoutRate = new AnsiLiveRenderer(theme, 160, 7).render(snapshot);
+  if (withoutRate.kind !== "live") throw new Error("expected live frame");
+  ok(withoutRate.lines.some((line) => line.includes("4 of 20")));
+  ok(!withoutRate.lines.some((line) => line.includes("2 rows/s")));
+  deepStrictEqual([countCalls, rateCalls], [2, 1]);
+});
+
 test("aggregate parents never present child counts as the parent's configured unit", () => {
   const store = new TaskStore();
   const id = store.createTask("parent", { unit: "bytes", total: 1_000, completed: 50 });

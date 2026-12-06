@@ -263,12 +263,22 @@ function rowsForSnapshot(
   const available = decorated ? maxRows - 5 : maxRows;
   const taskBudget = rows.length > available && available > 1 ? available - 1 : available;
   const visible = prioritized.slice(0, taskBudget);
-  const layout = ledger ? ledgerLayout(visible, columns, timing) : undefined;
-  const output = visible.map((task) =>
-    layout === undefined
-      ? renderTaskRow(task, theme, columns, timing.includes("eta") ? ["eta"] : [])
-      : renderLedgerRow(task, theme, layout),
-  );
+  let layout: LedgerLayout | undefined;
+  let output: string[];
+  if (ledger) {
+    const rateEnabled = timing.includes("rate");
+    const rows = visible.map((task) => ({
+      task,
+      count: formatCount(task),
+      rate: rateEnabled ? formatTiming(task, "rate") : "",
+    }));
+    const fitted = ledgerLayout(rows, columns, timing);
+    layout = fitted;
+    output = rows.map((row) => renderLedgerRow(row, theme, fitted));
+  } else {
+    const compactTiming: readonly TimingColumn[] = timing.includes("eta") ? ["eta"] : [];
+    output = visible.map((task) => renderTaskRow(task, theme, columns, compactTiming));
+  }
   const hidden = rows.length - visible.length;
   if (hidden > 0 && output.length < available) {
     output.push(truncateToColumns(`${hidden} more tasks...`, columns, theme.tokens));
@@ -310,27 +320,26 @@ interface LedgerLayout {
   readonly timing: readonly TimingColumn[];
 }
 
+interface LedgerRowValues {
+  readonly task: TaskSnapshot;
+  readonly count: string;
+  readonly rate: string;
+}
+
 function ledgerLayout(
-  tasks: readonly TaskSnapshot[],
+  rows: readonly LedgerRowValues[],
   columns: number,
   timing: readonly TimingColumn[],
 ): LedgerLayout {
   const selected: TimingColumn[] = [];
-  const count = tasks.reduce(
-    (width, task) =>
-      Math.max(
-        width,
-        Math.min(
-          task.unit !== undefined || task.formatters?.count !== undefined ? 24 : 12,
-          displayWidth(ledgerCount(task)),
-        ),
-      ),
-    5,
-  );
-  const rateWidth = tasks.reduce(
-    (width, task) => Math.max(width, Math.min(18, displayWidth(formatTiming(task, "rate")))),
-    10,
-  );
+  let count = 5;
+  let rateWidth = 10;
+  for (const row of rows) {
+    const countLimit =
+      row.task.unit !== undefined || row.task.formatters?.count !== undefined ? 24 : 12;
+    count = Math.max(count, Math.min(countLimit, displayWidth(row.count)));
+    if (row.rate !== "") rateWidth = Math.max(rateWidth, Math.min(18, displayWidth(row.rate)));
+  }
   const minimumBase = Math.max(68, 14 + 22 + count + 5 + 8 + 8);
   let available = columns;
   for (const column of ["eta", "rate", "elapsed"] as const) {
@@ -377,8 +386,12 @@ function ledgerCells(
     .join("  ");
 }
 
-function renderLedgerRow(task: TaskSnapshot, theme: CompiledTheme, layout: LedgerLayout): string {
-  const [bar, count, percent] = ledgerProgress(task, theme);
+function renderLedgerRow(
+  { task, count, rate }: LedgerRowValues,
+  theme: CompiledTheme,
+  layout: LedgerLayout,
+): string {
+  const [bar, percent] = ledgerProgress(task, theme);
   const title = renderSegments(theme, [
     text(theme.tokens.indent.repeat(Math.min(task.depth, layout.widths[0] ?? 0))),
     text(statusSymbol(task, theme), statusStyle(task.status)),
@@ -400,7 +413,7 @@ function renderLedgerRow(task: TaskSnapshot, theme: CompiledTheme, layout: Ledge
     bar,
     count,
     percent,
-    ...layout.timing.map((column) => formatTiming(task, column)),
+    ...layout.timing.map((column) => (column === "rate" ? rate : formatTiming(task, column))),
     `${state}${detail}`,
   ];
   return cells
@@ -416,23 +429,11 @@ function renderLedgerRow(task: TaskSnapshot, theme: CompiledTheme, layout: Ledge
     .join("  ");
 }
 
-function ledgerCount(task: TaskSnapshot): string {
-  return formatCount(task);
-}
-
-function ledgerProgress(
-  task: TaskSnapshot,
-  theme: CompiledTheme,
-): readonly [string, string, string] {
-  const count = ledgerCount(task);
+function ledgerProgress(task: TaskSnapshot, theme: CompiledTheme): readonly [string, string] {
   if (task.aggregate.kind === "ratio") {
     const complete = Math.max(0, Math.min(20, Math.round(task.aggregate.ratio * 20)));
     const bar = `[${theme.format(text(progressCells(theme.tokens.progressComplete, complete), statusStyle(task.status)))}${theme.format(text(progressCells(theme.tokens.progressIncomplete, 20 - complete), "muted"))}]`;
-    return [
-      bar,
-      count,
-      `${Math.round(task.aggregate.ratio * 100)}${task.aggregate.overrun ? "+" : ""}%`,
-    ];
+    return [bar, `${Math.round(task.aggregate.ratio * 100)}${task.aggregate.overrun ? "+" : ""}%`];
   }
   const bar =
     !task.aggregateFromChildren && task.progress.kind === "indeterminate"
@@ -440,7 +441,7 @@ function ledgerProgress(
       : task.aggregate.kind === "mixed"
         ? "mixed"
         : "";
-  return [theme.format(text(bar, "muted")), count, ""];
+  return [theme.format(text(bar, "muted")), ""];
 }
 
 function progressCells(token: string, width: number): string {
