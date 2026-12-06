@@ -10,7 +10,8 @@ import test from "node:test";
 
 import { createLaqu, type LaquEvent, type LaquTaskEvent } from "../src/index.js";
 import { runViewCommand } from "../src/view-cli.js";
-import { parseEvent, readEventRecords } from "../src/view-parse.js";
+import { parseEvent } from "../src/event-decoder.js";
+import { readViewEventRecords as readEventRecords, viewerEventLimits } from "../src/view-parse.js";
 import { ViewState } from "../src/view-state.js";
 
 const base = { schema: "laqu.event", version: 1, createdAt: 1000 } as const;
@@ -87,7 +88,7 @@ test("parser accepts additive fields and legacy schema-v1 task records without o
   const body = legacy["task"] as Record<string, unknown>;
   delete body["ownProgress"];
   legacy["future"] = { ignored: true };
-  const event = parseEvent(JSON.stringify(legacy));
+  const event = parseEvent(JSON.stringify(legacy), viewerEventLimits);
   ok(event.type === "task");
   deepStrictEqual(event.task.ownProgress, { kind: "none" });
   strictEqual("future" in event, false);
@@ -101,7 +102,7 @@ test("parser rejects invalid versions, nonfinite numbers, malformed counts and e
     task("a", "running", { timing: { elapsedMs: Infinity } }),
     { ...summary(), tasks: { total: 0, succeeded: 2 } },
   ])
-    throws(() => parseEvent(JSON.stringify(raw)));
+    throws(() => parseEvent(JSON.stringify(raw), viewerEventLimits));
 });
 
 test("line limits and errors identify the line without echoing untrusted input", async () => {
@@ -151,7 +152,7 @@ test("viewer state restores hierarchy and uses recorded aggregates/timing withou
 });
 
 test("viewer state bounds terminal rows and takes final counts from the source summary", () => {
-  const state = new ViewState(1);
+  const state = new ViewState({ maxTasks: 1 });
   for (let index = 0; index < 3; index++) state.apply(task(`task-${index}`, "succeeded"));
   state.apply(summary(3));
   const snapshot = state.snapshot();
@@ -162,7 +163,7 @@ test("viewer state bounds terminal rows and takes final counts from the source s
 });
 
 test("viewer rejects cyclic trees, changed parents, wrong depth and active retention overflow", () => {
-  const state = new ViewState(2);
+  const state = new ViewState({ maxTasks: 2 });
   throws(() => state.apply(task("self", "running", { parentId: "self" })), /cyclic/u);
   state.apply(task("parent"));
   throws(() => state.apply(task("child", "running", { parentId: "parent", depth: 0 })), /depth/u);
@@ -227,6 +228,7 @@ test("viewer shows recorded byte counts and rates and neutralizes terminal/CI co
 test("viewer reports incomplete input, invalid arguments and line-numbered parse errors", async () => {
   const incomplete = io(encoded(task("unfinished")));
   strictEqual(await runViewCommand(["view"], incomplete), 0);
+  strictEqual(incomplete.stdout.text(), "");
   ok(incomplete.stderr.text().includes("No final summary"));
   for (const args of [
     ["bad"],
@@ -239,6 +241,63 @@ test("viewer reports incomplete input, invalid arguments and line-numbered parse
   strictEqual(await runViewCommand(["view"], bad), 2);
   ok(bad.stderr.text().includes("line 1: unsupported event schema"));
   strictEqual(bad.stderr.text().includes("secret-invalid-input"), false);
+});
+
+test("empty and log-only recordings are valid without a final summary by default", async () => {
+  for (const input of ["", encoded({ ...base, type: "log", message: "log-only run" })]) {
+    const target = io(input);
+    strictEqual(await runViewCommand(["view", "--plain"], target), 0);
+    strictEqual(target.stdout.text(), "");
+    ok(target.stderr.text().includes("No final summary; retained task counts: 0 total"));
+  }
+});
+
+test("requiring the summary preserves output for complete recordings, including recorded failures", async () => {
+  for (const input of [
+    encoded(task("failed step", "failed"), summary(1, 1)),
+    encoded(summary(0)),
+  ]) {
+    const standard = io(input);
+    const strict = io(input);
+    strictEqual(await runViewCommand(["view", "--plain"], standard), 0);
+    strictEqual(await runViewCommand(["view", "--plain", "--require-summary"], strict), 0);
+    strictEqual(strict.stdout.text(), "");
+    strictEqual(strict.stderr.text(), standard.stderr.text());
+  }
+});
+
+test("requiring the summary rejects valid but incomplete recordings after displaying them", async () => {
+  for (const input of [
+    "",
+    encoded({ ...base, type: "log", message: "log-only run" }),
+    encoded(task("unfinished")),
+  ]) {
+    const target = io(input);
+    strictEqual(await runViewCommand(["view", "--plain", "--require-summary"], target), 2);
+    strictEqual(target.stdout.text(), "");
+    ok(target.stderr.text().includes("No final summary; retained task counts"));
+    ok(target.stderr.text().endsWith("laqu: recording is missing a final summary\n"));
+  }
+});
+
+test("requiring the summary preserves invalid-input errors and restores a live terminal", async () => {
+  const trailing = io(encoded(summary(0), task("after summary")));
+  strictEqual(await runViewCommand(["view", "--require-summary"], trailing), 2);
+  ok(trailing.stderr.text().includes("line 2: events after the final summary"));
+
+  const invalid = io(encoded(task("unfinished")) + "\nnot-json");
+  strictEqual(await runViewCommand(["view", "--require-summary"], invalid), 2);
+  ok(invalid.stderr.text().includes("line 2: invalid JSON"));
+  strictEqual(invalid.stderr.text().includes("recording is missing a final summary"), false);
+
+  const live = io(encoded(task("unfinished")));
+  live.stderr.isTTY = true;
+  strictEqual(await runViewCommand(["view", "--require-summary"], live), 2);
+  strictEqual(live.stdout.text(), "");
+  const output = live.stderr.text();
+  ok(output.includes("\u001b[?25l"));
+  ok(output.indexOf("\u001b[?25h") > output.indexOf("\u001b[?25l"));
+  ok(output.indexOf("recording is missing a final summary") > output.indexOf("\u001b[?25h"));
 });
 
 test("live viewer updates before EOF, handles resize and restores the cursor on abort", async (t) => {

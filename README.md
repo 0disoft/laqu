@@ -21,7 +21,7 @@ your terminal width; colors follow your terminal theme. Regenerate it with
 `bun run build && node tools/generate-terminal-preview.mjs`.
 
 ```text
-laqu 2.2.0  ────────────────────────────────────────────────────────────────────
+laqu 2.9.0  ────────────────────────────────────────────────────────────────────
 TASK                    PROGRESS                 COUNT      %  STATE
 ────────────────────────────────────────────────────────────────────────────────
 › install packages      [███████████████░░░░░]  76/100    76%  downloading
@@ -46,7 +46,7 @@ later screen redraws or task retention do not erase already-written scrollback.
 Standalone indeterminate tasks use the theme's indeterminate symbol at every terminal width;
 `mixed` describes an aggregate containing children with unknown progress.
 
-The live header displays the package version, for example `laqu 2.2.0`. Builds embed the version from
+The live header displays the package version, for example `laqu 2.9.0`. Builds embed the version from
 `package.json`, so bundled CLIs do not need Laqu's package files at runtime to display it.
 Interactive human output on the default stderr checks npm's public registry for a newer stable
 version in the background. A successful check is cached for 24 hours in the user's cache directory
@@ -56,7 +56,7 @@ Checks use a 1.5-second network timeout, accept at most 8 KiB, and never wait du
 At most one notice is displayed per process, through live scrollback on the status stream:
 
 ```text
-Update available: laqu 2.2.0 → 2.3.0. Run npm install @0disoft/laqu@latest
+Update available: laqu 2.2.1 → 2.9.0. Run npm install @0disoft/laqu@latest
 ```
 
 CI, dumb terminals,
@@ -184,6 +184,7 @@ generic message while the scoped task still rethrows the original value.
 const results = await progress.workflow(
   [
     {
+      id: "compile",
       title: "Compile",
       options: { total: 2 },
       task: async ({ context, task, signal, attempt }) => {
@@ -194,38 +195,64 @@ const results = await progress.workflow(
         return { artifact: context.artifacts[0], attempt };
       },
     },
+    {
+      title: "Check artifact",
+      dependsOn: ["compile"],
+      retry: 2,
+      retryDelayMs: 250,
+      task: ({ context }) => {
+        const artifact = context.artifacts[0];
+        if (artifact === undefined) throw new Error("missing artifact");
+        return artifact;
+      },
+    },
     { title: "Cache", skip: "cache hit", task: () => {} },
   ],
-  { title: "Build", context: { artifacts: [] as string[] } },
+  { title: "Build", context: { artifacts: [] as string[] }, concurrency: 2 },
 );
 ```
 
-Steps run in array order by default. Set `concurrency: N` to bound parallel execution; results
-always retain definition order. Each step has `options` for normal progress/unit/location metadata,
+The runner dispatches ready steps in definition order. Set `concurrency: N` to bound parallel
+execution (default 1). Results always retain definition order. A step can declare a unique
+non-blank `id` and a `dependsOn` list of prerequisite IDs, including IDs defined later in the array.
+The runner rejects duplicate IDs, invalid references, and cycles before creating tasks or calling
+application code. A step runs after all its prerequisites succeed. When a prerequisite fails or is
+skipped, the runner skips the dependent step with the prerequisite's ID in the reason.
+
+Each step has `options` for normal progress/unit/location metadata
 and runs under a workflow parent task. The parent and steps participate in the existing renderers,
 events, retention and runtime close/draining. Await the workflow and close the runtime in `finally`.
 
 `skip` accepts a boolean, a reason string (including an empty string), or an async context predicate.
-Only `false` runs the step; predicates are evaluated once when a worker reaches it. Predicate
+Only `false` runs the step. The runner evaluates predicates once, after prerequisites succeed. Predicate
 failure fails the step without retry. Callbacks receive shared `context`, a progress-only `task`
 handle, a `signal`, and one-based `attempt`. The runner owns step terminal states; child tasks
-created with `task.child()` remain caller-owned. Avoid depending on context writes from another
-parallel step; use sequential execution when a later step needs an earlier result.
+created with `task.child()` remain caller-owned. Use `dependsOn` when a step needs context written by
+another step.
 
 The default `exitOnError: true` stops dispatch on the first exhausted failure, waits for active
 callbacks and their output cleanup, then rejects with the original failure value. Unstarted steps
-are omitted from events. Active steps are allowed to finish. `exitOnError: false` runs all steps and
-returns an array of `{ status, attempts, value? | error? | message? }` results; the parent is still
-marked failed if any step failed. Error objects stay in memory and are not serialized into events.
+are omitted from events. Active steps are allowed to finish. With `exitOnError: false`, independent
+steps continue and blocked steps have `status: "skipped"` and `attempts: 0`. The parent is marked
+failed if any step failed. Error objects stay in memory and are not serialized into events.
 
-Per-step `retry: N` permits N additional callback attempts, immediately and on the same step task.
-The default is zero; enable retries only for operations safe to repeat. Direct progress is reset
-to the step's initial options; shared context, external side effects and caller-owned children
-are not rolled back. Intermediate failures do not mark the step failed or emit failure annotations.
-Pass a workflow `signal` for cooperative cancellation: no further steps/retries start after abort,
-callbacks receive the signal, and rejection preserves its reason after active callbacks settle.
-Callbacks must observe it to interrupt an in-flight operation; the runner cannot preempt arbitrary
-promises. No signal handlers, dependency graphs, rollback or automatic process exit changes are added.
+Per-step `retry: N` permits N additional callback attempts on the same step task. Retries are
+immediate by default. Set `retryDelayMs` to a fixed interval from 0 to 2,147,483,647 milliseconds.
+The step holds its concurrency slot during the delay. Direct progress resets to the step's initial
+options before each retry. Shared context, external side effects and caller-owned children are not
+rolled back, so enable retries for operations safe to repeat.
+
+A workflow `signal` interrupts retry delays and stops dispatch. The workflow rejects with the
+signal's reason after active steps settle. Callbacks receive the signal and must observe it to
+interrupt their own in-flight operations.
+
+With the default `exitOnError: true`, set `cancelRunningOnError: true` to also signal other active
+steps after the first step fails and runs out of retries. This interrupts their pending retry
+delays and waits for cooperative cleanup. The workflow preserves the first failure unless the
+caller's workflow signal aborts.
+
+Set a stable `recordingKey` in the workflow options and use stable step `id` values to compare
+steps across NDJSON recordings.
 
 ## Manual Tasks
 
@@ -514,6 +541,15 @@ unsupported backpressure contract, or buffer overflow becomes a sticky `LaquOutp
 by `flush()` and `close()`; output is never reported as successfully flushed after such a failure.
 Live rendering keeps only the latest screen frame while preserving queued scrollback.
 
+Set `maxPendingOutputBytes: 256 * 1024` on `createLaqu()` to bound pending status payload by UTF-8
+bytes. The limit is shared by pending task/log text and formatted output waiting for the stream.
+Formatted size includes line breaks, JSON escaping, and terminal control sequences. A held
+`Writable` callback or a custom stream's pending `drain` keeps its bytes charged. A single large
+record or rendered batch can also hit the limit and raise `LAQU_OUTPUT_BUFFER_OVERFLOW` through
+`flush()` and `close()`. Choose a limit that fits the largest expected batch. The existing count
+limits still apply. Retained task/log state, temporary renderer allocations, and caller-managed
+stream buffers are outside the pending payload limit.
+
 Consumed plain and JSON frames are released immediately. Empty queue slots are periodically
 compacted even if continuous backpressure keeps the queue from becoming empty, so already-written
 frames do not accumulate across a long-running command.
@@ -636,6 +672,7 @@ The installed package provides a `laqu` executable:
 ```sh
 laqu view events.ndjson
 laqu view - --plain
+laqu view events.ndjson --require-summary
 laqu view events.ndjson --max-rows 8 --max-tasks 2000
 ```
 
@@ -662,10 +699,92 @@ of retained source payload. Older terminal task rows/logs may be removed; a fina
 still supplies lifetime counts. If active tasks exceed limits the viewer fails explicitly. Records
 are limited to 1 MiB and hierarchy depth to 256. Task text fields are limited to 65,536 UTF-16 code
 units. Without a final summary the output explicitly labels its retained counts as incomplete.
+Use `--require-summary` when a script expects a final summary. The viewer still displays a
+valid partial recording, then exits `2` if no summary arrived. Empty and log-only runs may
+legitimately omit a summary and remain valid without this option.
+Pass `{ format: "ndjson", emitEmptySummary: true }` to `createLaqu()` when zero-task runs also need a
+final summary. This also works with `progressPolicy: "jsonl"`.
 
 Exit `0` means valid input was viewed, including recordings with failed tasks. Argument, input and
 output errors exit `2`; SIGINT/SIGTERM exit `130`/`143`. The CLI does not change recorded task states
 or add a public replay API to the library root.
+
+## Inspect NDJSON Records as JSON
+
+```sh
+laqu inspect --json events.ndjson
+laqu inspect --json - < events.ndjson
+laqu inspect --json --max-line-bytes 2097152 --max-retained-bytes 33554432 events.ndjson
+```
+
+`inspect` reads one recording and writes one JSON report to stdout after validating the input.
+The default limits are 1 MiB per line and 16 MiB of retained task source records. Set
+`--max-line-bytes` and `--max-retained-bytes` independently in bytes. Older terminal records are
+evicted when needed. If active records still exceed the retained limit, the command reports the
+line and limit on stderr and exits `2`.
+The report has `schema: "laqu.inspect"` and `version: 1`. `countsSource` is `final-summary` when
+`hasFinalSummary` is true. Otherwise, `countsSource` is `retained-tasks` and `tasks` contains
+provisional counts for the retained task records. `failedTasks` lists each retained task whose
+latest status is failed, including its recorded diagnostic and source location when present.
+`retainedTaskCount`, `retainedTasksTruncated`, and `failedTasksTruncated` describe report coverage.
+
+The inspector retains up to 1,000 tasks by default (`--max-tasks` adjusts this) and 16 MiB of task
+record payload. It discards log records after validation. An active-task retention overflow, malformed input,
+or delivery error exits `2` with a diagnostic on stderr. A valid report exits `0` even if the
+recording has failed tasks or lacks a final summary. `inspect` produces JSON with or without
+`--json`.
+
+## Compare Two NDJSON Runs
+
+```sh
+laqu compare --json baseline.ndjson candidate.ndjson
+laqu compare --json baseline.ndjson - < candidate.ndjson
+laqu compare --json --by-step baseline.ndjson candidate.ndjson
+```
+
+`compare` writes one `laqu.compare` v1 JSON report to stdout after reading both recordings.
+`baseline` and `candidate` contain one inspection report each, including the source of their
+counts and any truncation of their failure lists. `delta` contains candidate counts minus baseline
+counts when both runs have a final summary. If either run is partial, `delta` is `null`.
+
+One input may be stdin. The same inspection limits apply to each input independently.
+Exit `0` means both inputs were valid, including recordings with failures or missing summaries.
+Invalid input exits `2` with diagnostics on stderr. Input diagnostics identify the baseline or
+candidate.
+
+With `--by-step`, the report also contains `steps.matched` and `steps.unresolved`. Set
+`workflow(steps, { recordingKey: "build" })` and give steps IDs such as `id: "compile"` in both
+runs. Matching uses these two values even if titles and generated task IDs differ. Both
+recordings need final summaries and each matched key needs a unique terminal task on each
+side. If retention evicts a keyed task, the report marks that side as truncated and withholds
+matches involving it.
+
+## Decode Event Streams in JavaScript or TypeScript
+
+```ts
+import { createReadStream } from "node:fs";
+import { readEventRecords } from "@0disoft/laqu/events";
+
+for await (const { event, line, bytes } of readEventRecords(createReadStream("events.ndjson"))) {
+  if (event.type === "summary") console.log({ line, bytes, tasks: event.tasks });
+}
+```
+
+`readEventRecords()` decodes schema-v1 NDJSON from an async iterable of UTF-8 bytes or strings.
+The default line limit is 1 MiB. Set `maxLineBytes` for a different input limit, or use
+`maxFieldChars` and `maxTaskDepth` to apply additional field and depth limits. The decoder reports
+invalid records by line number and can read a sequence of independently valid events. Use `view`
+or `inspect` to validate hierarchy and final summary placement across one recording.
+
+Use `inspectRecording()` when your code needs the same report as the CLI.
+
+```ts
+import { createReadStream } from "node:fs";
+import { inspectRecording } from "@0disoft/laqu/events";
+
+const report = await inspectRecording(createReadStream("events.ndjson"));
+console.log(report.countsSource, report.tasks.failed);
+```
 
 ## GitHub Actions Output
 
@@ -781,18 +900,20 @@ bun run example:basic
 
 `bun run check` runs strict typecheck, OXC lint, OXC format check, Node.js built-in tests, and build output generation.
 `bun run pack:check` builds a real package tarball, installs it into a new temporary project without registry access or lifecycle scripts, executes ESM imports, and compiles a strict TypeScript consumer with dependency declaration checks enabled.
-CI runs both checks on Ubuntu, Windows, and macOS. The real PTY resize harness runs on Unix hosts; Windows runs the full stream, process-signal, renderer, and package suite without claiming ConPTY coverage.
+CI runs both checks on Ubuntu, Windows, and macOS. The PTY smoke test uses Python 3 on Unix and
+Windows PowerShell with ConPTY on Windows. It verifies rendering after resizing the terminal and
+cursor visibility on Windows after closing the runtime.
 An additional blocking Ubuntu job runs the same package and packed-consumer checks on the minimum
 supported runtime, Node.js 22. The three-platform matrix runs on Node.js 24.
 `bun run example:basic` builds the package and runs a small live progress demo. Terminal scrollback keeps the final frame; watch the command while it runs to see the bar animate in place.
 
 ## Release
 
-GitHub Actions publishes npm releases from maintainer-created version tags. The tag must match `package.json` exactly, for example `v2.2.0` for version `2.2.0`.
+GitHub Actions publishes npm releases from maintainer-created version tags. The tag must match `package.json` exactly, for example `v2.9.0` for version `2.9.0`.
 
 ```sh
-git tag -a v2.2.0 -m "v2.2.0"
-git push origin main v2.2.0
+git tag -a v2.9.0 -m "v2.9.0"
+git push origin main v2.9.0
 ```
 
 The npm package must define a Trusted Publisher connection for GitHub Actions with organization/user

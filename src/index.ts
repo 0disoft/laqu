@@ -30,6 +30,7 @@ export {
   type LaquLogEvent,
   type LaquSummaryEvent,
   type LaquTaskEvent,
+  type LaquWorkflowStepIdentity,
 } from "./events.js";
 export type {
   WorkflowOptions,

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { runCompareCommand, runInspectCommand } from "./inspect-cli.js";
 import { runViewCommand } from "./view-cli.js";
 
 const controller = new AbortController();
@@ -14,7 +15,14 @@ const onTerminate = () => {
 process.once("SIGINT", onInterrupt);
 process.once("SIGTERM", onTerminate);
 try {
-  const code = await runViewCommand(process.argv.slice(2), {
+  const args = process.argv.slice(2);
+  const run =
+    args[0] === "compare"
+      ? runCompareCommand
+      : args[0] === "inspect"
+        ? runInspectCommand
+        : runViewCommand;
+  const code = await run(args, {
     stdin: process.stdin,
     stdout: process.stdout,
     stderr: process.stderr,

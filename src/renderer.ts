@@ -20,6 +20,7 @@ export type Frame =
 export interface Renderer {
   render(snapshot: RuntimeSnapshot): Frame;
   finalize?(snapshot: RuntimeSnapshot): Frame;
+  dispose?(): void;
 }
 
 export interface RendererDecision {
@@ -35,6 +36,7 @@ export interface RendererOptions {
   readonly githubActions?: { readonly group: string | false } | undefined;
   readonly timing?: readonly TimingColumn[];
   readonly format: OutputFormat;
+  readonly emitEmptySummary?: boolean;
   readonly policy: ProgressPolicy;
   readonly capability: StreamCapability;
   readonly theme: CompiledTheme;
@@ -47,11 +49,11 @@ export function chooseRenderer(options: RendererOptions): RendererDecision {
     return { renderer: new NullRenderer(), live: false, jsonSerialization: "none" };
   }
   if (options.policy === "jsonl" || options.format === "json" || options.format === "ndjson") {
+    const ndjson = options.policy === "jsonl" || options.format === "ndjson";
     return {
-      renderer: new JsonEventRenderer(),
+      renderer: new JsonEventRenderer(ndjson && options.emitEmptySummary === true),
       live: false,
-      jsonSerialization:
-        options.policy === "jsonl" || options.format === "ndjson" ? "ndjson" : "array",
+      jsonSerialization: ndjson ? "ndjson" : "array",
     };
   }
   if (options.githubActions !== undefined) {
@@ -93,6 +95,14 @@ export function chooseRenderer(options: RendererOptions): RendererDecision {
 export class AnsiLiveRenderer implements Renderer {
   #seenLogSequence = 0;
   readonly #seenFailures = new Map<string, string>();
+  #taskRows: LiveTaskRows | undefined;
+  #screen:
+    | {
+        readonly key: string;
+        readonly visible: readonly TaskSnapshot[];
+        readonly lines: readonly string[];
+      }
+    | undefined;
 
   constructor(
     private readonly theme: CompiledTheme,
@@ -104,12 +114,31 @@ export class AnsiLiveRenderer implements Renderer {
   render(snapshot: RuntimeSnapshot): Frame {
     const columns = resolveLayoutValue(this.columns);
     const maxRows = resolveLayoutValue(this.maxRows);
-    const rows = flattenTasks(snapshot.tasks);
     const newLogs = logsAfterSequence(snapshot.logs, this.#seenLogSequence);
     const scrollbackLines = renderLogLines(newLogs, this.theme, columns);
     this.#seenLogSequence = lastLogSequence(snapshot.logs, this.#seenLogSequence);
-    const failures = rows.filter((task) => task.status === "failed");
-    pruneSeenTaskStates(this.#seenFailures, failures);
+
+    let total: number;
+    let waiting: number;
+    let visible: readonly TaskSnapshot[];
+    let failures: readonly TaskSnapshot[];
+    if (snapshot.liveTasks === "changed") {
+      if (this.#taskRows === undefined)
+        throw new Error("Live task updates require an initial snapshot");
+      failures = this.#taskRows.update(snapshot.tasks, this.#seenFailures);
+      total = this.#taskRows.size;
+      waiting = this.#taskRows.pending;
+      visible = this.#taskRows.visible(liveTaskBudget(columns, maxRows, total));
+    } else {
+      const rows = flattenTasks(snapshot.tasks);
+      total = rows.length;
+      waiting = rows.filter((task) => task.status === "pending").length;
+      failures = rows.filter((task) => task.status === "failed");
+      pruneSeenTaskStates(this.#seenFailures, failures);
+      const budget = liveTaskBudget(columns, maxRows, total);
+      this.#taskRows = snapshot.liveTasks === "full" ? new LiveTaskRows(rows, waiting) : undefined;
+      visible = this.#taskRows?.visible(budget) ?? prioritizeTasks(rows).slice(0, budget);
+    }
     for (const task of failures) {
       const state = JSON.stringify([task.title, task.message, task.detail]);
       if (this.#seenFailures.get(task.id) === state) continue;
@@ -126,9 +155,139 @@ export class AnsiLiveRenderer implements Renderer {
     return {
       kind: "live",
       scrollbackLines,
-      lines: rowsForSnapshot(snapshot, this.theme, columns, maxRows, rows, this.timing),
+      lines: this.#screenLines(snapshot, columns, maxRows, visible, total, waiting),
     };
   }
+
+  #screenLines(
+    snapshot: RuntimeSnapshot,
+    columns: number,
+    maxRows: number,
+    visible: readonly TaskSnapshot[],
+    total: number,
+    waiting: number,
+  ): readonly string[] {
+    if (this.#taskRows === undefined) {
+      this.#screen = undefined;
+      return renderLiveRows(
+        snapshot,
+        this.theme,
+        columns,
+        maxRows,
+        visible,
+        total,
+        waiting,
+        this.timing,
+      );
+    }
+    const { running, succeeded, failed, cancelled, skipped } = snapshot.summary;
+    const key = `${columns},${maxRows},${total},${waiting},${running},${succeeded},${failed},${cancelled},${skipped}`;
+    const screen = this.#screen;
+    if (
+      screen?.key === key &&
+      visible.length === screen.visible.length &&
+      visible.every((task, index) => task === screen.visible[index])
+    )
+      return screen.lines;
+
+    const lines = renderLiveRows(
+      snapshot,
+      this.theme,
+      columns,
+      maxRows,
+      visible,
+      total,
+      waiting,
+      this.timing,
+    );
+    this.#screen = { key, visible, lines };
+    return lines;
+  }
+
+  dispose(): void {
+    this.#seenLogSequence = 0;
+    this.#seenFailures.clear();
+    this.#taskRows = undefined;
+    this.#screen = undefined;
+  }
+}
+
+interface LiveRow {
+  readonly order: number;
+  task: TaskSnapshot;
+}
+
+class LiveTaskRows {
+  readonly #rows = new Map<string, LiveRow>();
+  readonly #groups: [LiveRow[], LiveRow[], LiveRow[]] = [[], [], []];
+  #pending: number;
+
+  constructor(rows: readonly TaskSnapshot[], pending: number) {
+    this.#pending = pending;
+    for (const [order, task] of rows.entries()) {
+      const row = { order, task };
+      this.#rows.set(task.id, row);
+      this.#groups[taskPriority(task)].push(row);
+    }
+  }
+
+  get size(): number {
+    return this.#rows.size;
+  }
+  get pending(): number {
+    return this.#pending;
+  }
+
+  update(tasks: readonly TaskSnapshot[], seenFailures: Map<string, string>): TaskSnapshot[] {
+    const failures: LiveRow[] = [];
+    const batch = tasks.length > 64;
+    let rebuildGroups = false;
+    for (const task of tasks) {
+      const row = this.#rows.get(task.id);
+      if (row === undefined) throw new Error(`Live task update is missing its row: ${task.id}`);
+      const previous = row.task;
+      const before = taskPriority(previous);
+      const after = taskPriority(task);
+      row.task = task;
+      if (before !== after) {
+        if (batch) rebuildGroups = true;
+        else {
+          this.#groups[before].splice(rowIndex(this.#groups[before], row.order), 1);
+          this.#groups[after].splice(rowIndex(this.#groups[after], row.order), 0, row);
+        }
+      }
+      this.#pending += Number(task.status === "pending") - Number(previous.status === "pending");
+      if (task.status === "failed") failures.push(row);
+      else if (previous.status === "failed") seenFailures.delete(task.id);
+    }
+    if (rebuildGroups) {
+      for (const group of this.#groups) group.length = 0;
+      for (const row of this.#rows.values()) this.#groups[taskPriority(row.task)].push(row);
+    }
+    return failures.sort((a, b) => a.order - b.order).map((row) => row.task);
+  }
+
+  visible(limit: number): TaskSnapshot[] {
+    const rows: TaskSnapshot[] = [];
+    for (const group of this.#groups) {
+      for (const row of group) {
+        if (rows.length === limit) return rows;
+        rows.push(row.task);
+      }
+    }
+    return rows;
+  }
+}
+
+function rowIndex(group: readonly LiveRow[], order: number): number {
+  let start = 0;
+  let end = group.length;
+  while (start < end) {
+    const index = Math.floor((start + end) / 2);
+    if (group[index]!.order < order) start = index + 1;
+    else end = index;
+  }
+  return start;
 }
 
 export class PlainLogRenderer implements Renderer {
@@ -180,6 +339,8 @@ export class JsonEventRenderer implements Renderer {
   #seenLogSequence = 0;
   #summaryEmitted = false;
 
+  constructor(private readonly emitEmptySummary = false) {}
+
   render(snapshot: RuntimeSnapshot): Frame {
     const events: LaquEvent[] = [];
     const tasks = flattenTasks(snapshot.tasks);
@@ -215,7 +376,7 @@ export class JsonEventRenderer implements Renderer {
   finalize(snapshot: RuntimeSnapshot): Frame {
     const rendered = this.render(snapshot);
     const events = rendered.kind === "json" ? [...rendered.events] : [];
-    if (!this.#summaryEmitted && snapshot.summary.total > 0) {
+    if (!this.#summaryEmitted && (this.emitEmptySummary || snapshot.summary.total > 0)) {
       events.push(summaryEvent(snapshot.summary, snapshot.createdAt));
       this.#summaryEmitted = true;
     }
@@ -245,24 +406,32 @@ export class NullRenderer implements Renderer {
   }
 }
 
-function rowsForSnapshot(
+function liveTaskBudget(columns: number, maxRows: number, total: number): number {
+  const available = liveRowCapacity(columns, maxRows);
+  return total > available && available > 1 ? available - 1 : available;
+}
+
+function liveRowCapacity(columns: number, maxRows: number): number {
+  // Only spend rows on decoration when at least two task/overflow rows remain.
+  return columns >= 64 && maxRows >= 7 ? maxRows - 5 : maxRows;
+}
+
+function renderLiveRows(
   snapshot: RuntimeSnapshot,
   theme: CompiledTheme,
   columns: number,
   maxRows: number,
-  rows: readonly TaskSnapshot[],
+  visible: readonly TaskSnapshot[],
+  total: number,
+  waiting: number,
   timing: readonly TimingColumn[],
 ): string[] {
-  const prioritized = prioritizeTasks(rows);
-  if (rows.length === 0) {
+  if (total === 0) {
     return [];
   }
-  // Only spend rows on decoration when at least two task/overflow rows remain.
   const ledger = columns >= 64;
-  const decorated = ledger && maxRows >= 7;
-  const available = decorated ? maxRows - 5 : maxRows;
-  const taskBudget = rows.length > available && available > 1 ? available - 1 : available;
-  const visible = prioritized.slice(0, taskBudget);
+  const available = liveRowCapacity(columns, maxRows);
+  const decorated = available < maxRows;
   let layout: LedgerLayout | undefined;
   let output: string[];
   if (ledger) {
@@ -279,7 +448,7 @@ function rowsForSnapshot(
     const compactTiming: readonly TimingColumn[] = timing.includes("eta") ? ["eta"] : [];
     output = visible.map((task) => renderTaskRow(task, theme, columns, compactTiming));
   }
-  const hidden = rows.length - visible.length;
+  const hidden = total - visible.length;
   if (hidden > 0 && output.length < available) {
     output.push(truncateToColumns(`${hidden} more tasks...`, columns, theme.tokens));
   }
@@ -309,7 +478,7 @@ function rowsForSnapshot(
     );
     output.push(
       rule,
-      truncateToColumns(ledgerSummary(snapshot, rows, theme), columns, theme.tokens),
+      truncateToColumns(ledgerSummary(snapshot, waiting, theme), columns, theme.tokens),
     );
   }
   return output;
@@ -451,12 +620,7 @@ function progressCells(token: string, width: number): string {
   return `${repeated}${" ".repeat(width - displayWidth(repeated))}`;
 }
 
-function ledgerSummary(
-  snapshot: RuntimeSnapshot,
-  rows: readonly TaskSnapshot[],
-  theme: CompiledTheme,
-): string {
-  const waiting = rows.filter((task) => task.status === "pending").length;
+function ledgerSummary(snapshot: RuntimeSnapshot, waiting: number, theme: CompiledTheme): string {
   const counts = [
     [snapshot.summary.running, "running", "accent"],
     [waiting, "waiting", "muted"],
@@ -472,19 +636,14 @@ function ledgerSummary(
 }
 
 function prioritizeTasks(tasks: readonly TaskSnapshot[]): TaskSnapshot[] {
-  const failed: TaskSnapshot[] = [];
-  const active: TaskSnapshot[] = [];
-  const terminal: TaskSnapshot[] = [];
-  for (const task of tasks) {
-    if (task.status === "failed") {
-      failed.push(task);
-    } else if (task.status === "pending" || task.status === "running") {
-      active.push(task);
-    } else {
-      terminal.push(task);
-    }
-  }
-  return [...failed, ...active, ...terminal];
+  const groups: [TaskSnapshot[], TaskSnapshot[], TaskSnapshot[]] = [[], [], []];
+  for (const task of tasks) groups[taskPriority(task)].push(task);
+  return [...groups[0], ...groups[1], ...groups[2]];
+}
+
+function taskPriority(task: TaskSnapshot): 0 | 1 | 2 {
+  if (task.status === "failed") return 0;
+  return task.status === "pending" || task.status === "running" ? 1 : 2;
 }
 
 function resolveLayoutValue(value: number | (() => number)): number {

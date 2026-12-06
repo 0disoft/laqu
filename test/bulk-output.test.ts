@@ -1,9 +1,11 @@
-import { deepStrictEqual, rejects, strictEqual } from "node:assert";
+import { deepStrictEqual, rejects, strictEqual, throws } from "node:assert";
 import { EventEmitter } from "node:events";
 import { Writable } from "node:stream";
 import test from "node:test";
 
 import { createLaqu, type LaquEvent } from "../src/index.js";
+import { PendingOutputBudget } from "../src/output-budget.js";
+import { TaskStore } from "../src/task-store.js";
 
 class MemoryStream extends EventEmitter {
   readonly chunks: string[] = [];
@@ -76,4 +78,69 @@ test("blocked synchronous bursts still fail at the pending-record bound", async 
   await rejects(runtime.close(), { code: "LAQU_OUTPUT_BUFFER_OVERFLOW" });
   for (const event of ["drain", "error", "close", "finish"])
     strictEqual(stream.listenerCount(event), 0);
+});
+
+test("the pending output limit measures encoded UTF-8 bytes, including line breaks", async () => {
+  const stream = new MemoryStream();
+  for (const invalid of [0, -1, 1.5, Infinity, Number.MAX_SAFE_INTEGER + 1]) {
+    throws(
+      () => createLaqu({ statusStream: stream, maxPendingOutputBytes: invalid }),
+      /maxPendingOutputBytes/u,
+    );
+  }
+  const exact = createLaqu({ statusStream: stream, maxPendingOutputBytes: 9, env: {} });
+  exact.log("💡💡");
+  await exact.flush();
+  exact.log("💡💡");
+  await exact.close();
+  deepStrictEqual(stream.chunks, ["💡💡\n", "💡💡\n"]);
+
+  const overflow = createLaqu({ statusStream: stream, maxPendingOutputBytes: 8, env: {} });
+  overflow.log("💡💡");
+  await rejects(overflow.flush(), { code: "LAQU_OUTPUT_BUFFER_OVERFLOW" });
+  await rejects(overflow.close(), { code: "LAQU_OUTPUT_BUFFER_OVERFLOW" });
+  deepStrictEqual(stream.chunks, ["💡💡\n", "💡💡\n"]);
+});
+
+for (const capability of ["pipe", "tty"] as const) {
+  test(`${capability}: the journal and an outstanding custom stream write share a byte limit`, async () => {
+    const stream = new (class extends MemoryStream {
+      override write(chunk: string): boolean {
+        super.write(chunk);
+        return false;
+      }
+    })();
+    const runtime = createLaqu({
+      statusStream: stream,
+      streamCapability: capability,
+      maxPendingOutputBytes: 64,
+      env: {},
+      theme: { useColor: false },
+    });
+    const log = "x".repeat(34);
+    runtime.log(log);
+    strictEqual(stream.chunks.length, 1);
+    runtime.log(log);
+    await rejects(runtime.flush(), { code: "LAQU_OUTPUT_BUFFER_OVERFLOW" });
+    await rejects(runtime.close(), { code: "LAQU_OUTPUT_BUFFER_OVERFLOW" });
+    strictEqual(stream.listenerCount("drain"), 0);
+    strictEqual(
+      stream.chunks.some((chunk) => chunk.includes(`${log}\n${log}`)),
+      false,
+    );
+  });
+}
+
+test("discarded retained logs release their journal bytes before counting new logs", () => {
+  const budget = new PendingOutputBudget(10);
+  const store = new TaskStore({ outputBudget: budget, recordOutput: true, maxLogs: 1 });
+  store.addLog("first!");
+  store.addLog("second");
+  const snapshot = store.snapshot(true);
+  strictEqual(snapshot.outputOverflowed, false);
+  deepStrictEqual(
+    snapshot.outputRecords?.map((entry) => entry.kind === "log" && entry.log.message),
+    ["second"],
+  );
+  strictEqual(budget.replace(0, budget.limit), true);
 });

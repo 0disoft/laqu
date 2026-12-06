@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -80,9 +81,34 @@ try {
     )}\n`,
   );
 
-  execFileSync(process.execPath, [join(consumerDirectory, "consumer.mjs")], {
+  const consumer = spawnSync(process.execPath, [join(consumerDirectory, "consumer.mjs")], {
     cwd: consumerDirectory,
-    stdio: "pipe",
+  });
+  assert.equal(consumer.status, 0, consumer.error?.message ?? consumer.stderr.toString("utf8"));
+  assert.deepEqual(consumer.stdout, Buffer.from([0x00, 0x0a, 0x0d, 0xff]));
+  const contract = consumer.stderr
+    .toString("utf8")
+    .trimEnd()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  assert.ok(contract.every(({ schema, version }) => schema === "laqu.event" && version === 1));
+  assert.deepEqual(
+    contract.map(({ type, task, message }) => [type, task?.status ?? message]),
+    [
+      ["task", "running"],
+      ["log", "between creation and completion"],
+      ["task", "succeeded"],
+      ["summary", undefined],
+    ],
+  );
+  assert.equal(contract[0].task.id, contract[2].task.id);
+  assert.deepEqual(contract[3].tasks, {
+    total: 1,
+    running: 0,
+    succeeded: 1,
+    failed: 0,
+    cancelled: 0,
+    skipped: 0,
   });
   execFileSync(
     process.execPath,
@@ -173,11 +199,24 @@ try {
     input: ndjson.stderr,
     encoding: "utf8",
   });
+  const partialRecording = ndjson.stderr.trimEnd().split("\n").slice(0, -1).join("\n");
+  const strictStdin = spawnSync(
+    process.execPath,
+    [cli, "view", "-", "--plain", "--require-summary"],
+    {
+      input: partialRecording,
+      encoding: "utf8",
+    },
+  );
   const recording = join(consumerDirectory, "events.ndjson");
   writeFileSync(recording, ndjson.stderr, "utf8");
-  const viewerFile = spawnSync(process.execPath, [cli, "view", recording, "--plain"], {
-    encoding: "utf8",
-  });
+  const viewerFile = spawnSync(
+    process.execPath,
+    [cli, "view", recording, "--plain", "--require-summary"],
+    {
+      encoding: "utf8",
+    },
+  );
   if (
     !existsSync(
       join(
@@ -189,14 +228,111 @@ try {
     ) ||
     viewerHelp.status !== 0 ||
     !viewerHelp.stdout.includes("Usage: laqu view") ||
+    !viewerHelp.stdout.includes("--require-summary") ||
+    !viewerHelp.stdout.includes("laqu compare") ||
     viewerStdin.status !== 0 ||
     viewerStdin.stdout !== "" ||
     !viewerStdin.stderr.includes("Recorded summary") ||
+    strictStdin.status !== 2 ||
+    strictStdin.stdout !== "" ||
+    !strictStdin.stderr.includes("missing a final summary") ||
     viewerFile.status !== 0 ||
-    viewerFile.stdout !== ""
+    viewerFile.stdout !== "" ||
+    viewerFile.stderr !== viewerStdin.stderr
   ) {
     throw new Error("installed viewer bin/help/file/stdin checks failed");
   }
+  const inspectedFile = spawnSync(
+    process.execPath,
+    [
+      cli,
+      "inspect",
+      "--json",
+      "--max-line-bytes",
+      "2097152",
+      "--max-retained-bytes",
+      "33554432",
+      recording,
+    ],
+    {
+      encoding: "utf8",
+    },
+  );
+  const inspectedStdin = spawnSync(process.execPath, [cli, "inspect", "-", "--json"], {
+    input: partialRecording,
+    encoding: "utf8",
+  });
+  assert.equal(inspectedFile.status, 0, inspectedFile.stderr);
+  assert.equal(inspectedFile.stderr, "");
+  assert.equal(inspectedStdin.status, 0, inspectedStdin.stderr);
+  assert.equal(inspectedStdin.stderr, "");
+  const completeInspection = JSON.parse(inspectedFile.stdout);
+  const partialInspection = JSON.parse(inspectedStdin.stdout);
+  assert.equal(completeInspection.schema, "laqu.inspect");
+  assert.equal(completeInspection.version, 1);
+  assert.equal(completeInspection.hasFinalSummary, true);
+  assert.equal(completeInspection.countsSource, "final-summary");
+  assert.deepEqual(completeInspection.tasks, events.at(-1).tasks);
+  assert.equal(partialInspection.hasFinalSummary, false);
+  assert.equal(partialInspection.countsSource, "retained-tasks");
+
+  const compared = spawnSync(process.execPath, [cli, "compare", "--json", recording, recording], {
+    encoding: "utf8",
+  });
+  assert.equal(compared.status, 0, compared.stderr);
+  assert.equal(compared.stderr, "");
+  const comparison = JSON.parse(compared.stdout);
+  assert.equal(comparison.schema, "laqu.compare");
+  assert.equal(comparison.version, 1);
+  assert.deepEqual(comparison.baseline, completeInspection);
+  assert.deepEqual(comparison.candidate, completeInspection);
+  assert.deepEqual(comparison.delta, {
+    total: 0,
+    running: 0,
+    succeeded: 0,
+    failed: 0,
+    cancelled: 0,
+    skipped: 0,
+  });
+  const comparedPartial = spawnSync(process.execPath, [cli, "compare", recording, "-", "--json"], {
+    input: partialRecording,
+    encoding: "utf8",
+  });
+  assert.equal(comparedPartial.status, 0, comparedPartial.stderr);
+  assert.equal(comparedPartial.stderr, "");
+  assert.equal(JSON.parse(comparedPartial.stdout).delta, null);
+  assert.equal("steps" in comparison, false);
+  const keyedFile = join(consumerDirectory, "keyed.ndjson");
+  const sampleTask = events.find((event) => event.type === "task").task.id;
+  const key = { workflowKey: "installed build", stepId: "compile" };
+  writeFileSync(
+    keyedFile,
+    events
+      .map((event) =>
+        JSON.stringify(
+          event.type === "task" && event.task.id === sampleTask
+            ? { ...event, task: { ...event.task, workflowStep: key } }
+            : event,
+        ),
+      )
+      .join("\n") + "\n",
+  );
+  const comparedSteps = spawnSync(
+    process.execPath,
+    [cli, "compare", "--by-step", "--json", keyedFile, keyedFile],
+    { encoding: "utf8" },
+  );
+  assert.equal(comparedSteps.status, 0, comparedSteps.stderr);
+  assert.equal(comparedSteps.stderr, "");
+  const matchedStatus = events.findLast(
+    (event) => event.type === "task" && event.task.id === sampleTask,
+  ).task.status;
+  assert.deepEqual(JSON.parse(comparedSteps.stdout).steps, {
+    baselineTruncated: false,
+    candidateTruncated: false,
+    matched: [{ ...key, baselineStatus: matchedStatus, candidateStatus: matchedStatus }],
+    unresolved: [],
+  });
 
   process.stdout.write(
     `${JSON.stringify({
@@ -207,6 +343,8 @@ try {
       strictTypes: true,
       examplesExecuted: 11,
       viewerCli: true,
+      inspectCli: true,
+      compareCli: true,
     })}\n`,
   );
 } finally {

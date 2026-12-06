@@ -3,9 +3,14 @@ import { readFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { Readable, Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
+import { setImmediate as nextTurn } from "node:timers/promises";
 
 import { createLaqu, formatBytes, LaquOutputError, LaquProcessError } from "@0disoft/laqu";
-import { LAQU_EVENT_SCHEMA_VERSION } from "@0disoft/laqu/events";
+import {
+  inspectRecording,
+  LAQU_EVENT_SCHEMA_VERSION,
+  readEventRecords,
+} from "@0disoft/laqu/events";
 import { compileTheme } from "@0disoft/laqu/theme";
 import { displayWidth } from "@0disoft/laqu/width";
 import {
@@ -34,7 +39,29 @@ assert.equal(
 measured.succeed();
 await harness.close();
 assertSummaryEvent(parseEvents(harness.stderr.text()), { total: 1, succeeded: 1 });
+const streamed = [];
+for await (const record of readEventRecords(Readable.from([harness.stderr.text()]))) {
+  assert.equal(Number.isSafeInteger(record.line), true);
+  assert.ok(record.bytes > 0);
+  streamed.push(record.event);
+}
+assert.deepEqual(streamed, parseEvents(harness.stderr.text()));
+const report = await inspectRecording(Readable.from([harness.stderr.text()]));
+assert.equal(report.schema, "laqu.inspect");
+assert.equal(report.hasFinalSummary, true);
+assert.equal(report.tasks.succeeded, 1);
 assert.equal(harness.stdout.text(), "");
+const recordedWorkflow = createTestProgress();
+await recordedWorkflow.runtime.workflow([{ id: "compile", title: "keyed step", task: () => {} }], {
+  recordingKey: "installed workflow",
+  cancelRunningOnError: true,
+});
+await recordedWorkflow.close();
+assert.deepEqual(
+  assertTaskEvent(recordedWorkflow.events(), { title: "keyed step", status: "succeeded" }).task
+    .workflowStep,
+  { workflowKey: "installed workflow", stepId: "compile" },
+);
 const testStream = createTestStream({ isTTY: true });
 testStream.resize(100, 30);
 assert.equal(testStream.columns, 100);
@@ -50,14 +77,25 @@ const wrappers = createLaqu({ progressPolicy: "silent", stderr: { write: () => t
 const workflowContext = { count: 0 };
 const workflow = await wrappers.workflow(
   [
-    { title: "installed workflow", task: ({ context }) => ++context.count },
+    { title: "installed dependent", dependsOn: ["prepare"], task: ({ context }) => context.count },
     { title: "installed skip", skip: "cache hit", task: () => {} },
+    {
+      id: "prepare",
+      title: "installed prerequisite",
+      retry: 1,
+      retryDelayMs: 1,
+      task: ({ context, attempt }) => {
+        if (attempt === 1) throw new Error("temporary");
+        return ++context.count;
+      },
+    },
   ],
-  { context: workflowContext },
+  { context: workflowContext, concurrency: 2 },
 );
 assert.deepEqual(workflow, [
   { status: "succeeded", attempts: 1, value: 1 },
   { status: "skipped", attempts: 0, message: "cache hit" },
+  { status: "succeeded", attempts: 2, value: 1 },
 ]);
 const trackedChild = spawn(process.execPath, ["-e", "process.stdout.write('installed process')"], {
   stdio: ["ignore", "pipe", "pipe"],
@@ -85,6 +123,14 @@ await pipeline(
 );
 assert.equal(Buffer.concat(metered).toString(), "installed wrapper");
 await wrappers.close();
+const emptyRecording = createTestStream();
+await createLaqu({
+  statusStream: emptyRecording,
+  progressPolicy: "jsonl",
+  emitEmptySummary: true,
+  env: {},
+}).close();
+assert.equal(JSON.parse(emptyRecording.text()).tasks.total, 0);
 
 if (new LaquOutputError("LAQU_OUTPUT_WRITE_FAILED", "probe").code !== "LAQU_OUTPUT_WRITE_FAILED") {
   throw new Error("LaquOutputError export is not functional");
@@ -204,3 +250,36 @@ assert.deepEqual(events.find((event) => event.type === "summary").tasks, {
   skipped: 0,
 });
 await createLaqu({ stderr, env: {}, progressPolicy: "silent" }).close();
+
+let completeWrite;
+const delayedStatus = new Writable({
+  write(_chunk, _encoding, callback) {
+    completeWrite = callback;
+  },
+});
+const delayedRuntime = createLaqu({ stderr: delayedStatus, env: {}, format: "ndjson" });
+delayedRuntime.createTask("delayed output").succeed();
+const writeFailure = new Error("delayed consumer write failed");
+let deliveryError;
+const flushing = assert.rejects(delayedRuntime.flush(), (error) => {
+  deliveryError = error;
+  return (
+    error instanceof LaquOutputError &&
+    error.code === "LAQU_OUTPUT_WRITE_FAILED" &&
+    error.cause === writeFailure
+  );
+});
+const closing = assert.rejects(delayedRuntime.close(), (error) => error === deliveryError);
+await nextTurn();
+assert.equal(deliveryError, undefined);
+assert.equal(typeof completeWrite, "function");
+completeWrite(writeFailure);
+await Promise.all([flushing, closing]);
+await createLaqu({ stderr: delayedStatus, env: {}, progressPolicy: "silent" }).close();
+
+const output = createLaqu({ env: {}, format: "ndjson", retention: { maxTerminalTasks: 0 } });
+const outputTask = output.createTask("packed output contract");
+output.log("between creation and completion");
+outputTask.succeed();
+await Promise.all([output.close(), output.close()]);
+process.stdout.write(Buffer.from([0x00, 0x0a, 0x0d, 0xff]));

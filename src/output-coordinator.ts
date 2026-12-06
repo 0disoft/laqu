@@ -1,6 +1,7 @@
 import { Writable } from "node:stream";
 
 import { neutralizeWorkflowCommands } from "./github-actions.js";
+import type { PendingOutputBudget } from "./output-budget.js";
 import type { Frame, JsonSerialization, Renderer } from "./renderer.js";
 import type { RuntimeSnapshot } from "./task-store.js";
 import type { StreamTarget } from "./types.js";
@@ -9,11 +10,21 @@ import { TerminalScreen } from "./terminal-screen.js";
 type JsonEvents = Extract<Frame, { readonly kind: "json" }>["events"];
 
 interface PendingLiveFrame {
+  readonly kind: "live";
   readonly scrollbackLines: string[];
   lines: readonly string[];
+  bytes: number;
+  lineBytes: number;
+}
+
+interface PendingChunk {
+  readonly kind: "chunk";
+  readonly chunk: string;
+  readonly bytes: number;
 }
 
 interface PendingWrite {
+  readonly bytes: number;
   timer: ReturnType<typeof setTimeout>;
   settled: boolean;
 }
@@ -49,11 +60,12 @@ export class OutputCoordinator {
   #protectWorkflowOutput = false;
   #jsonArrayStarted = false;
   #jsonArrayNeedsComma = false;
-  readonly #pendingFrames: (Frame | undefined)[] = [];
+  readonly #pendingFrames: (PendingChunk | undefined)[] = [];
   #pendingHead = 0;
   #pendingLiveFrame: PendingLiveFrame | undefined;
   #pendingLiveFrameCount = 0;
   #pendingCount = 0;
+  #pendingBytes = 0;
   readonly #pendingWrites = new Set<PendingWrite>();
   #writePromise: Promise<void> | undefined;
   #resolveWrites: (() => void) | undefined;
@@ -80,6 +92,7 @@ export class OutputCoordinator {
     private readonly jsonSerialization: JsonSerialization = "none",
     private readonly backpressureTimeoutMs = 1_000,
     private readonly maxPendingFrames = 4_096,
+    private readonly budget?: PendingOutputBudget,
   ) {
     this.#screen = new TerminalScreen(live);
     if (target.on !== undefined && target.off !== undefined) {
@@ -117,6 +130,15 @@ export class OutputCoordinator {
     this.#fail(error);
   }
 
+  reportByteOverflow(): void {
+    this.#fail(
+      new LaquOutputError(
+        "LAQU_OUTPUT_BUFFER_OVERFLOW",
+        `pending status output exceeded ${this.budget?.limit} bytes`,
+      ),
+    );
+  }
+
   canWriteImmediately(): boolean {
     // Pending completion callbacks do not block writes accepted without backpressure.
     return (
@@ -142,11 +164,31 @@ export class OutputCoordinator {
         };
       }
     }
-    if (this.#waitingForDrain) {
-      this.#enqueuePending(frame);
+    const queued = this.#waitingForDrain || this.#pendingCount > 0;
+    if (queued && this.#pendingCount >= this.maxPendingFrames) {
+      this.#fail(
+        new LaquOutputError(
+          "LAQU_OUTPUT_BUFFER_OVERFLOW",
+          `status output exceeded ${this.maxPendingFrames} pending frames`,
+        ),
+      );
       return;
     }
-    this.#writeNow(frame);
+    if (frame.kind === "live") {
+      if (queued) this.#enqueueLive(frame);
+      else this.#writeLive(frame.scrollbackLines, frame.lines);
+      return;
+    }
+    const chunk =
+      frame.kind === "plain" ? `${frame.lines.join("\n")}\n` : this.#serializeJson(frame.events);
+    if (chunk.length === 0) return;
+    const bytes = this.#bytes(chunk);
+    if (!this.#reserveBytes(0, bytes)) return;
+    if (queued) {
+      this.#pendingFrames.push({ kind: "chunk", chunk, bytes });
+      this.#pendingCount += 1;
+      this.#pendingBytes += bytes;
+    } else this.#writeRaw(chunk, bytes);
   }
 
   finalize(snapshot: RuntimeSnapshot): void {
@@ -175,7 +217,9 @@ export class OutputCoordinator {
       if (pending === undefined) {
         break;
       }
-      this.#writeNow(pending);
+      if (pending.kind === "live")
+        this.#writeLive(pending.scrollbackLines, pending.lines, pending.bytes);
+      else this.#writeRaw(pending.chunk, pending.bytes);
     }
     this.#throwIfFailed();
   }
@@ -239,6 +283,7 @@ export class OutputCoordinator {
       this.#jsonArrayStarted = false;
       this.#jsonArrayNeedsComma = false;
       this.#clearPending();
+      this.renderer.dispose?.();
     }
 
     if (closeFailure !== undefined) {
@@ -247,41 +292,40 @@ export class OutputCoordinator {
     this.#throwIfFailed();
   }
 
-  #enqueuePending(frame: Frame): void {
-    if (this.#pendingCount >= this.maxPendingFrames) {
-      this.#fail(
-        new LaquOutputError(
-          "LAQU_OUTPUT_BUFFER_OVERFLOW",
-          `status output exceeded ${this.maxPendingFrames} pending frames`,
-        ),
-      );
-      return;
+  #enqueueLive(frame: Extract<Frame, { readonly kind: "live" }>): void {
+    const pending = this.#pendingLiveFrame;
+    const previous = pending?.bytes ?? 0;
+    const lineBytes = this.budget === undefined ? 0 : utf8LineBytes(frame.lines, false);
+    const scrollbackBytes =
+      this.budget === undefined ? 0 : utf8LineBytes(frame.scrollbackLines, true);
+    const bytes = previous - (pending?.lineBytes ?? 0) + lineBytes + scrollbackBytes;
+    if (!this.#reserveBytes(previous, bytes)) return;
+    if (pending === undefined) {
+      this.#pendingLiveFrame = {
+        kind: "live",
+        scrollbackLines: [...frame.scrollbackLines],
+        lines: frame.lines,
+        bytes,
+        lineBytes,
+      };
+    } else {
+      for (const line of frame.scrollbackLines) pending.scrollbackLines.push(line);
+      pending.lines = frame.lines;
+      pending.bytes = bytes;
+      pending.lineBytes = lineBytes;
     }
     this.#pendingCount += 1;
-    if (this.live && frame.kind === "live") {
-      if (this.#pendingLiveFrame === undefined) {
-        this.#pendingLiveFrame = {
-          scrollbackLines: [...frame.scrollbackLines],
-          lines: frame.lines,
-        };
-      } else {
-        for (const line of frame.scrollbackLines) {
-          this.#pendingLiveFrame.scrollbackLines.push(line);
-        }
-        this.#pendingLiveFrame.lines = frame.lines;
-      }
-      this.#pendingLiveFrameCount += 1;
-      return;
-    }
-    this.#pendingFrames.push(frame);
+    this.#pendingLiveFrameCount += 1;
+    this.#pendingBytes += bytes - previous;
   }
 
-  #dequeuePending(): Frame | undefined {
+  #dequeuePending(): PendingChunk | PendingLiveFrame | undefined {
     const frame = this.#pendingFrames[this.#pendingHead];
     if (frame !== undefined) {
       this.#pendingFrames[this.#pendingHead] = undefined;
       this.#pendingHead += 1;
       this.#pendingCount -= 1;
+      this.#pendingBytes -= frame.bytes;
       if (this.#pendingHead === this.#pendingFrames.length) {
         this.#pendingFrames.length = 0;
         this.#pendingHead = 0;
@@ -296,9 +340,10 @@ export class OutputCoordinator {
       return frame;
     }
     if (this.#pendingLiveFrame !== undefined) {
-      const liveFrame: Frame = { kind: "live", ...this.#pendingLiveFrame };
+      const liveFrame = this.#pendingLiveFrame;
       this.#pendingLiveFrame = undefined;
       this.#pendingCount -= this.#pendingLiveFrameCount;
+      this.#pendingBytes -= liveFrame.bytes;
       this.#pendingLiveFrameCount = 0;
       return liveFrame;
     }
@@ -306,6 +351,8 @@ export class OutputCoordinator {
   }
 
   #clearPending(): void {
+    this.budget?.release(this.#pendingBytes);
+    this.#pendingBytes = 0;
     this.#pendingFrames.length = 0;
     this.#pendingHead = 0;
     this.#pendingLiveFrame = undefined;
@@ -313,25 +360,9 @@ export class OutputCoordinator {
     this.#pendingCount = 0;
   }
 
-  #writeNow(frame: Frame): void {
-    switch (frame.kind) {
-      case "live":
-        this.#writeLive(frame.scrollbackLines, frame.lines);
-        return;
-      case "plain":
-        this.#writeRaw(`${frame.lines.join("\n")}\n`);
-        return;
-      case "json":
-        this.#writeJson(frame.events);
-        return;
-      case "none":
-        return;
-    }
-  }
-
-  #writeJson(events: JsonEvents): void {
+  #serializeJson(events: JsonEvents): string {
     if (events.length === 0) {
-      return;
+      return "";
     }
     if (this.jsonSerialization === "array") {
       let chunk = "";
@@ -343,10 +374,9 @@ export class OutputCoordinator {
         chunk += `${this.#jsonArrayNeedsComma ? "," : ""}${this.#serializeEvent(event)}`;
         this.#jsonArrayNeedsComma = true;
       }
-      this.#writeRaw(chunk);
-      return;
+      return chunk;
     }
-    this.#writeRaw(`${events.map((event) => this.#serializeEvent(event)).join("\n")}\n`);
+    return `${events.map((event) => this.#serializeEvent(event)).join("\n")}\n`;
   }
 
   #serializeEvent(event: JsonEvents[number]): string {
@@ -355,19 +385,40 @@ export class OutputCoordinator {
     return this.#protectWorkflowOutput ? json.replaceAll("##[", "\\u0023#[") : json;
   }
 
-  #writeLive(scrollbackLines: readonly string[], lines: readonly string[]): void {
+  #writeLive(scrollbackLines: readonly string[], lines: readonly string[], reserved = 0): void {
     const chunk = this.#screen.render(scrollbackLines, lines);
-    if (chunk === undefined) return;
-    this.#screen.recordFrame(lines);
-    this.#writeRaw(chunk);
-  }
-
-  #writeRaw(chunk: string): void {
-    if (chunk.length === 0 || this.lease.closed || this.#outputError !== undefined) {
+    if (chunk === undefined) {
+      this.budget?.release(reserved);
       return;
     }
+    const bytes = this.#bytes(chunk);
+    if (!this.#reserveBytes(reserved, bytes)) {
+      this.budget?.release(reserved);
+      return;
+    }
+    this.#screen.recordFrame(lines);
+    this.#writeRaw(chunk, bytes);
+  }
+
+  #bytes(chunk: string): number {
+    return this.budget === undefined ? 0 : Buffer.byteLength(chunk);
+  }
+
+  #reserveBytes(previous: number, next: number): boolean {
+    if (this.budget === undefined || this.budget.replace(previous, next)) return true;
+    this.reportByteOverflow();
+    return false;
+  }
+
+  #writeRaw(chunk: string, reserved?: number): void {
+    if (chunk.length === 0 || this.lease.closed || this.#outputError !== undefined) {
+      this.budget?.release(reserved ?? 0);
+      return;
+    }
+    const bytes = reserved ?? this.#bytes(chunk);
+    if (reserved === undefined && !this.#reserveBytes(0, bytes)) return;
     let accepted: boolean;
-    const trackedWrite = this.target instanceof Writable ? this.#trackWrite() : undefined;
+    const trackedWrite = this.target instanceof Writable ? this.#trackWrite(bytes) : undefined;
     try {
       accepted =
         trackedWrite === undefined
@@ -378,7 +429,7 @@ export class OutputCoordinator {
     } catch (error) {
       if (trackedWrite !== undefined) {
         this.#settleWrite(trackedWrite);
-      }
+      } else this.budget?.release(bytes);
       this.#fail(
         new LaquOutputError("LAQU_OUTPUT_WRITE_FAILED", "status output write failed", {
           cause: error,
@@ -386,10 +437,12 @@ export class OutputCoordinator {
       );
       return;
     }
-    if (accepted !== false) {
+    if (accepted !== false || this.#outputError !== undefined) {
+      if (trackedWrite === undefined) this.budget?.release(bytes);
       return;
     }
     if (this.target.on === undefined || this.target.off === undefined) {
+      if (trackedWrite === undefined) this.budget?.release(bytes);
       this.#fail(
         new LaquOutputError(
           "LAQU_OUTPUT_BACKPRESSURE_UNSUPPORTED",
@@ -398,16 +451,17 @@ export class OutputCoordinator {
       );
       return;
     }
-    this.#waitForDrain();
+    this.#waitForDrain(trackedWrite === undefined ? bytes : 0);
   }
 
-  #trackWrite(): PendingWrite {
+  #trackWrite(bytes: number): PendingWrite {
     if (this.#pendingWrites.size === 0) {
       this.#writePromise = new Promise((resolve) => {
         this.#resolveWrites = resolve;
       });
     }
     const pending: PendingWrite = {
+      bytes,
       settled: false,
       timer: setTimeout(() => {
         this.#fail(
@@ -441,6 +495,7 @@ export class OutputCoordinator {
     pending.settled = true;
     clearTimeout(pending.timer);
     this.#pendingWrites.delete(pending);
+    this.budget?.release(pending.bytes);
     if (this.#pendingWrites.size === 0) {
       this.#resolveWrites?.();
       this.#resolveWrites = undefined;
@@ -472,7 +527,7 @@ export class OutputCoordinator {
     });
   }
 
-  #waitForDrain(): void {
+  #waitForDrain(bytes: number): void {
     this.#waitingForDrain = true;
     this.#drainPromise = new Promise((resolve) => {
       const settle = () => {
@@ -487,6 +542,7 @@ export class OutputCoordinator {
         this.#waitingForDrain = false;
         this.#drainPromise = undefined;
         this.#settleDrain = undefined;
+        this.budget?.release(bytes);
         resolve();
       };
       const onDrain = () => settle();
@@ -532,6 +588,7 @@ export class OutputCoordinator {
     for (const pending of this.#pendingWrites) {
       pending.settled = true;
       clearTimeout(pending.timer);
+      this.budget?.release(pending.bytes);
     }
     this.#pendingWrites.clear();
     this.#resolveWrites?.();
@@ -545,4 +602,9 @@ export class OutputCoordinator {
       throw this.#outputError;
     }
   }
+}
+
+function utf8LineBytes(lines: readonly string[], trailingNewline: boolean): number {
+  const separators = lines.length - Number(!trailingNewline && lines.length > 0);
+  return lines.reduce((bytes, line) => bytes + Buffer.byteLength(line), separators);
 }

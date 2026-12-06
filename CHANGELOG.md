@@ -5,6 +5,37 @@ Notable user-facing changes to `@0disoft/laqu` are recorded here. The project fo
 
 ## [Unreleased]
 
+## [2.9.0] - 2026-12-06
+
+### Added
+
+- `laqu view --require-summary` reports a missing final NDJSON summary with exit code 2 after
+  displaying the partial recording. Viewing partial input remains successful by default.
+- Added the opt-in `maxPendingOutputBytes` runtime option for pending UTF-8 status payload.
+- Added `readEventRecords()` to `@0disoft/laqu/events` for bounded, streaming schema-v1 NDJSON decoding.
+- Added `laqu inspect --json` for final or provisional task counts and retained failure diagnostics.
+- Added workflow step `id` and `dependsOn` for scheduling prerequisites and independent work.
+- Added per-step `retryDelayMs` for abortable waits between retry attempts.
+- Added opt-in `emitEmptySummary` for zero-task NDJSON recordings.
+- Added `--max-line-bytes` and `--max-retained-bytes` to `laqu inspect` with line-numbered diagnostics.
+- Added typed `inspectRecording()` to `@0disoft/laqu/events` for streaming recording reports.
+- Added `laqu compare --json` for task-count deltas between complete runs and separate reports for
+  both inputs, including partial runs.
+- Added opt-in workflow recording keys and `laqu compare --by-step` for matching recorded steps.
+- Added `cancelRunningOnError` for cooperative cleanup of active workflow steps after a failure.
+
+### Changed
+
+- Live progress reuses its task ordering and unused rows between updates to an existing task tree.
+- Queued plain and JSON writes keep their encoded payload and delivery order through backpressure.
+- Recording inspection and viewing share validation and an indexed retention policy.
+
+### Compatibility
+
+- Existing imports, default output routing, workflow defaults, Node.js 22+, and event schema
+  version 1 remain supported. The new workflow step identity is optional, and partial inputs
+  remain valid in the viewer by default.
+
 ## [2.2.1] - 2026-12-06
 
 ### Fixed

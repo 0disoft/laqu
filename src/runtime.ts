@@ -1,10 +1,12 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { Transform } from "node:stream";
 import type { ChildProcess } from "node:child_process";
+import type { LaquWorkflowStepIdentity } from "./events.js";
 import { trackChildProcess } from "./process.js";
 import { githubActionsOptions, type GitHubActionsRenderer } from "./github-actions.js";
 
 import { LaquOutputError, OutputCoordinator } from "./output-coordinator.js";
+import { PendingOutputBudget } from "./output-budget.js";
 import { chooseRenderer } from "./renderer.js";
 import { packageVersion } from "./package-info.js";
 import { updateNotifier } from "./update-notifier.js";
@@ -18,7 +20,7 @@ import {
   setCompletedProgress,
   setTotalProgress,
 } from "./progress.js";
-import { TaskStore } from "./task-store.js";
+import { TaskStore, type RuntimeSnapshot } from "./task-store.js";
 import { compileTheme } from "./theme.js";
 import type {
   WorkflowOptions,
@@ -70,8 +72,15 @@ export function createRuntime(
   const policy = options.progressPolicy ?? "auto";
   const theme = compileTheme({ useColor: defaultUseColor(capability, env), ...options.theme });
   const configuredMaxRows = validatedPositiveSafeInteger(options.maxRows ?? 12, "maxRows");
+  const outputBudget =
+    options.maxPendingOutputBytes === undefined
+      ? undefined
+      : new PendingOutputBudget(
+          validatedPositiveSafeInteger(options.maxPendingOutputBytes, "maxPendingOutputBytes"),
+        );
   const rendererOptions = {
     format: options.format ?? "human",
+    emitEmptySummary: options.emitEmptySummary === true,
     policy,
     capability,
     theme,
@@ -85,6 +94,8 @@ export function createRuntime(
     maxLogs: options.retention?.maxLogs,
     maxTerminalTasks: options.retention?.maxTerminalTasks,
     recordOutput: !decision.live && policy !== "silent" && policy !== "never",
+    recordLiveLogs: decision.live && outputBudget !== undefined,
+    outputBudget,
     trackTiming: timing.length > 0,
     ...(clock === undefined ? {} : { now: () => clock.monotonicNow(), wallNow: () => clock.now() }),
   });
@@ -100,6 +111,9 @@ export function createRuntime(
       decision.renderer,
       decision.live,
       decision.jsonSerialization,
+      undefined,
+      undefined,
+      outputBudget,
     );
     if (
       decision.githubActions === undefined &&
@@ -164,7 +178,7 @@ class LaquRuntime implements ProgressRuntime {
     private readonly coordinator: OutputCoordinator,
     private readonly policy: ProgressPolicy,
     private readonly statusStreamLease: StatusStreamLease,
-    resizeTarget: StreamTarget | undefined,
+    private readonly resizeTarget: StreamTarget | undefined,
     trackTiming: boolean,
     private readonly github?: GitHubActionsRenderer,
     private readonly summaryFile?: string,
@@ -217,11 +231,12 @@ class LaquRuntime implements ProgressRuntime {
     options: TaskOptions,
     callback: (task: TaskHandle) => T | Promise<T>,
     parent?: TaskHandle,
+    workflowStep?: LaquWorkflowStepIdentity,
   ): Promise<Awaited<T>> {
     const handle =
       parent === undefined
         ? this.#createRootHandle(title, options, true)
-        : this.#createChildHandle(parent.id, title, options, true);
+        : this.#createChildHandle(parent.id, title, options, true, workflowStep);
     if (parent !== undefined) this.store.retainForScope(handle.id);
     this.#activeScopedTasks += 1;
     let result!: Awaited<T>;
@@ -287,14 +302,14 @@ class LaquRuntime implements ProgressRuntime {
     tasks: readonly WorkflowTask<Context>[],
     options: WorkflowOptions<Context> = {} as WorkflowOptions<Context>,
   ): Promise<readonly WorkflowTaskResult[]> {
-    const definitions = prepareWorkflow(tasks, options);
+    const plan = prepareWorkflow(tasks, options);
     const settings = { ...options };
     return this.task(
       settings.title ?? "Workflow",
       settings.signal === undefined ? {} : { signal: settings.signal },
       (parent) =>
-        runWorkflow(definitions, settings, parent, (title, taskOptions, callback) =>
-          this.#runScopedTask(title, taskOptions, callback, parent),
+        runWorkflow(plan, settings, parent, (title, taskOptions, callback, workflowStep) =>
+          this.#runScopedTask(title, taskOptions, callback, parent, workflowStep),
         ),
     );
   }
@@ -413,18 +428,32 @@ class LaquRuntime implements ProgressRuntime {
         this.#timer = undefined;
       }
       this.#dirty = false;
-      const snapshot = this.store.snapshot(true);
-      if (snapshot.outputOverflowed === true) {
-        this.coordinator.reportFailure(
-          new LaquOutputError(
-            "LAQU_OUTPUT_BUFFER_OVERFLOW",
-            "task and log output exceeded 4096 pending records",
-          ),
-        );
-      }
-      this.coordinator.render(snapshot);
+      this.#renderOutput();
       await this.coordinator.flush();
     } while (this.#dirty && this.#state !== "closed");
+  }
+
+  #snapshot(): RuntimeSnapshot {
+    return this.store.snapshot(this.resizeTarget === undefined ? true : "live");
+  }
+
+  #renderOutput(): void {
+    const snapshot = this.#snapshot();
+    if (snapshot.outputOverflowed === true) this.#reportJournalOverflow();
+    this.coordinator.render(snapshot);
+  }
+
+  #reportJournalOverflow(): void {
+    if (this.store.outputOverflow === "bytes") {
+      this.coordinator.reportByteOverflow();
+    } else {
+      this.coordinator.reportFailure(
+        new LaquOutputError(
+          "LAQU_OUTPUT_BUFFER_OVERFLOW",
+          "task and log output exceeded 4096 pending records",
+        ),
+      );
+    }
   }
 
   #finalize(): Promise<void> {
@@ -450,13 +479,13 @@ class LaquRuntime implements ProgressRuntime {
         outputFailure = error;
       }
       try {
-        this.coordinator.finalize(this.store.snapshot(true));
+        this.coordinator.finalize(this.#snapshot());
       } catch (error) {
         outputFailure ??= error;
       }
       if (this.github !== undefined && this.summaryFile !== undefined) {
         try {
-          await this.github.writeSummary(this.summaryFile, this.store.snapshot(true).summary);
+          await this.github.writeSummary(this.summaryFile, this.#snapshot().summary);
         } catch (error) {
           const failure = new LaquOutputError(
             "LAQU_OUTPUT_SUMMARY_FAILED",
@@ -491,12 +520,7 @@ class LaquRuntime implements ProgressRuntime {
     }
     this.#dirty = true;
     if (this.store.outputOverflowed) {
-      this.coordinator.reportFailure(
-        new LaquOutputError(
-          "LAQU_OUTPUT_BUFFER_OVERFLOW",
-          "task and log output exceeded 4096 pending records",
-        ),
-      );
+      this.#reportJournalOverflow();
       return;
     }
     if (
@@ -506,7 +530,7 @@ class LaquRuntime implements ProgressRuntime {
     ) {
       this.#renderingOutputBatch = true;
       try {
-        this.coordinator.render(this.store.snapshot(true));
+        this.#renderOutput();
       } catch (error) {
         this.coordinator.reportFailure(
           new LaquOutputError("LAQU_OUTPUT_WRITE_FAILED", "status output batch failed", {
@@ -627,9 +651,10 @@ class LaquRuntime implements ProgressRuntime {
     title: string,
     options: TaskOptions,
     allowDuringDrain: boolean,
+    workflowStep?: LaquWorkflowStepIdentity,
   ): StoreTaskHandle {
     this.#assertHandleWritable(allowDuringDrain);
-    const id = this.store.createTask(title, options, parentId);
+    const id = this.store.createTask(title, options, parentId, workflowStep);
     const handle = this.#createHandle(id, allowDuringDrain);
     handle.bindSignal(options.signal);
     this.markDirty(true);
@@ -934,6 +959,9 @@ function assertRuntimeOptions(options: RuntimeOptions): void {
   }
   if (options.checkForUpdates !== undefined && typeof options.checkForUpdates !== "boolean") {
     throw new TypeError("checkForUpdates must be a boolean");
+  }
+  if (options.emitEmptySummary !== undefined && typeof options.emitEmptySummary !== "boolean") {
+    throw new TypeError("emitEmptySummary must be a boolean");
   }
   assertStreamTarget(options.stdout, "stdout");
   assertStreamTarget(options.stderr, "stderr");

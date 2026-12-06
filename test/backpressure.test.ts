@@ -1,4 +1,4 @@
-import { rejects, strictEqual } from "node:assert";
+import { deepStrictEqual, rejects, strictEqual } from "node:assert";
 import { spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { resolve } from "node:path";
@@ -6,6 +6,7 @@ import { Writable } from "node:stream";
 import test from "node:test";
 
 import { logEvent } from "../src/events.js";
+import { PendingOutputBudget } from "../src/output-budget.js";
 import { LaquOutputError, OutputCoordinator } from "../src/output-coordinator.js";
 import type { Renderer } from "../src/renderer.js";
 import type { RuntimeSnapshot } from "../src/task-store.js";
@@ -356,6 +357,78 @@ test("backpressure preserves pending JSON events instead of replacing them", asy
   strictEqual(output.includes("event-1"), true);
   strictEqual(output.includes("event-2"), true);
   strictEqual(output.includes("event-3"), true);
+});
+
+test("a new JSON batch stays behind previously queued events after drain", async () => {
+  const stream = new BackpressureStream();
+  const budget = new PendingOutputBudget(512);
+  const coordinator = new OutputCoordinator(
+    stream,
+    jsonRenderer,
+    false,
+    "array",
+    undefined,
+    undefined,
+    budget,
+  );
+  coordinator.render(snapshot(1));
+  coordinator.render(snapshot(2));
+  stream.emit("drain");
+  coordinator.render(snapshot(3));
+  await coordinator.close();
+  deepStrictEqual(
+    JSON.parse(stream.chunks.join("")),
+    [1, 2, 3].map((time) => logEvent(`event-${time}`, time)),
+  );
+  strictEqual(budget.replace(0, budget.limit), true);
+});
+
+test("a Node Writable holds its byte reservation through its write callback", async () => {
+  const stream = new DeferredWritable();
+  const budget = new PendingOutputBudget(18);
+  const coordinator = new OutputCoordinator(
+    stream,
+    renderer,
+    false,
+    "none",
+    undefined,
+    undefined,
+    budget,
+  );
+  coordinator.writeFrame({ kind: "plain", lines: ["012345678"] });
+  coordinator.writeFrame({ kind: "plain", lines: ["abcdefgh"] });
+  await rejects(coordinator.flush(), { code: "LAQU_OUTPUT_BUFFER_OVERFLOW" });
+  await rejects(coordinator.close(), { code: "LAQU_OUTPUT_BUFFER_OVERFLOW" });
+  deepStrictEqual(stream.chunks, ["012345678\n"]);
+  stream.complete();
+  strictEqual(budget.replace(0, budget.limit), true);
+});
+
+test("a queued live redraw replaces old screen bytes and keeps scrollback", async () => {
+  const stream = new BackpressureStream();
+  const budget = new PendingOutputBudget(100);
+  const coordinator = new OutputCoordinator(
+    stream,
+    renderer,
+    true,
+    "none",
+    undefined,
+    undefined,
+    budget,
+  );
+  coordinator.writeFrame({ kind: "live", scrollbackLines: [], lines: ["initial"] });
+  coordinator.writeFrame({ kind: "live", scrollbackLines: ["first log"], lines: ["a".repeat(48)] });
+  coordinator.writeFrame({
+    kind: "live",
+    scrollbackLines: ["second log"],
+    lines: ["b".repeat(48)],
+  });
+  stream.emit("drain");
+  await coordinator.close();
+  const text = stream.chunks.join("");
+  strictEqual(text.includes("a".repeat(48)), false);
+  strictEqual(text.includes(`first log\nsecond log\n${"b".repeat(48)}`), true);
+  strictEqual(budget.replace(0, budget.limit), true);
 });
 
 test("backpressure preserves live scrollback while keeping latest live frame", async () => {

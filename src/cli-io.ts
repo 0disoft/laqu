@@ -1,0 +1,98 @@
+import { createReadStream } from "node:fs";
+import type { Readable } from "node:stream";
+import { EventLineLimitError } from "./event-decoder.js";
+import { OutputCoordinator } from "./output-coordinator.js";
+import { RecordingRetentionError } from "./recording-state.js";
+import { NullRenderer } from "./renderer.js";
+import type { RuntimeEnvironment, StreamTarget } from "./types.js";
+import { sanitizeText } from "./width.js";
+
+export interface CliIO {
+  stdin: Readable & { isTTY?: boolean };
+  stdout: StreamTarget;
+  stderr: StreamTarget;
+  env: RuntimeEnvironment;
+  signal?: AbortSignal;
+}
+
+export async function runRecordingCommand(
+  io: CliIO,
+  fallback: string,
+  run: () => Promise<void>,
+): Promise<number> {
+  try {
+    await run();
+    return 0;
+  } catch (error) {
+    if (io.signal?.aborted === true) return 130;
+    try {
+      await message(
+        io.stderr,
+        `laqu: ${error instanceof Error ? recordingErrorMessage(error) : fallback}`,
+      );
+    } catch {
+      /* Output failure already determines exit status. */
+    }
+    return 2;
+  }
+}
+
+export async function withRecordingInput<T>(
+  path: string | undefined,
+  io: CliIO,
+  run: (input: Readable) => Promise<T>,
+): Promise<T> {
+  if ((path === undefined || path === "-") && io.stdin.isTTY === true)
+    throw new Error("provide an input file or pipe NDJSON to stdin");
+  const input = path === undefined || path === "-" ? io.stdin : createReadStream(path);
+  try {
+    return await run(input);
+  } finally {
+    input.destroy();
+  }
+}
+
+export function recordingErrorMessage(error: Error, byteOptions = false): string {
+  if (byteOptions && error instanceof EventLineLimitError)
+    return `${error.message}; increase --max-line-bytes`;
+  if (error.cause instanceof RecordingRetentionError) {
+    const message = `${error.message}; increase --max-tasks or reduce input payload size`;
+    if (byteOptions && error.cause.byteLimit !== undefined)
+      return `${message}; retained bytes exceed ${error.cause.byteLimit}, increase --max-retained-bytes`;
+    return message;
+  }
+  return error.message;
+}
+
+export function parseCliLimit(flag: string, value: string | undefined, max = 100_000): number {
+  const limit = Number(value);
+  if (
+    value === undefined ||
+    !/^\d+$/u.test(value) ||
+    !Number.isSafeInteger(limit) ||
+    limit < 1 ||
+    limit > max
+  )
+    throw new Error(`${flag} requires an integer between 1 and ${max}`);
+  return limit;
+}
+
+export async function message(target: StreamTarget, text: string): Promise<void> {
+  await writeLines(
+    target,
+    text
+      .split("\n")
+      .map((line) =>
+        sanitizeText(line).replaceAll("::", ":\u200b:").replaceAll("##[", "#\u200b#["),
+      ),
+  );
+}
+
+export async function writeLines(target: StreamTarget, lines: readonly string[]): Promise<void> {
+  const output = new OutputCoordinator(target, new NullRenderer(), false);
+  try {
+    output.writeFrame({ kind: "plain", lines });
+  } finally {
+    await output.close();
+  }
+}

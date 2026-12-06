@@ -37,10 +37,14 @@ export interface RuntimeOptions {
   readonly stderr?: StreamTarget;
   readonly statusStream?: StreamTarget;
   readonly format?: OutputFormat;
+  /** Include a final zero-task summary when NDJSON output is enabled. */
+  readonly emitEmptySummary?: boolean;
   readonly streamCapability?: StreamCapability;
   readonly progressPolicy?: ProgressPolicy;
   readonly env?: RuntimeEnvironment;
   readonly maxRows?: number;
+  /** Optional UTF-8 byte limit for pending status output. */
+  readonly maxPendingOutputBytes?: number;
   readonly retention?: RuntimeRetentionOptions;
   readonly theme?: ThemeInput;
   readonly manageProcessLifecycle?: boolean;
@@ -174,6 +178,10 @@ export interface WorkflowTaskContext<Context = undefined> {
 }
 
 export interface WorkflowTask<Context = undefined> {
+  /** Unique dependency ID within the workflow. */
+  readonly id?: string;
+  /** Step IDs that must succeed before this step can run. */
+  readonly dependsOn?: readonly string[];
   readonly title: string;
   readonly task: (scope: WorkflowTaskContext<Context>) => unknown | Promise<unknown>;
   readonly options?: Omit<TaskOptions, "signal">;
@@ -183,13 +191,19 @@ export interface WorkflowTask<Context = undefined> {
     | ((context: Context) => boolean | string | Promise<boolean | string>);
   /** Extra attempts after callback failure, default zero. */
   readonly retry?: number;
+  /** Fixed delay before each retry in milliseconds, default zero. */
+  readonly retryDelayMs?: number;
 }
 
 export type WorkflowOptions<Context = undefined> = {
   readonly title?: string;
   readonly concurrency?: number;
+  /** Stable name for recording steps that declare an id. */
+  readonly recordingKey?: string;
   /** Stop starting steps after the first exhausted failure; default true. */
   readonly exitOnError?: boolean;
+  /** Also signal other active steps to stop when exitOnError is enabled. */
+  readonly cancelRunningOnError?: boolean;
   readonly signal?: AbortSignal;
 } & (undefined extends Context ? { readonly context?: Context } : { readonly context: Context });
 

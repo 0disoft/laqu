@@ -15,6 +15,42 @@ Compare runs only on the same Node version, machine, and workload. Keep the raw 
 local run cannot establish a regression or a release budget. The script emits no environment values,
 repository paths, or task source text.
 
+## Live updates to an existing task tree
+
+Run `bun run build` and `node benchmarks/live-updates.mjs`. The benchmark compares the full-snapshot
+renderer path with the runtime's incremental path at 80 columns and 10 rows. Each sample changes
+one task and times the change, snapshot, and frame rendering. It reports p50 and p95 after a warmup
+and checks that both paths produce identical frame text. It covers one small list, visible and
+hidden updates in a large flat list, and visible updates with narrow and wide parent groups.
+Initial rendering, tree membership changes, timing ticks, and terminal writes are outside this
+measurement.
+
+On Windows / Node.js 26.13.1, the following p95 values are medians across three runs of 240
+samples per path. Every workload produced identical frame text on both paths.
+
+| Workload                                               | Full snapshot p95 (ms) | Incremental p95 (ms) |
+| ------------------------------------------------------ | ---------------------: | -------------------: |
+| 10 root tasks, one visible update                      |                   6.09 |                 5.74 |
+| 10,000 root tasks, one visible update                  |                  14.49 |                 3.64 |
+| 10,000 root tasks, one hidden update                   |                   7.85 |                0.011 |
+| 100 parents with 100 children each, one visible update |                   9.60 |                 3.63 |
+| One parent with 9,999 children, one visible update     |                   7.18 |                 4.72 |
+
+## NDJSON task retention
+
+Run `bun run build` and `node benchmarks/recording-retention.mjs`. To compare with the
+previous implementation, pass the path to a pre-v2.7 compiled `view-state.js` from a copy of
+the checkout that includes `ViewState.inspect()`. The script applies 100,000 predecoded
+task records with a 10,000-task cap and reports three p95 samples after filling the cap.
+It verifies byte-identical inspection reports when a baseline is supplied. The timings cover
+record application and eviction. Decoding, report serialization, terminal rendering and
+file I/O are outside the timed interval.
+
+On Windows with Node.js 26.13.1, the median p95 across three runs went from 1.4357 ms
+to 0.0011 ms per record after the cap was filled. Baseline samples were
+`[1.4357, 1.2660, 2.3116]` ms, and indexed samples were `[0.0011, 0.0009, 0.0018]` ms.
+All three comparisons produced identical report bytes.
+
 ## Long diagnostic wrapping
 
 Run `bun run build` followed by `node benchmarks/wrap-width.mjs`. Each of three fresh Node

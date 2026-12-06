@@ -1,6 +1,6 @@
 import { deepStrictEqual, ok } from "node:assert/strict";
 import type { LaquEvent, LaquSummaryEvent, LaquTaskEvent } from "./events.js";
-import { parseEvent } from "./view-parse.js";
+import { defaultMaxEventLineBytes, parseEvent } from "./event-decoder.js";
 
 type Task = LaquTaskEvent["task"];
 type Selector =
@@ -20,9 +20,9 @@ export function parseEvents(text: string): readonly LaquEvent[] {
   for (const [index, line] of text.split("\n").entries()) {
     if (line.trim() === "") continue;
     try {
-      if (Buffer.byteLength(line) > 1_048_576) throw new Error("event line exceeds 1 MiB");
-      // Captured library events need schema validation, not the viewer's UI field/depth caps.
-      events.push(parseEvent(line, false));
+      if (Buffer.byteLength(line) > defaultMaxEventLineBytes)
+        throw new Error("event line exceeds 1 MiB");
+      events.push(parseEvent(line));
     } catch (error) {
       throw new Error(
         `event line ${index + 1}: ${error instanceof Error ? error.message : "invalid event"}`,

@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { Readable } from "node:stream";
 
 import {
   createLaqu,
@@ -30,7 +31,19 @@ import {
   type ProgressRuntime,
   type RenderableSegment,
 } from "@0disoft/laqu";
-import { LAQU_EVENT_SCHEMA, LAQU_EVENT_SCHEMA_VERSION, type LaquEvent } from "@0disoft/laqu/events";
+import {
+  LAQU_EVENT_SCHEMA,
+  LAQU_EVENT_SCHEMA_VERSION,
+  inspectRecording,
+  readEventRecords,
+  type EventReaderOptions,
+  type EventRecord,
+  type LaquEvent,
+  type LaquWorkflowStepIdentity,
+  type RecordingFailedTask,
+  type RecordingInspectionOptions,
+  type RecordingInspectionReport,
+} from "@0disoft/laqu/events";
 import { compileTheme, type CompiledTheme } from "@0disoft/laqu/theme";
 import { displayWidth, tokenizeAnsi, type AnsiToken, type WidthOptions } from "@0disoft/laqu/width";
 import {
@@ -62,6 +75,26 @@ const taskEvent: LaquEvent = assertTaskEvent(harness.events(), expectation);
 const summaryEvent: LaquEvent = assertSummaryEvent(parseEvents(harness.stderr.text()), {
   succeeded: 1,
 });
+const decoderOptions: EventReaderOptions = { maxLineBytes: 1024, maxTaskDepth: 0 };
+for await (const record of readEventRecords(
+  Readable.from([harness.stderr.text()]),
+  decoderOptions,
+)) {
+  const typedRecord: EventRecord = record;
+  const decoded: LaquEvent = typedRecord.event;
+  void decoded;
+}
+const inspectionOptions: RecordingInspectionOptions = {
+  maxTasks: 10,
+  maxLineBytes: 1024,
+  maxRetainedBytes: 2048,
+};
+const inspectionReport: RecordingInspectionReport = await inspectRecording(
+  Readable.from([harness.stderr.text()]),
+  inspectionOptions,
+);
+const recordedFailures: readonly RecordingFailedTask[] = inspectionReport.failedTasks;
+void recordedFailures;
 const streamOptions: TestStreamOptions = { isTTY: true, maxBytes: 1024 };
 const testStream: TestStream = createTestStream(streamOptions);
 testStream.resize(120, 30);
@@ -73,20 +106,28 @@ void summaryEvent;
 const timing: readonly TimingColumn[] = ["eta", "rate", "elapsed"];
 const runtime: ProgressRuntime = createLaqu({
   timing,
+  maxPendingOutputBytes: 256 * 1024,
   format: "json",
   progressPolicy: "silent",
   manageProcessLifecycle: false,
   checkForUpdates: false,
+  emitEmptySummary: true,
 });
 const task = runtime.createTask("consumer types", { ratio: 0.25 });
 const workflowOptions: WorkflowOptions<{ count: number }> = {
   context: { count: 0 },
   concurrency: 2,
+  recordingKey: "typed workflow",
+  cancelRunningOnError: true,
 };
+const identity: LaquWorkflowStepIdentity = { workflowKey: "typed workflow", stepId: "prepare" };
+void identity;
 const definitions: readonly WorkflowTask<{ count: number }>[] = [
   {
+    id: "prepare",
     title: "typed workflow",
     retry: 1,
+    retryDelayMs: 10,
     skip: async (context) => context.count > 10,
     task: ({ task, context, signal, attempt }: WorkflowTaskContext<{ count: number }>) => {
       const handle: WorkflowTaskHandle = task;
@@ -94,6 +135,11 @@ const definitions: readonly WorkflowTask<{ count: number }>[] = [
       signal.throwIfAborted();
       return context.count + attempt;
     },
+  },
+  {
+    title: "typed dependent",
+    dependsOn: ["prepare"] as const,
+    task: ({ context }) => context.count,
   },
 ];
 const workflowResults: readonly WorkflowTaskResult[] = await runtime.workflow(

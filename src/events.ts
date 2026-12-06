@@ -14,9 +14,15 @@ export interface LaquEventBase {
   readonly createdAt: number;
 }
 
+export interface LaquWorkflowStepIdentity {
+  readonly workflowKey: string;
+  readonly stepId: string;
+}
+
 export interface LaquTaskEvent extends Omit<LaquEventBase, "type"> {
   readonly type: "task";
   readonly task: {
+    readonly workflowStep?: LaquWorkflowStepIdentity;
     readonly location?: TaskLocation;
     readonly unit?: string;
     readonly byteBase?: ByteBase;
@@ -88,6 +94,7 @@ export function taskEvent(task: TaskSnapshot, createdAt = Date.now()): LaquTaskE
       ...(task.parentId === undefined ? {} : { parentId: task.parentId }),
       ...(task.message === undefined ? {} : { message: task.message }),
       ...(task.detail === undefined ? {} : { detail: task.detail }),
+      ...(task.workflowStep === undefined ? {} : { workflowStep: task.workflowStep }),
     },
   };
 }

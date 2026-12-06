@@ -1,4 +1,11 @@
+import { setTimeout as delay } from "node:timers/promises";
+import type { LaquWorkflowStepIdentity } from "./events.js";
 import { validateTaskOptions } from "./task-store.js";
+import {
+  prepareDependencies,
+  WorkflowReadySteps,
+  type WorkflowDependencies,
+} from "./workflow-dependencies.js";
 import type {
   TaskHandle,
   TaskOptions,
@@ -12,13 +19,25 @@ type ScopeRunner = <T>(
   title: string,
   options: TaskOptions,
   callback: (task: TaskHandle) => Promise<T>,
+  workflowStep?: LaquWorkflowStepIdentity,
 ) => Promise<T>;
+
+type PreparedStep<Context> = WorkflowTask<Context> & {
+  options: NonNullable<WorkflowTask<Context>["options"]>;
+  retry: number;
+  retryDelayMs: number;
+};
+
+interface WorkflowPlan<Context> {
+  steps: readonly PreparedStep<Context>[];
+  dependencies: WorkflowDependencies | undefined;
+}
 
 /** Snapshot and validate all definitions before executing application code. */
 export function prepareWorkflow<Context>(
   tasks: readonly WorkflowTask<Context>[],
   options: WorkflowOptions<Context>,
-): WorkflowTask<Context>[] {
+): WorkflowPlan<Context> {
   if (!Array.isArray(tasks)) throw new TypeError("workflow tasks must be an array");
   if (options === null || typeof options !== "object" || Array.isArray(options))
     throw new TypeError("workflow options must be an object");
@@ -29,8 +48,20 @@ export function prepareWorkflow<Context>(
     throw new TypeError("workflow concurrency must be a positive safe integer");
   if (options.exitOnError !== undefined && typeof options.exitOnError !== "boolean")
     throw new TypeError("workflow exitOnError must be a boolean");
+  if (
+    options.recordingKey !== undefined &&
+    (typeof options.recordingKey !== "string" || options.recordingKey.trim() === "")
+  )
+    throw new TypeError("workflow recordingKey must be a non-blank string");
+  if (
+    options.cancelRunningOnError !== undefined &&
+    typeof options.cancelRunningOnError !== "boolean"
+  )
+    throw new TypeError("workflow cancelRunningOnError must be a boolean");
+  if (options.cancelRunningOnError === true && options.exitOnError === false)
+    throw new TypeError("workflow cancelRunningOnError requires exitOnError");
   validateTaskOptions(options.signal === undefined ? {} : { signal: options.signal });
-  return Array.from(tasks, (definition) => {
+  const steps = Array.from(tasks, (definition): PreparedStep<Context> => {
     if (
       definition === null ||
       typeof definition !== "object" ||
@@ -43,6 +74,9 @@ export function prepareWorkflow<Context>(
       throw new TypeError(
         "workflow retry must be a non-negative safe integer below MAX_SAFE_INTEGER",
       );
+    const retryDelayMs = definition.retryDelayMs === undefined ? 0 : definition.retryDelayMs;
+    if (!Number.isInteger(retryDelayMs) || retryDelayMs < 0 || retryDelayMs > 2_147_483_647)
+      throw new TypeError("workflow retryDelayMs must be an integer between 0 and 2147483647");
     if (
       definition.skip !== undefined &&
       !["boolean", "string", "function"].includes(typeof definition.skip)
@@ -51,84 +85,135 @@ export function prepareWorkflow<Context>(
     validateTaskOptions(definition.options ?? {});
     if (definition.options !== undefined && "signal" in definition.options)
       throw new TypeError("use the workflow signal instead of a step signal");
-    return { ...definition, options: { ...definition.options }, retry };
+    return { ...definition, options: { ...definition.options }, retry, retryDelayMs };
   });
+  return { steps, dependencies: prepareDependencies(steps) };
 }
 
 export async function runWorkflow<Context>(
-  definitions: readonly WorkflowTask<Context>[],
+  { steps, dependencies }: WorkflowPlan<Context>,
   options: WorkflowOptions<Context>,
   parent: TaskHandle,
   run: ScopeRunner,
 ): Promise<readonly WorkflowTaskResult[]> {
-  const signal = options.signal ?? new AbortController().signal;
+  const workflowSignal = options.signal ?? new AbortController().signal;
+  const activeSteps =
+    options.cancelRunningOnError === true ? new Map<number, AbortController>() : undefined;
+  const concurrency = options.concurrency ?? 1;
+  const ready = dependencies === undefined ? undefined : new WorkflowReadySteps(dependencies);
   const results: WorkflowTaskResult[] = [];
   let next = 0;
   let failure: { error: unknown } | undefined;
-  const worker = async (): Promise<void> => {
-    while (!signal.aborted && !(failure !== undefined && options.exitOnError !== false)) {
-      const index = next++;
-      if (index >= definitions.length) return;
-      const definition = definitions[index]!;
-      let attempts = 0;
-      try {
-        results[index] = await run(
-          definition.title,
-          {
-            ...definition.options,
-            signal,
-          },
-          async (handle): Promise<WorkflowTaskResult> => {
-            try {
-              signal.throwIfAborted();
-              const skip =
-                typeof definition.skip === "function"
-                  ? await definition.skip(options.context as Context)
-                  : (definition.skip ?? false);
-              signal.throwIfAborted();
-              if (typeof skip !== "boolean" && typeof skip !== "string")
-                throw new TypeError("workflow skip must return a boolean or string");
-              if (skip !== false) {
-                const message = typeof skip === "string" ? skip : "skipped";
-                handle.skip(message);
-                return { status: "skipped", attempts: 0, message };
-              }
-              const task = controlledHandle(handle);
-              for (;;) {
-                signal.throwIfAborted();
-                attempts++;
-                try {
-                  const value = await definition.task({
-                    context: options.context as Context,
-                    task,
-                    signal,
-                    attempt: attempts,
-                  });
-                  signal.throwIfAborted();
-                  return { status: "succeeded", attempts, value };
-                } catch (error) {
-                  if (signal.aborted || attempts > (definition.retry ?? 0)) throw error;
-                  resetProgress(handle, definition.options ?? {});
-                  handle.setMessage(`Retrying (attempt ${attempts + 1})`);
-                }
-              }
-            } catch (error) {
-              // Stop dispatch before scoped output cleanup yields to another worker.
-              failure ??= { error };
-              throw error;
-            }
-          },
-        );
-      } catch (error) {
-        results[index] = { status: "failed", attempts, error };
-        failure ??= { error };
-      }
+  const markFailure = (index: number, error: unknown): void => {
+    if (failure !== undefined) return;
+    failure = { error };
+    if (activeSteps === undefined || workflowSignal.aborted) return;
+    for (const [activeIndex, controller] of activeSteps) {
+      if (activeIndex !== index) controller.abort(error);
     }
   };
-  await Promise.all(
-    Array.from({ length: Math.min(options.concurrency ?? 1, definitions.length) }, worker),
-  );
-  signal.throwIfAborted();
+  const execute = async (index: number): Promise<WorkflowTaskResult> => {
+    const definition = steps[index]!;
+    const blockedBy = dependencies?.prerequisites[index]!.find(
+      (dependency) => results[dependency]!.status !== "succeeded",
+    );
+    const workflowStep =
+      options.recordingKey === undefined || definition.id === undefined
+        ? undefined
+        : { workflowKey: options.recordingKey, stepId: definition.id };
+    let attempts = 0;
+    try {
+      let signal = workflowSignal;
+      if (activeSteps !== undefined) {
+        const controller = new AbortController();
+        activeSteps.set(index, controller);
+        signal = AbortSignal.any([workflowSignal, controller.signal]);
+      }
+      return await run(
+        definition.title,
+        { ...definition.options, signal },
+        async (handle): Promise<WorkflowTaskResult> => {
+          try {
+            signal.throwIfAborted();
+            const skip =
+              blockedBy !== undefined
+                ? `dependency ${JSON.stringify(steps[blockedBy]!.id)} did not succeed`
+                : typeof definition.skip === "function"
+                  ? await definition.skip(options.context as Context)
+                  : (definition.skip ?? false);
+            signal.throwIfAborted();
+            if (typeof skip !== "boolean" && typeof skip !== "string")
+              throw new TypeError("workflow skip must return a boolean or string");
+            if (skip !== false) {
+              const message = typeof skip === "string" ? skip : "skipped";
+              handle.skip(message);
+              return { status: "skipped", attempts: 0, message };
+            }
+            const task = controlledHandle(handle);
+            for (;;) {
+              signal.throwIfAborted();
+              attempts++;
+              try {
+                const value = await definition.task({
+                  context: options.context as Context,
+                  task,
+                  signal,
+                  attempt: attempts,
+                });
+                signal.throwIfAborted();
+                return { status: "succeeded", attempts, value };
+              } catch (error) {
+                if (signal.aborted || attempts > definition.retry) throw error;
+                resetProgress(handle, definition.options);
+                handle.setMessage(`Retrying (attempt ${attempts + 1})`);
+                if (definition.retryDelayMs > 0)
+                  await delay(definition.retryDelayMs, undefined, { signal });
+              }
+            }
+          } catch (error) {
+            // Stop dispatch before scoped output cleanup yields to another step.
+            markFailure(index, error);
+            throw error;
+          } finally {
+            activeSteps?.delete(index);
+          }
+        },
+        workflowStep,
+      );
+    } catch (error) {
+      markFailure(index, error);
+      return { status: "failed", attempts, error };
+    } finally {
+      activeSteps?.delete(index);
+    }
+  };
+
+  await new Promise<void>((resolve, reject) => {
+    let active = 0;
+    function dispatch(): void {
+      while (
+        active < concurrency &&
+        !workflowSignal.aborted &&
+        (failure === undefined || options.exitOnError === false)
+      ) {
+        const index =
+          ready === undefined ? (next < steps.length ? next++ : undefined) : ready.take();
+        if (index === undefined) break;
+        active++;
+        void execute(index)
+          .then((result) => {
+            results[index] = result;
+            ready?.release(index);
+            active--;
+            dispatch();
+          })
+          .catch(reject);
+      }
+      if (active === 0) resolve();
+    }
+    dispatch();
+  });
+  workflowSignal.throwIfAborted();
   if (failure !== undefined) {
     if (options.exitOnError !== false) throw failure.error;
     parent.fail("Workflow completed with failed steps");

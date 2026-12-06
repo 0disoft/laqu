@@ -2,8 +2,9 @@ import { Writable } from "node:stream";
 import { performance } from "node:perf_hooks";
 
 import { createLaqu } from "../dist/index.js";
+import { setCompletedProgress } from "../dist/progress.js";
 import { AnsiLiveRenderer } from "../dist/renderer.js";
-import { TaskStore, setCompletedProgress } from "../dist/task-store.js";
+import { TaskStore } from "../dist/task-store.js";
 import { compileTheme } from "../dist/theme.js";
 
 const sizes = [10, 1_000, 10_000];

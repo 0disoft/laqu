@@ -3,6 +3,29 @@
 - Status: Active
 - Owner: Maintainers
 
+## Upgrading to 2.9.0
+
+Existing 2.x consumers can keep their imports, workflow definitions and output defaults. To
+require a complete recording, use `laqu view --require-summary`. Use `laqu inspect` or
+`inspectRecording()` for counts and failure details, and `laqu compare` to compare runs.
+For step-by-step comparison, set a stable `recordingKey` and explicit step IDs before recording
+both runs. Event consumers can ignore the optional `workflowStep` field.
+
+Set `emitEmptySummary` to record a final summary for zero-task NDJSON runs. Use
+`maxPendingOutputBytes` to opt into a byte budget for output waiting to be written.
+
+### Workflow dependencies and retry delays
+
+Existing workflow definitions continue to run with the same defaults. To parallelize independent
+work, give prerequisite steps an `id`, add `dependsOn` to the steps that consume their output, and
+set `concurrency`. A skipped prerequisite also skips dependent steps. If a cache hit supplies
+valid output for downstream use, return successfully from the prerequisite callback after
+checking the cache and preparing shared context.
+
+Set a per-step `retryDelayMs` alongside `retry` to space attempts on retryable operations. Pass
+the workflow `signal` to step I/O when it supports cancellation. The runner cancels its own retry
+delay on abort and waits for active callbacks.
+
 ## Upgrading to 2.2.0
 
 This is an additive release for existing 2.x consumers. Upgrade the package, then opt into the

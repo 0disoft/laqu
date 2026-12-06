@@ -2,12 +2,7 @@ import { appendFile } from "node:fs/promises";
 
 import type { Frame, Renderer } from "./renderer.js";
 import type { RuntimeSnapshot, TaskSnapshot, TaskSummaryCounts } from "./task-store.js";
-import type {
-  GitHubActionsOptions,
-  RuntimeEnvironment,
-  RuntimeOptions,
-  TaskLocation,
-} from "./types.js";
+import type { GitHubActionsOptions, RuntimeEnvironment, RuntimeOptions } from "./types.js";
 import { formatDuration } from "./timing.js";
 import { sanitizeText } from "./width.js";
 
@@ -38,24 +33,6 @@ export function githubActionsOptions(
         ? options.summary
         : env["GITHUB_STEP_SUMMARY"];
   return { group: options.group ?? "Laqu tasks", ...(summaryFile ? { summaryFile } : {}) };
-}
-
-export function assertTaskLocation(location: TaskLocation | undefined): void {
-  if (location === undefined) return;
-  if (
-    typeof location !== "object" ||
-    location === null ||
-    typeof location.file !== "string" ||
-    location.file.length === 0
-  )
-    throw new TypeError("location.file must be a non-empty string");
-  for (const key of ["line", "column"] as const) {
-    const value = location[key];
-    if (value !== undefined && (!Number.isSafeInteger(value) || value < 1))
-      throw new TypeError(`location.${key} must be a positive safe integer`);
-  }
-  if (location.column !== undefined && location.line === undefined)
-    throw new TypeError("location.column requires location.line");
 }
 
 interface SummaryRow {

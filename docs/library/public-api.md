@@ -2,9 +2,10 @@
 
 This document summarizes the public package surface for `@0disoft/laqu`.
 
-Version 2.2.0 adds workflow, iterable/stream, timing, unit/formatter, process and GitHub Actions APIs,
-the `laqu view` executable, and `/testing`. Existing imports and defaults remain supported; event
-schema version stays 1. See the migration guide for adopting these additions from 2.1.x.
+Version 2.9.0 adds recording inspection and comparison, workflow dependencies and cancellation
+options, and an optional pending-output byte budget. Existing imports and defaults remain
+supported, and recordings continue to use event schema version 1. See the
+[migration guide](migration-guide.md) for upgrade details.
 
 ## Repository Type Contract
 
@@ -42,6 +43,16 @@ are cancelled when the last subscribed runtime closes. Checks never block flush 
 The live ledger header uses the version embedded from package metadata during the build.
 Runtime imports do not resolve Laqu's own package or read its package.json, including in bundled CLIs.
 
+## Pending Status Output
+
+`RuntimeOptions.maxPendingOutputBytes` opts in to a positive safe integer limit. Before rendering,
+unemitted records charge the UTF-8 size of their text fields. After rendering, the queued or
+in-flight status payload charges its encoded byte size. A `Writable` write completes at its
+callback; a custom stream returning `false` releases the charge at `drain`. The runtime reports
+`LAQU_OUTPUT_BUFFER_OVERFLOW` through `flush()` and `close()` if either stage exceeds the shared
+limit, including for a single oversized batch. Existing record and frame count limits continue
+to apply. Omitting the option leaves byte accounting disabled.
+
 ## Declarative Workflows
 
 `ProgressRuntime.workflow(tasks, options?)` returns ordered `WorkflowTaskResult[]`. Exported types
@@ -51,16 +62,40 @@ Callbacks return unknown values; narrow the result's status before reading value
 
 Options select a parent `title`, positive integer `concurrency` (default 1), `exitOnError` (default
 true), and cooperative `signal`. Step definitions supply `title`, `task`, optional task `options`
-excluding signal, boolean/string/async `skip`, and extra-attempt `retry` (default zero). Definitions
-are validated and copied before application code runs. The runner owns terminal states; step handles
-only update progress/text or create caller-owned children. Parent and steps use normal v1 events.
+excluding signal, and a boolean/string/async `skip`. The runner owns terminal states. Step
+handles update progress and text and can create caller-owned children. Parent and steps use v1
+task events.
+
+Steps can declare a case-sensitive, non-blank `id` unique within a workflow and a `dependsOn` array
+of prerequisite IDs. The array may reference earlier or later definitions. Preparation validates
+all IDs and dependencies before creating tasks, rejecting duplicate IDs or references, unknown
+references and cycles. The scheduler starts ready steps in definition order within the concurrency
+limit and returns results in definition order. A step's `skip` predicate and callback are eligible
+after all its prerequisites succeed. If any prerequisite fails or is skipped, a dispatched
+dependent records a `skipped` result with zero attempts and the first blocking ID from its
+`dependsOn` list.
 
 Default failure stops dispatch, drains active callbacks, then preserves the original rejection.
-Collect mode returns failed results and leaves the parent failed. Abort stops dispatch/retries and
-rejects with the supplied reason after cooperative cleanup. Skip errors are not retried. Retrying
-resets direct progress but never shared context, external side effects or children. Runtime close
-drains the entire accepted workflow, including queued steps. These are additive minor-release APIs;
-there are no default process-global hooks, dependency, package metadata or event schema changes.
+With `exitOnError: false`, independent branches continue and the parent is failed if a step fails.
+Runtime close drains accepted work, including steps queued behind prerequisites.
+
+Set `cancelRunningOnError: true` to signal other active steps after the first exhausted failure.
+The failed step retains its failure. Other active steps receive a signal that interrupts retry
+delays and allows cooperative cancellation of callback work. The workflow waits for cleanup
+and rejects with the original failure. A caller abort takes precedence and preserves its
+reason. This option defaults to false and requires `exitOnError: true` (the default).
+
+An optional `recordingKey` is a case-sensitive, non-blank string shared across comparable runs.
+A step with an explicit `id` in a keyed workflow writes
+`workflowStep: { workflowKey, stepId }` in its v1 task events. It keeps its generated task ID
+and parent ID. The `LaquWorkflowStepIdentity` type describes the optional field.
+
+`retry` sets the number of extra attempts after callback failures and defaults to zero.
+`retryDelayMs` sets the fixed delay between attempts and accepts integers from 0 to 2,147,483,647.
+Zero keeps retries immediate. The same step holds a concurrency slot and resets its direct
+progress before each retry. Only the task callback is eligible for retry. Application effects
+remain the caller's responsibility. Abort interrupts a pending retry delay, stops dispatch and
+rejects with the supplied reason after active callbacks settle.
 
 ## Iterable and Stream Helpers
 
@@ -141,6 +176,36 @@ and optional positive `column` requiring a line. Failure annotations use escaped
 task events preserve optional `location` without changing schema version 1. Generic task/log text
 cannot issue workflow commands in this renderer. Both options and metadata are additive minor APIs.
 
+## Streaming Event Decoding
+
+`@0disoft/laqu/events` exports `readEventRecords(source, options?)` and the `EventRecord` and
+`EventReaderOptions` types. The async iterator yields `{ event, line, bytes }` with a one-based
+physical line number and UTF-8 bytes excluding LF, including CR in CRLF. Blank lines are skipped.
+The decoder accepts chunked UTF-8, CRLF and a final line without LF. It ignores unknown additive
+fields and supports legacy schema-v1 task events without `ownProgress`, using the recorded ratio
+when present. JSON values in recognized text fields are preserved. Invalid UTF-8 or records fail
+with a line-numbered error.
+
+`maxLineBytes` is a positive safe integer and defaults to 1 MiB. `maxFieldChars` limits recognized
+payload string fields in UTF-16 code units and `maxTaskDepth` limits task hierarchy depth per record. Both
+are optional non-negative safe integers. Without them the decoder uses schema rules and the byte
+limit. It validates individual events. The CLI also validates state across records. The synchronous
+`@0disoft/laqu/testing` `parseEvents()` keeps its existing interface and uses the same schema
+validation.
+
+## Recording Inspection API
+
+`inspectRecording(source, options?)` from `@0disoft/laqu/events` consumes an
+`AsyncIterable<Uint8Array | string>` and returns a `Promise<RecordingInspectionReport>`.
+It validates v1 events and their hierarchy across one recording. The result follows the same
+`laqu.inspect` v1 contract as the CLI and includes typed `RecordingFailedTask` entries. The API
+returns text as recorded and writes to no output stream.
+
+`RecordingInspectionOptions` accepts positive safe integers for `maxTasks` (default 1,000),
+`maxLineBytes` (default 1 MiB) and `maxRetainedBytes` (default 16 MiB). An optional `AbortSignal`
+is checked between records. To interrupt a source that is blocked waiting for input, the
+source must observe cancellation too. Invalid records reject with a line-numbered error.
+
 ## NDJSON Viewer CLI
 
 The additive package bin `laqu` points to `dist/cli.js`. `laqu view [file|-]` displays one recorded
@@ -153,7 +218,55 @@ Counts/rates/times/aggregates are read from events. Unknown additive fields are 
 task records without direct progress fall back to the aggregate. The viewer validates input shape,
 finite numbers and hierarchy, bounds lines/state, and sanitizes literal output. A final summary is
 authoritative after terminal retention; missing summaries label retained counts as incomplete.
+With `--require-summary`, a valid input ending without a summary is still displayed and returns 2.
+Without the option it returns 0. A summary with failed tasks satisfies the requirement.
+The runtime option `emitEmptySummary: true` writes a final v1 summary with zero counts when no
+tasks were created and NDJSON output is enabled by `format: "ndjson"` or `progressPolicy: "jsonl"`.
+It defaults to false. JSON array and human output follow their existing contracts.
 This CLI introduces no new library import path and requires no runtime dependencies.
+
+## NDJSON Inspector CLI
+
+`laqu inspect [file|-] [--json] [--max-tasks N]` reads a single recording and writes one
+`laqu.inspect` version 1 JSON report to stdout. Files and stdin follow the same one-input rules as
+`view`. `--max-line-bytes N` defaults to 1 MiB per line and `--max-retained-bytes N` defaults to
+16 MiB of retained task source records. Both accept positive safe integers in bytes. The default
+task count cap is 1,000. Inspection discards log records after validation and evicts terminal task
+records in retained insertion order when necessary. An over-limit line or active retained set
+produces a diagnostic with the line number and applicable byte limit.
+
+- `hasFinalSummary`, `countsSource`, and `tasks` indicate whether counts came from the final summary
+  (`final-summary`) or are provisional counts of the latest retained tasks (`retained-tasks`).
+- `retainedTaskCount` is the number of retained task IDs. `retainedTasksTruncated` records whether
+  any task record was evicted.
+- `failedTasks` lists retained task IDs and titles whose last event was failed, with optional
+  `parentId`, `message`, `detail` and `location`. `failedTasksTruncated` is true when the final
+  summary counts more failures than are listed, or, for a partial recording, when a failed task
+  record was evicted.
+
+Valid input returns `0`, including partial recordings and those containing failures. Invalid
+arguments, input or output failures return `2` with diagnostics on stderr. The CLI follows the
+same signal exit codes as `view`.
+
+## NDJSON Comparison CLI
+
+`laqu compare --json <baseline|-> <candidate|->` reads two recordings. It accepts the inspector's
+three limit options and applies them independently to each recording. Use `-` for stdin on one
+side. JSON is also the default output without `--json`.
+
+The report has `schema: "laqu.compare"`, `version: 1`, `baseline` and `candidate` inspection
+reports, and a `delta` field. When both inputs contain a final summary, `delta` has the six
+task counts from the summary with values calculated as candidate minus baseline. Otherwise
+`delta` is `null`. The command returns 0 for valid inputs. Input errors return 2 with diagnostics
+on stderr and no report. Signal and delivery errors follow the inspector contract.
+
+Pass `--by-step` to add a `steps` section to the comparison. `matched` contains unique
+`{ workflowKey, stepId, baselineStatus, candidateStatus }` pairs with terminal statuses
+from complete recordings. `unresolved` carries both sides' observations. Each side uses
+`state: "known"` with its `status`, or one of `missing`, `ambiguous`, `partial`, `truncated`, and
+`non-terminal`. `baselineTruncated` and `candidateTruncated` indicate whether a keyed task
+was evicted. Such eviction can conceal another occurrence of a retained key, so a truncated
+side cannot establish a match. Older v1 records without keys can still be compared by totals.
 
 ## Testing Utilities
 

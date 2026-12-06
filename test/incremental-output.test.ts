@@ -1,7 +1,12 @@
 import { deepStrictEqual, strictEqual } from "node:assert";
 import test from "node:test";
 
-import { JsonEventRenderer, PlainLogRenderer, type Frame } from "../src/renderer.js";
+import {
+  AnsiLiveRenderer,
+  JsonEventRenderer,
+  PlainLogRenderer,
+  type Frame,
+} from "../src/renderer.js";
 import { TaskStore } from "../src/task-store.js";
 import { compileTheme } from "../src/theme.js";
 
@@ -36,6 +41,72 @@ test("snapshot caching invalidates changed ancestors and keeps old snapshots imm
   });
   deepStrictEqual(before?.aggregate, { kind: "ratio", ratio: 0.25, overrun: false });
   strictEqual(before?.message, undefined);
+});
+
+test("live snapshots update only changed rows and preserve full-render output", () => {
+  let columns = 80;
+  let rows = 8;
+  let now = 0;
+  const options = { maxTerminalTasks: 1, trackTiming: false, wallNow: () => now };
+  const full = new TaskStore(options);
+  const live = new TaskStore(options);
+  const theme = compileTheme({ useColor: false });
+  const renderers = [full, live].map(
+    () =>
+      new AnsiLiveRenderer(
+        theme,
+        () => columns,
+        () => rows,
+      ),
+  );
+  function mutate(callback: (store: TaskStore) => void): void {
+    now++;
+    callback(full);
+    callback(live);
+  }
+  function compare(mode: "full" | "changed", expected?: readonly string[]): void {
+    const snapshot = live.snapshot("live");
+    strictEqual(snapshot.liveTasks, mode);
+    if (expected !== undefined)
+      deepStrictEqual(
+        snapshot.tasks.map((task) => task.id),
+        expected,
+      );
+    deepStrictEqual(renderers[1]!.render(snapshot), renderers[0]!.render(full.snapshot()));
+  }
+
+  mutate((store) => {
+    const parent = store.createTask("parent");
+    store.createTask("early child", { ratio: 0.25 }, parent);
+    store.createTask("root");
+    store.createTask("later child", { ratio: 0.5 }, parent);
+    for (let index = 0; index < 70; index++) store.createTask(`other task ${index}`);
+  });
+  compare("full");
+  mutate((store) =>
+    store.update("task-4", { progress: { kind: "ratio", ratio: 0.75, overrun: false } }),
+  );
+  compare("changed", ["task-1", "task-4"]);
+  mutate((store) => {
+    store.update("task-3", { status: "pending" });
+    store.update("task-2", { status: "failed", message: "first failure" });
+    store.addLog("following log");
+  });
+  compare("changed");
+  rows = 2;
+  columns = 22;
+  compare("changed", []);
+  mutate((store) => {
+    store.forceTerminalUpdate("task-2", { status: "failed", message: "corrected failure" });
+    for (let index = 74; index >= 5; index--)
+      store.update(`task-${index}`, { status: "failed", message: "bulk failure" });
+  });
+  compare("changed");
+  compare("full"); // The first prune removes an older completed task.
+  compare("full"); // The next frame applies pruning of the just-rendered failures.
+  mutate((store) => store.createTask("more children", {}, "task-1"));
+  compare("full");
+  compare("changed", []);
 });
 
 for (const format of ["plain", "json"] as const) {

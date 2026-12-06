@@ -7,13 +7,16 @@ import {
   type PrunedProgress,
 } from "./progress.js";
 import { ProgressTiming } from "./timing.js";
-import { assertTaskLocation } from "./github-actions.js";
+import type { LaquWorkflowStepIdentity } from "./events.js";
+import { assertTaskLocation } from "./task-location.js";
 import { assertTaskFormatting } from "./format.js";
+import type { PendingOutputBudget } from "./output-budget.js";
 import type { ByteBase, TaskFormatters, TaskLocation, TaskOptions, TaskTiming } from "./types.js";
 
 export type TaskStatus = "pending" | "running" | "succeeded" | "failed" | "skipped" | "cancelled";
 
 export interface TaskSnapshot {
+  readonly workflowStep?: LaquWorkflowStepIdentity;
   readonly location?: TaskLocation;
   readonly unit?: string;
   readonly byteBase?: ByteBase;
@@ -42,11 +45,17 @@ export interface RuntimeSnapshot {
   readonly outputRecords?: readonly OutputRecord[];
   readonly outputOverflowed?: boolean;
   readonly removedTaskIds?: readonly string[];
+  readonly liveTasks?: "full" | "changed";
 }
 
 export type OutputRecord =
   | { readonly kind: "task"; readonly task: TaskSnapshot; readonly createdAt: number }
   | { readonly kind: "log"; readonly log: LogRecord };
+
+interface PendingOutputRecord {
+  readonly record: OutputRecord;
+  readonly bytes: number;
+}
 
 export interface TaskSummaryCounts {
   readonly total: number;
@@ -64,6 +73,7 @@ export interface LogRecord {
 }
 
 interface TaskNode {
+  readonly workflowStep?: LaquWorkflowStepIdentity;
   location: TaskLocation | undefined;
   unit: string | undefined;
   byteBase: ByteBase | undefined;
@@ -103,11 +113,15 @@ export class TaskStore {
   readonly #maxLogs: number;
   readonly #maxTerminalTasks: number;
   readonly #recordOutput: boolean;
+  readonly #recordLiveLogs: boolean;
+  readonly #outputBudget: PendingOutputBudget | undefined;
   readonly #trackTiming: boolean;
   readonly #now: () => number;
   readonly #wallNow: () => number;
-  #outputRecords: OutputRecord[] = [];
-  #outputOverflowed = false;
+  #outputRecords: PendingOutputRecord[] = [];
+  #outputRecordBytes = 0;
+  #outputOverflow: "records" | "bytes" | undefined;
+  #taskStructureChanged = true;
   readonly #summaryCounts = {
     total: 0,
     running: 0,
@@ -126,6 +140,8 @@ export class TaskStore {
       readonly maxLogs?: number | undefined;
       readonly maxTerminalTasks?: number | undefined;
       readonly recordOutput?: boolean | undefined;
+      readonly recordLiveLogs?: boolean | undefined;
+      readonly outputBudget?: PendingOutputBudget | undefined;
       readonly trackTiming?: boolean;
       readonly now?: () => number;
       readonly wallNow?: () => number;
@@ -137,12 +153,19 @@ export class TaskStore {
       "maxTerminalTasks",
     );
     this.#recordOutput = options.recordOutput ?? false;
+    this.#recordLiveLogs = options.recordLiveLogs ?? false;
+    this.#outputBudget = options.outputBudget;
     this.#trackTiming = options.trackTiming ?? false;
     this.#now = options.now ?? (() => performance.now());
     this.#wallNow = options.wallNow ?? (() => Date.now());
   }
 
-  createTask(title: string, options: TaskOptions = {}, parentId?: string): string {
+  createTask(
+    title: string,
+    options: TaskOptions = {},
+    parentId?: string,
+    workflowStep?: LaquWorkflowStepIdentity,
+  ): string {
     assertString(title, "title");
     assertTaskOptions(options);
     const parent = parentId === undefined ? undefined : this.#requireOpenParent(parentId);
@@ -152,6 +175,7 @@ export class TaskStore {
     this.#nextId += 1;
     const now = this.#wallNow();
     const node: TaskNode = {
+      ...(workflowStep === undefined ? {} : { workflowStep }),
       location: options.location === undefined ? undefined : { ...options.location },
       unit: options.unit,
       byteBase: options.unit === "bytes" ? (options.byteBase ?? 1000) : options.byteBase,
@@ -173,6 +197,7 @@ export class TaskStore {
       prunedChildren: undefined,
     };
     this.#tasks.set(id, node);
+    this.#taskStructureChanged = true;
     this.#summaryCounts.total += 1;
     adjustSummaryStatus(this.#summaryCounts, node.status, 1);
 
@@ -249,43 +274,57 @@ export class TaskStore {
       this.#logs[this.#logHead] = log;
       this.#logHead = (this.#logHead + 1) % this.#maxLogs;
     }
-    if (this.#recordOutput) {
+    if (this.#recordOutput || this.#recordLiveLogs) {
       this.#appendOutput({ kind: "log", log });
     }
   }
 
   needsOutputDrain(): boolean {
-    return this.#outputRecords.length >= 1_024;
+    return (
+      this.#outputRecords.length >= 1_024 ||
+      (this.#outputBudget !== undefined && this.#outputRecordBytes >= this.#outputBudget.limit / 2)
+    );
   }
 
   get outputOverflowed(): boolean {
-    return this.#outputOverflowed;
+    return this.#outputOverflow !== undefined;
   }
 
-  snapshot(incrementalOutput = false): RuntimeSnapshot {
+  get outputOverflow(): "records" | "bytes" | undefined {
+    return this.#outputOverflow;
+  }
+  snapshot(mode: boolean | "live" = false): RuntimeSnapshot {
     if (this.#trackTiming) {
       for (const node of this.#tasks.values()) {
         if (!isTerminalStatus(node.status)) this.#markChanged(node);
       }
     }
-    const incremental = incrementalOutput && this.#recordOutput;
-    const snapshot = {
+    const liveTasks =
+      mode === "live" ? (this.#taskStructureChanged ? "full" : "changed") : undefined;
+    const incremental = mode === true && this.#recordOutput;
+    const snapshot: RuntimeSnapshot = {
       tasks: incremental
         ? this.#snapshotTasks([...this.#changedTaskIds]).map((task) => ({ ...task, children: [] }))
-        : this.#snapshotTasks(),
+        : this.#snapshotTasks(liveTasks === "changed" ? [...this.#changedTaskIds] : undefined),
       logs: this.#snapshotLogs(),
       summary: { ...this.#summaryCounts },
       createdAt: this.#wallNow(),
       ...(incremental ? { removedTaskIds: [...this.#removedTaskIds] } : {}),
+      ...(liveTasks === undefined ? {} : { liveTasks }),
       ...(this.#recordOutput
         ? {
             outputRecords: this.#drainOutputRecords(),
-            outputOverflowed: this.#outputOverflowed,
+            outputOverflowed: this.outputOverflowed,
           }
-        : {}),
+        : this.#recordLiveLogs
+          ? { outputOverflowed: this.outputOverflowed }
+          : {}),
     };
+    if (this.#recordLiveLogs) this.#clearOutputRecords();
     this.#changedTaskIds.clear();
     this.#removedTaskIds.clear();
+    // Pruning below affects the following frame, just like the full snapshot path.
+    this.#taskStructureChanged = mode !== "live";
     this.#pruneTerminalTasks();
     this.#markTerminalTasksSnapshotted();
     return snapshot;
@@ -349,16 +388,18 @@ export class TaskStore {
         const childIds = [...node.children];
         for (let index = childIds.length - 1; index >= 0; index -= 1) {
           const childId = childIds[index];
-          if (childId !== undefined) {
+          if (childId !== undefined && !snapshots.has(childId)) {
             stack.push({ id: childId, depth: item.depth + 1, visited: false });
           }
         }
         continue;
       }
 
-      const children = [...node.children].map((childId) => requireSnapshot(snapshots, childId));
+      const children: TaskSnapshot[] = [];
+      for (const childId of node.children) children.push(requireSnapshot(snapshots, childId));
       const aggregateFromChildren = children.length > 0 || node.prunedChildren !== undefined;
       snapshots.set(node.id, {
+        ...(node.workflowStep === undefined ? {} : { workflowStep: node.workflowStep }),
         ...(node.location === undefined ? {} : { location: node.location }),
         ...(node.unit === undefined ? {} : { unit: node.unit }),
         ...(node.byteBase === undefined ? {} : { byteBase: node.byteBase }),
@@ -430,7 +471,7 @@ export class TaskStore {
   }
 
   #recordTaskOutput(node: TaskNode): void {
-    if (!this.#recordOutput || this.#outputOverflowed) {
+    if (!this.#recordOutput || this.outputOverflowed) {
       return;
     }
     const snapshot = this.#snapshotTasks([node.id])[0];
@@ -444,30 +485,53 @@ export class TaskStore {
   }
 
   #appendOutput(record: OutputRecord): void {
-    if (this.#outputOverflowed) {
+    if (this.outputOverflowed) {
       return;
     }
     const maxPendingRecords = 4_096;
+    if (this.#outputRecords.length >= maxPendingRecords) this.#discardExpiredOutputLogs();
     if (this.#outputRecords.length >= maxPendingRecords) {
-      const oldestRetainedLog = this.#logs[this.#logHead]?.sequence ?? Number.POSITIVE_INFINITY;
-      this.#outputRecords = this.#outputRecords.filter(
-        (entry) => entry.kind === "task" || entry.log.sequence >= oldestRetainedLog,
-      );
-    }
-    if (this.#outputRecords.length >= maxPendingRecords) {
-      this.#outputOverflowed = true;
+      this.#outputOverflow = "records";
+      this.#clearOutputRecords();
       return;
     }
-    this.#outputRecords.push(record);
+    const bytes = this.#outputBudget === undefined ? 0 : outputRecordBytes(record);
+    if (this.#outputBudget !== undefined && !this.#outputBudget.replace(0, bytes)) {
+      this.#discardExpiredOutputLogs();
+      if (!this.#outputBudget.replace(0, bytes)) {
+        this.#outputOverflow = "bytes";
+        this.#clearOutputRecords();
+        return;
+      }
+    }
+    this.#outputRecordBytes += bytes;
+    this.#outputRecords.push({ record, bytes });
   }
 
   #drainOutputRecords(): OutputRecord[] {
     const oldestRetainedLog = this.#logs[this.#logHead]?.sequence ?? Number.POSITIVE_INFINITY;
-    const records = this.#outputRecords.filter(
-      (entry) => entry.kind === "task" || entry.log.sequence >= oldestRetainedLog,
-    );
-    this.#outputRecords.length = 0;
+    const records: OutputRecord[] = [];
+    for (const { record } of this.#outputRecords) {
+      if (record.kind === "task" || record.log.sequence >= oldestRetainedLog) records.push(record);
+    }
+    this.#clearOutputRecords();
     return records;
+  }
+
+  #discardExpiredOutputLogs(): void {
+    const oldestRetainedLog = this.#logs[this.#logHead]?.sequence ?? Number.POSITIVE_INFINITY;
+    this.#outputRecords = this.#outputRecords.filter(({ record, bytes }) => {
+      if (record.kind === "task" || record.log.sequence >= oldestRetainedLog) return true;
+      this.#outputRecordBytes -= bytes;
+      this.#outputBudget?.release(bytes);
+      return false;
+    });
+  }
+
+  #clearOutputRecords(): void {
+    this.#outputBudget?.release(this.#outputRecordBytes);
+    this.#outputRecordBytes = 0;
+    this.#outputRecords.length = 0;
   }
 
   #pruneTerminalTasks(): void {
@@ -521,6 +585,7 @@ export class TaskStore {
 
   #removeTaskNode(node: TaskNode): void {
     this.#tasks.delete(node.id);
+    this.#taskStructureChanged = true;
     this.#snapshotCache.delete(node.id);
     this.#changedTaskIds.delete(node.id);
     if (this.#recordOutput) this.#removedTaskIds.add(node.id);
@@ -553,6 +618,20 @@ export class TaskStore {
       this.#pruneCandidateHead = 0;
     }
   }
+}
+
+function outputRecordBytes(record: OutputRecord): number {
+  if (record.kind === "log") return Buffer.byteLength(record.log.message);
+  const task = record.task;
+  return (
+    Buffer.byteLength(task.title) +
+    Buffer.byteLength(task.message ?? "") +
+    Buffer.byteLength(task.detail ?? "") +
+    Buffer.byteLength(task.unit ?? "") +
+    Buffer.byteLength(task.location?.file ?? "") +
+    Buffer.byteLength(task.workflowStep?.workflowKey ?? "") +
+    Buffer.byteLength(task.workflowStep?.stepId ?? "")
+  );
 }
 
 function isTerminalStatus(status: TaskStatus): boolean {

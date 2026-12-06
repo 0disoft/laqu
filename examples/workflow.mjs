@@ -6,6 +6,7 @@ try {
   const results = await progress.workflow(
     [
       {
+        id: "compile",
         title: "Compile",
         options: { total: 2 },
         task: ({ context, task }) => {
@@ -18,13 +19,14 @@ try {
       { title: "Warm cache", skip: "cache hit", task: () => {} },
       {
         title: "Check artifact",
+        dependsOn: ["compile"],
         task: ({ context }) => {
           if (context.artifacts.length !== 1) throw new Error("missing artifact");
           return true;
         },
       },
     ],
-    { title: "Build", context },
+    { title: "Build", context, concurrency: 2 },
   );
   process.stdout.write(
     `${JSON.stringify({ artifacts: context.artifacts, states: results.map((result) => result.status) })}\n`,

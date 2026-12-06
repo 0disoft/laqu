@@ -1,36 +1,34 @@
-import { createReadStream } from "node:fs";
 import type { Readable } from "node:stream";
+import {
+  message,
+  parseCliLimit,
+  runRecordingCommand,
+  withRecordingInput,
+  type CliIO,
+} from "./cli-io.js";
 import { OutputCoordinator } from "./output-coordinator.js";
+import { compareUsage, inspectUsage } from "./inspect-cli.js";
 import { AnsiLiveRenderer, PlainLogRenderer, type Frame, type Renderer } from "./renderer.js";
-import type { RuntimeSnapshot } from "./task-store.js";
 import { compileTheme } from "./theme.js";
-import type { RuntimeEnvironment, StreamTarget } from "./types.js";
-import { sanitizeText, wrapToColumns } from "./width.js";
-import { readEventRecords } from "./view-parse.js";
+import { wrapToColumns } from "./width.js";
+import { readViewEventRecords } from "./view-parse.js";
+import { defaultMaxRecordingTasks } from "./recording-state.js";
 import { ViewState } from "./view-state.js";
 
-const usage =
-  "Usage: laqu view [file|-] [--plain] [--max-rows N] [--max-tasks N]\n       laqu --help\n\nRead schema-v1 NDJSON from a file or stdin. Status stays on stderr.\nExit 0: valid input viewed (including recorded task failures). Exit 2: argument/input/output error.\n";
+const usage = `Usage: laqu view [file|-] [--plain] [--max-rows N] [--max-tasks N] [--require-summary]\n       ${inspectUsage}\n       ${compareUsage}\n       laqu --help\n\nRead schema-v1 NDJSON from a file or stdin. View status stays on stderr.\nUse --require-summary with view to fail if the recording ends without a final summary.\nExit 0: valid input read (including recorded task failures). Exit 2: argument/input/output error.\n`;
 
-interface ViewIO {
-  stdin: Readable & { isTTY?: boolean };
-  stdout: StreamTarget;
-  stderr: StreamTarget;
-  env: RuntimeEnvironment;
-  signal?: AbortSignal;
-}
-
-export async function runViewCommand(args: readonly string[], io: ViewIO): Promise<number> {
-  try {
+export function runViewCommand(args: readonly string[], io: CliIO): Promise<number> {
+  return runRecordingCommand(io, "viewer failed", async () => {
     if (args.length === 0 || args[0] === "--help" || args[0] === "-h") {
       await message(io.stdout, usage.trimEnd());
-      return 0;
+      return;
     }
     if (args[0] !== "view") throw new Error("expected the view command; use laqu --help");
     let path: string | undefined;
     let plain = false;
+    let requireSummary = false;
     let maxRows = 12;
-    let maxTasks = 1000;
+    let maxTasks = defaultMaxRecordingTasks;
     let literal = false;
     for (let index = 1; index < args.length; index++) {
       const arg = args[index]!;
@@ -40,63 +38,52 @@ export async function runViewCommand(args: readonly string[], io: ViewIO): Promi
       }
       if (!literal && (arg === "--help" || arg === "-h")) {
         await message(io.stdout, usage.trimEnd());
-        return 0;
+        return;
       }
       if (!literal && arg === "--plain") {
         plain = true;
         continue;
       }
+      if (!literal && arg === "--require-summary") {
+        requireSummary = true;
+        continue;
+      }
       if (!literal && (arg === "--max-rows" || arg === "--max-tasks")) {
-        const value = args[++index];
-        const number = Number(value);
-        if (
-          value === undefined ||
-          !/^\d+$/u.test(value) ||
-          !Number.isSafeInteger(number) ||
-          number < 1 ||
-          number > 100_000
-        )
-          throw new Error(`${arg} requires an integer between 1 and 100000`);
-        if (arg === "--max-rows") maxRows = number;
-        else maxTasks = number;
+        const limit = parseCliLimit(arg, args[++index]);
+        if (arg === "--max-rows") maxRows = limit;
+        else maxTasks = limit;
         continue;
       }
       if (!literal && arg.startsWith("-") && arg !== "-") throw new Error(`unknown option ${arg}`);
       if (path !== undefined) throw new Error("view accepts one input file");
       path = arg;
     }
-    if ((path === undefined || path === "-") && io.stdin.isTTY === true)
-      throw new Error("provide an input file or pipe NDJSON to stdin");
-    const input = path === undefined || path === "-" ? io.stdin : createReadStream(path);
-    try {
-      await view(input, io, plain, maxRows, maxTasks);
-    } finally {
-      input.destroy();
-    }
-    return 0;
-  } catch (error) {
-    if (io.signal?.aborted === true) return 130;
-    try {
-      await message(io.stderr, `laqu: ${error instanceof Error ? error.message : "viewer failed"}`);
-    } catch {
-      /* Output failure already determines exit status. */
-    }
-    return 2;
-  }
+    await withRecordingInput(path, io, (input) =>
+      view(input, io, { plain, maxRows, maxTasks, requireSummary }),
+    );
+  });
 }
 
 async function view(
   input: Readable,
-  io: ViewIO,
-  plain: boolean,
-  maxRows: number,
-  maxTasks: number,
+  io: CliIO,
+  {
+    plain,
+    maxRows,
+    maxTasks,
+    requireSummary,
+  }: {
+    plain: boolean;
+    maxRows: number;
+    maxTasks: number;
+    requireSummary: boolean;
+  },
 ): Promise<void> {
   const live =
     !plain && io.stderr.isTTY === true && io.env["CI"] === undefined && io.env["TERM"] !== "dumb";
   const columns = () => Math.max(1, Math.min(1000, io.stderr.columns ?? 80));
   const rows = () => Math.max(1, Math.min(io.stderr.rows ?? maxRows, maxRows));
-  const state = new ViewState(maxTasks);
+  const state = new ViewState({ maxTasks });
   const theme = compileTheme({ useColor: live && io.env["NO_COLOR"] === undefined });
   const base = live
     ? new AnsiLiveRenderer(theme, columns, rows, ["eta", "rate", "elapsed"])
@@ -166,15 +153,9 @@ async function view(
     io.signal?.throwIfAborted();
     if (live && target.on !== undefined && target.off !== undefined) target.on("resize", onResize);
     let count = 0;
-    for await (const record of readEventRecords(input)) {
+    for await (const record of readViewEventRecords(input)) {
       io.signal?.throwIfAborted();
-      try {
-        state.apply(record.event, record.bytes);
-      } catch (error) {
-        throw new Error(
-          `line ${record.line}: ${error instanceof Error ? error.message : "invalid event state"}`,
-        );
-      }
+      state.applyRecord(record);
       dirty = true;
       if (++count % 32 === 0) await flush();
       else timer ??= setTimeout(backgroundFlush, 67);
@@ -197,18 +178,6 @@ async function view(
   }
   if (deliveryFailure !== undefined) throw deliveryFailure.error;
   if (original !== undefined) throw original.error;
-}
-
-async function message(target: StreamTarget, text: string): Promise<void> {
-  const renderer: Renderer = { render: (_snapshot: RuntimeSnapshot) => ({ kind: "none" }) };
-  const output = new OutputCoordinator(target, renderer, false);
-  output.writeFrame({
-    kind: "plain",
-    lines: text
-      .split("\n")
-      .map((line) =>
-        sanitizeText(line).replaceAll("::", ":\u200b:").replaceAll("##[", "#\u200b#["),
-      ),
-  });
-  await output.close();
+  if (requireSummary && !state.hasFinalSummary)
+    throw new Error("recording is missing a final summary");
 }
