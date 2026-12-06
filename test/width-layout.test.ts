@@ -188,6 +188,19 @@ test("truncate expands tabs from the current column", () => {
   strictEqual(displayWidth(truncated), 9);
 });
 
+test("printable ASCII honors fractional columns, styled markers and tab validation", () => {
+  strictEqual(displayWidth("A 7~", { ambiguousWidth: 2 }), 4);
+  strictEqual(
+    truncateToColumns("abcdef", 3.5, { overflowMarker: "\u001b[31m!" }),
+    "ab\u001b[31m!\u001b[0m",
+  );
+  deepStrictEqual(wrapToColumns("abcde", 2.5), ["ab", "cd", "e"]);
+  deepStrictEqual(wrapToColumns("ab", 0.5), ["a", "b"]);
+  throws(() => displayWidth("abc", { tabSize: 0 }), /tabSize/u);
+  throws(() => truncateToColumns("abc", 2, { tabSize: 0 }), /tabSize/u);
+  throws(() => wrapToColumns("abc", 2, { tabSize: 0 }), /tabSize/u);
+});
+
 for (const { name, input, columns, expected } of [
   { name: "ASCII", input: "x".repeat(100_000), columns: 80, expected: `${"x".repeat(79)}…` },
   { name: "ZWJ emoji", input: "👩‍💻".repeat(10_000), columns: 5, expected: "👩‍💻👩‍💻…" },

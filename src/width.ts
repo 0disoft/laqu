@@ -31,6 +31,7 @@ const unsafeControlPattern = new RegExp(
   String.raw`[\u0000-\u0008\u000a-\u001f\u007f-\u009f\p{Bidi_Control}]`,
   "gu",
 );
+const nonPrintableAscii = /[^\x20-\x7e]/u;
 const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 const markOnlyPattern = /^\p{Mark}+$/u;
 const markPattern = /\p{Mark}/u;
@@ -96,6 +97,7 @@ function oscEnd(input: string, start: number): number {
 }
 
 export function stripAnsi(input: string): string {
+  if (!input.includes("\u001b")) return input;
   return tokenizeAnsi(input)
     .filter((token) => token.kind === "text")
     .map((token) => token.value)
@@ -116,11 +118,21 @@ export function displayWidth(input: string, options: WidthOptions = {}): number 
   return measureWidth(input, options, Number.POSITIVE_INFINITY);
 }
 
-function measureWidth(input: string, options: WidthOptions, limit: number): number {
+function measureWidth(
+  input: string,
+  options: WidthOptions,
+  limit: number,
+  tabSize = normalizedTabSize(options.tabSize),
+): number {
+  if (!nonPrintableAscii.test(input)) return input.length;
   let width = 0;
-  const tabSize = normalizedTabSize(options.tabSize);
   for (const token of tokenizeAnsi(input)) {
     if (token.kind === "ansi") {
+      continue;
+    }
+    if (!nonPrintableAscii.test(token.value)) {
+      width += token.value.length;
+      if (width > limit) return width;
       continue;
     }
     for (const { segment: cluster } of segmenter.segment(token.value)) {
@@ -145,15 +157,21 @@ export function truncateToColumns(
     return "";
   }
 
-  const requestedMarker =
-    measureWidth(input, options, columns) > columns ? (options.overflowMarker ?? "") : "";
+  const tabSize = normalizedTabSize(options.tabSize);
+  const ascii = !nonPrintableAscii.test(input);
+  const width = ascii ? input.length : measureWidth(input, options, columns, tabSize);
+  const requestedMarker = width > columns ? (options.overflowMarker ?? "") : "";
   const marker =
     displayWidth(requestedMarker, options) > columns
       ? truncateToColumns(requestedMarker, columns, { ...options, overflowMarker: "" })
       : requestedMarker;
   const markerWidth = displayWidth(marker, options);
   const target = marker === "" ? columns : Math.max(0, columns - markerWidth);
-  const tabSize = normalizedTabSize(options.tabSize);
+  if (ascii) {
+    if (!(input.length > target)) return input;
+    const result = `${input.slice(0, target)}${marker}`;
+    return needsSgrReset(marker) ? `${result}${resetSequence}` : result;
+  }
   let used = 0;
   let truncated = false;
   let output = "";
@@ -196,9 +214,18 @@ export function wrapToColumns(
   }
 
   const lines: string[] = [];
+  const tabSize = normalizedTabSize(options.tabSize);
+  if (!nonPrintableAscii.test(input)) {
+    const width = Math.max(1, Math.floor(columns));
+    if (!(input.length > width)) return [input];
+    for (let start = 0; start < input.length; start += width) {
+      lines.push(input.slice(start, start + width));
+    }
+    return lines;
+  }
+
   let current = "";
   let used = 0;
-  const tabSize = normalizedTabSize(options.tabSize);
 
   for (const token of tokenizeAnsi(input)) {
     if (token.kind === "ansi") {
@@ -329,6 +356,7 @@ function isInRanges(codePoint: number, ranges: readonly number[]): boolean {
 }
 
 function needsSgrReset(input: string): boolean {
+  if (!input.includes("\u001b")) return false;
   const state = emptySgrState();
   for (const token of tokenizeAnsi(input)) {
     if (token.kind !== "ansi" || !token.value.startsWith("\u001b[") || !token.value.endsWith("m")) {
