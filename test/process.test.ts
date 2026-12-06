@@ -228,6 +228,32 @@ test("capture limits bound memory and terminate output-producing children", asyn
   ok(process.exitCode !== null || process.signalCode !== null);
 });
 
+test("the combined capture limit is inclusive across stdout and stderr", async () => {
+  const f = fixture();
+  const stdout = [0, 255, 10, 27];
+  const stderr = [253, 128, 0];
+  const source = `process.stdout.write(Buffer.from(${JSON.stringify(stdout)})); process.stderr.write(Buffer.from(${JSON.stringify(stderr)}));`;
+  const totalBytes = stdout.length + stderr.length;
+  const track = (maxBuffer: number) =>
+    f.runtime.trackProcess(child(source), { stdout: "capture", stderr: "capture", maxBuffer });
+
+  try {
+    const exact = await track(totalBytes);
+    deepStrictEqual(exact.stdout, Buffer.from(stdout));
+    deepStrictEqual(exact.stderr, Buffer.from(stderr));
+
+    await rejects(track(totalBytes - 1), (error: unknown) => {
+      if (!(error instanceof LaquProcessError)) return false;
+      strictEqual(error.code, "LAQU_PROCESS_OUTPUT_LIMIT");
+      const captured = (error.result.stdout?.length ?? 0) + (error.result.stderr?.length ?? 0);
+      ok(captured > 0 && captured < totalBytes);
+      return true;
+    });
+  } finally {
+    await f.close();
+  }
+});
+
 test("long UTF-8 logs are fragmented without losing characters or the final partial line", async () => {
   const f = fixture();
   const text = "abc😀한글".repeat(10);
