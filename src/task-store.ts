@@ -174,7 +174,7 @@ export class TaskStore {
     };
     this.#tasks.set(id, node);
     this.#summaryCounts.total += 1;
-    this.#summaryCounts.running += 1;
+    adjustSummaryStatus(this.#summaryCounts, node.status, 1);
 
     if (parentId === undefined) {
       this.#rootIds.add(id);
@@ -420,8 +420,8 @@ export class TaskStore {
     if (previousStatus === nextStatus) {
       return;
     }
-    decrementSummaryStatus(this.#summaryCounts, previousStatus);
-    incrementSummaryStatus(this.#summaryCounts, nextStatus);
+    adjustSummaryStatus(this.#summaryCounts, previousStatus, -1);
+    adjustSummaryStatus(this.#summaryCounts, nextStatus, 1);
     if (!isTerminalStatus(previousStatus) && isTerminalStatus(nextStatus)) {
       this.#retainedTerminalTasks += 1;
       this.#pendingTerminalSnapshots.push(id);
@@ -561,66 +561,12 @@ function isTerminalStatus(status: TaskStatus): boolean {
   );
 }
 
-function incrementSummaryStatus(
-  counts: {
-    running: number;
-    succeeded: number;
-    failed: number;
-    cancelled: number;
-    skipped: number;
-  },
+function adjustSummaryStatus(
+  counts: Record<Exclude<TaskStatus, "pending">, number>,
   status: TaskStatus,
+  delta: 1 | -1,
 ): void {
-  switch (status) {
-    case "running":
-      counts.running += 1;
-      return;
-    case "succeeded":
-      counts.succeeded += 1;
-      return;
-    case "failed":
-      counts.failed += 1;
-      return;
-    case "cancelled":
-      counts.cancelled += 1;
-      return;
-    case "skipped":
-      counts.skipped += 1;
-      return;
-    case "pending":
-      return;
-  }
-}
-
-function decrementSummaryStatus(
-  counts: {
-    running: number;
-    succeeded: number;
-    failed: number;
-    cancelled: number;
-    skipped: number;
-  },
-  status: TaskStatus,
-): void {
-  switch (status) {
-    case "running":
-      counts.running -= 1;
-      return;
-    case "succeeded":
-      counts.succeeded -= 1;
-      return;
-    case "failed":
-      counts.failed -= 1;
-      return;
-    case "cancelled":
-      counts.cancelled -= 1;
-      return;
-    case "skipped":
-      counts.skipped -= 1;
-      return;
-    case "pending":
-      return;
-  }
+  if (status !== "pending") counts[status] += delta;
 }
 
 function validatedWeight(weight: number | undefined): number {
