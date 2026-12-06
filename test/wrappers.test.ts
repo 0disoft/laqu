@@ -230,6 +230,33 @@ test("pipeline source failure preserves the error and fails the meter task", asy
   strictEqual(last().status, "failed");
 });
 
+test("meter callback failures reach the pipeline and fail the task", async () => {
+  const { proxy, revoke } = Proxy.revocable({}, {});
+  revoke();
+  for (const original of [new Error("size failed"), proxy]) {
+    const { runtime, last } = recorder();
+    await rejects(
+      pipeline(
+        Readable.from([Buffer.from("a")]),
+        runtime.meter(runtime.createTask("copy"), {
+          size() {
+            throw original;
+          },
+        }),
+        new Writable({
+          write(_chunk, _encoding, callback) {
+            callback();
+          },
+        }),
+      ),
+      (error: unknown) =>
+        error instanceof Error && (error === original || error.cause === original),
+    );
+    await runtime.close();
+    strictEqual(last().status, "failed");
+  }
+});
+
 test("invalid sizes fail without changing the counter", async () => {
   for (const size of [-1, Infinity, NaN]) {
     const { runtime, last } = recorder();

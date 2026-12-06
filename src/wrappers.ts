@@ -90,7 +90,12 @@ function byteLength(chunk: unknown): number {
 }
 
 function asError(error: unknown): Error {
-  return error instanceof Error ? error : new Error("Stream meter failed", { cause: error });
+  try {
+    if (error instanceof Error) return error;
+  } catch {
+    // Inspecting a thrown proxy can itself throw.
+  }
+  return new Error("Stream meter failed", { cause: error });
 }
 
 function cleanupTask(callback: () => void): void {
