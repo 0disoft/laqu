@@ -1,4 +1,4 @@
-import { mkdir, open, rename, unlink, writeFile } from "node:fs/promises";
+import { mkdir, open, rename, unlink } from "node:fs/promises";
 import { get } from "node:https";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
@@ -184,15 +184,20 @@ async function readCache(): Promise<string | undefined> {
   }
 }
 
-async function writeCache(value: string): Promise<void> {
-  const path = cachePath();
+export async function writeUpdateCache(path: string, value: string): Promise<void> {
   const temporary = `${path}.${process.pid}.tmp`;
   await mkdir(dirname(path), { recursive: true });
+  const file = await open(temporary, "wx", 0o600);
   try {
-    await writeFile(temporary, value, { mode: 0o600 });
+    try {
+      await file.writeFile(value);
+    } finally {
+      await file.close();
+    }
     await rename(temporary, path);
-  } finally {
+  } catch (error) {
     await unlink(temporary).catch(() => {});
+    throw error;
   }
 }
 
@@ -200,6 +205,6 @@ export const updateNotifier = createUpdateNotifier({
   currentVersion: packageVersion,
   now: Date.now,
   readCache,
-  writeCache,
+  writeCache: (value) => writeUpdateCache(cachePath(), value),
   fetchVersion: fetchLatestVersion,
 });

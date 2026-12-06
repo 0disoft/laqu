@@ -1,8 +1,11 @@
-import { deepStrictEqual, strictEqual, throws } from "node:assert";
+import { deepStrictEqual, rejects, strictEqual, throws } from "node:assert";
 import { EventEmitter } from "node:events";
 import { readFileSync } from "node:fs";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import https from "node:https";
 import { syncBuiltinESMExports } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { setImmediate } from "node:timers/promises";
 import test from "node:test";
 
@@ -13,6 +16,7 @@ import {
   fetchLatestVersion,
   isNewerStableVersion,
   updateNotifier,
+  writeUpdateCache,
 } from "../src/update-notifier.js";
 import type { RuntimeOptions } from "../src/types.js";
 import { stripAnsi } from "../src/width.js";
@@ -22,6 +26,24 @@ test("runtime version follows package metadata", () => {
     readFileSync(new URL("../../package.json", import.meta.url), "utf8"),
   ) as { version: string };
   strictEqual(packageVersion, metadata.version);
+});
+
+test("cache writes preserve an existing temporary path and replace the cache atomically otherwise", async (context) => {
+  const directory = await mkdtemp(join(tmpdir(), "laqu-update-cache-"));
+  context.after(() => rm(directory, { recursive: true, force: true }));
+  const path = join(directory, "update-check.json");
+  const temporary = `${path}.${process.pid}.tmp`;
+  await writeFile(path, "old cache");
+  await writeFile(temporary, "existing file");
+
+  await rejects(writeUpdateCache(path, "new cache"), { code: "EEXIST" });
+  strictEqual(await readFile(temporary, "utf8"), "existing file");
+  strictEqual(await readFile(path, "utf8"), "old cache");
+
+  await rm(temporary);
+  await writeUpdateCache(path, "new cache");
+  strictEqual(await readFile(path, "utf8"), "new cache");
+  await rejects(readFile(temporary), { code: "ENOENT" });
 });
 
 test("registry checks bound responses, refuse redirects and settle on failure or timeout", async (context) => {
