@@ -27,7 +27,10 @@ interface SgrState {
 // CSI and common one-byte ESC sequences. OSC needs its first BEL or ST terminator.
 const ansiPattern = new RegExp(String.raw`\u001b(?:\[[0-?]*[ -/]*[@-~]|[@-Z\\-_])`, "y");
 const resetSequence = "\u001b[0m";
-const unsafeControlPattern = new RegExp(String.raw`[\u0000-\u0008\u000a-\u001f\u007f-\u009f]`, "g");
+const unsafeControlPattern = new RegExp(
+  String.raw`[\u0000-\u0008\u000a-\u001f\u007f-\u009f\p{Bidi_Control}]`,
+  "gu",
+);
 const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 const markOnlyPattern = /^\p{Mark}+$/u;
 const markPattern = /\p{Mark}/u;

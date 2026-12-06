@@ -498,6 +498,25 @@ test("plain renderer strips terminal controls from ordinary text", () => {
   }
 });
 
+test("display neutralizes bidirectional controls while event text remains intact", () => {
+  const words = "עברית العربية 👩‍💻";
+  const input = `sample \u202e\u2067\u200f${words}`;
+  const expected = `sample \uFFFD\uFFFD\uFFFD${words}`;
+  const state = snapshot([task("task-1", input)], 1, [input]);
+
+  const plain = new PlainLogRenderer(theme, 80, 10).render(state);
+  if (plain.kind !== "plain") throw new Error("expected plain frame");
+  strictEqual(plain.lines.filter((line) => line.includes(expected)).length, 2);
+
+  const live = new AnsiLiveRenderer(theme, 80, 10).render(state);
+  if (live.kind !== "live") throw new Error("expected live frame");
+  deepStrictEqual(live.scrollbackLines, [expected]);
+
+  const recording = new JsonEventRenderer().render(state);
+  if (recording.kind !== "json") throw new Error("expected JSON events");
+  strictEqual(recording.events.find((event) => event.type === "log")?.message, input);
+});
+
 function snapshot(
   tasks: readonly TaskSnapshot[],
   createdAt: number,
