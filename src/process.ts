@@ -107,24 +107,29 @@ export async function trackChildProcess(
     };
     const emitText = async (text: string, final = false) => {
       pending += text;
-      while (pending.length > 0) {
-        const newline = pending.indexOf("\n");
-        const lineEnd = newline > 0 && pending[newline - 1] === "\r" ? newline - 1 : newline;
-        if (lineEnd >= 0 && lineEnd <= maxLineLength) {
-          const line = pending.slice(0, lineEnd);
-          pending = pending.slice(newline + 1);
-          await emit(line);
-        } else if (pending.length > maxLineLength) {
+      let start = 0;
+      while (start < pending.length) {
+        const newline = pending.indexOf("\n", start);
+        const lineEnd =
+          newline < 0
+            ? pending.length
+            : newline > start && pending[newline - 1] === "\r"
+              ? newline - 1
+              : newline;
+        while (lineEnd - start > maxLineLength) {
           // Wait for the next chunk to distinguish a CRLF from a literal CR.
-          if (newline < 0 && pending.length === maxLineLength + 1 && pending.endsWith("\r")) break;
+          if (newline < 0 && lineEnd - start === maxLineLength + 1 && pending.endsWith("\r")) break;
           // Keep surrogate pairs together when fragmenting long UTF-8 log lines.
-          const end = /[\uD800-\uDBFF]/u.test(pending[maxLineLength - 1]!)
-            ? maxLineLength - 1
-            : maxLineLength;
-          await emit(pending.slice(0, end));
-          pending = pending.slice(end);
-        } else break;
+          const boundary = start + maxLineLength;
+          const end = /[\uD800-\uDBFF]/u.test(pending[boundary - 1]!) ? boundary - 1 : boundary;
+          await emit(pending.slice(start, end));
+          start = end;
+        }
+        if (newline < 0) break;
+        await emit(pending.slice(start, lineEnd));
+        start = newline + 1;
       }
+      pending = pending.slice(start);
       if (final && pending !== "") {
         await emit(pending.endsWith("\r") ? pending.slice(0, -1) : pending);
         pending = "";
