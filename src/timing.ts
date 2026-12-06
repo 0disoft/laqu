@@ -1,4 +1,4 @@
-import type { ProgressState } from "./task-store.js";
+import type { ProgressState } from "./progress.js";
 import type { RuntimeOptions, TaskTiming, TimingColumn } from "./types.js";
 
 const windowMs = 5_000;

@@ -6,9 +6,8 @@ import {
   ratioProgress,
   setCompletedProgress,
   setTotalProgress,
-  TaskStore,
-  type TaskSnapshot,
-} from "../src/task-store.js";
+} from "../src/progress.js";
+import { TaskStore, type TaskSnapshot } from "../src/task-store.js";
 
 test("progress math clamps overrun without throwing", () => {
   const progress = setCompletedProgress(12, setTotalProgress(10, 0));

@@ -13,12 +13,12 @@ import { prepareWorkflow, runWorkflow } from "./workflow.js";
 import { timingColumns } from "./timing.js";
 import {
   advanceProgress,
+  currentProgressValue,
   ratioProgress,
   setCompletedProgress,
   setTotalProgress,
-  type ProgressState,
-  TaskStore,
-} from "./task-store.js";
+} from "./progress.js";
+import { TaskStore } from "./task-store.js";
 import { compileTheme } from "./theme.js";
 import type {
   WorkflowOptions,
@@ -912,18 +912,6 @@ function defaultUseColor(capability: StreamCapability, env: RuntimeEnvironment):
     return true;
   }
   return capability === "tty";
-}
-
-function currentProgressValue(progress: ProgressState): number {
-  switch (progress.kind) {
-    case "counter":
-    case "determinate":
-      return progress.current;
-    case "indeterminate":
-    case "none":
-    case "ratio":
-      return 0;
-  }
 }
 
 function normalizedColumns(columns: number | undefined): number {

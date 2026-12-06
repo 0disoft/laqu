@@ -2,7 +2,8 @@ import { deepStrictEqual, strictEqual, throws } from "node:assert";
 import test from "node:test";
 
 import { createLaqu, type LaquEvent } from "../src/index.js";
-import { advanceProgress, TaskStore } from "../src/task-store.js";
+import { advanceProgress } from "../src/progress.js";
+import { TaskStore } from "../src/task-store.js";
 
 test("counter and determinate advances reject overflow before changing progress", () => {
   for (const options of [{ completed: 1e308 }, { total: 1e308, completed: 1e308 }]) {

@@ -4,12 +4,8 @@ import test from "node:test";
 import { AnsiLiveRenderer, JsonEventRenderer, PlainLogRenderer } from "../src/renderer.js";
 import { compileTheme } from "../src/theme.js";
 import { TaskStore } from "../src/task-store.js";
-import type {
-  AggregateProgress,
-  ProgressState,
-  RuntimeSnapshot,
-  TaskSnapshot,
-} from "../src/task-store.js";
+import type { AggregateProgress, ProgressState } from "../src/progress.js";
+import type { RuntimeSnapshot, TaskSnapshot } from "../src/task-store.js";
 import { displayWidth, sanitizeText, stripAnsi } from "../src/width.js";
 
 const theme = compileTheme({ useColor: false });

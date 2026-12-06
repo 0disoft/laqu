@@ -1,9 +1,5 @@
-import type {
-  AggregateProgress,
-  TaskSnapshot,
-  TaskSummaryCounts,
-  TaskStatus,
-} from "./task-store.js";
+import type { AggregateProgress } from "./progress.js";
+import type { TaskSnapshot, TaskSummaryCounts, TaskStatus } from "./task-store.js";
 import type { ByteBase, TaskLocation, TaskTiming } from "./types.js";
 
 export const LAQU_EVENT_SCHEMA = "laqu.event";
