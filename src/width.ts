@@ -51,11 +51,11 @@ export function tokenizeAnsi(input: string): AnsiToken[] {
   const tokens: AnsiToken[] = [];
   let lastIndex = 0;
 
-  for (let index = 0; index < input.length; index += 1) {
-    if (input.charCodeAt(index) !== 0x1b) {
-      continue;
-    }
-
+  for (
+    let index = input.indexOf("\u001b");
+    index !== -1;
+    index = input.indexOf("\u001b", index + 1)
+  ) {
     let end: number | undefined;
     if (input[index + 1] === "]") {
       end = oscEnd(input, index + 2);
