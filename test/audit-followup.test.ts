@@ -1,9 +1,11 @@
 import { deepStrictEqual, rejects, strictEqual, throws } from "node:assert";
+import { getEventListeners } from "node:events";
 import { setImmediate } from "node:timers/promises";
 import test from "node:test";
 
 import { createLaqu } from "../src/index.js";
 import type { LaquEvent, LaquTaskEvent } from "../src/events.js";
+import { parseEvents } from "../src/testing-events.js";
 import type { StreamTarget } from "../src/types.js";
 
 class FakeStream implements StreamTarget {
@@ -104,6 +106,27 @@ test("scoped task failure disposes the task handle and abort listener", async ()
     cancelled: 0,
     skipped: 0,
   });
+});
+
+test("task cancellation reaches the store when another subscriber stops the shared event", async () => {
+  const stderr = new FakeStream();
+  const runtime = createLaqu({ stderr, env: {}, format: "ndjson" });
+  const controller = new AbortController();
+  controller.signal.addEventListener("abort", (event) => event.stopImmediatePropagation(), {
+    once: true,
+  });
+  const task = runtime.createTask("shared cancellation", { signal: controller.signal });
+  try {
+    controller.abort();
+    await runtime.flush();
+    const event = parseEvents(stderr.text()).findLast(
+      (record) => record.type === "task" && record.task.id === task.id,
+    );
+    strictEqual(event?.type === "task" && event.task.status, "cancelled");
+    deepStrictEqual(getEventListeners(controller.signal, "abort"), []);
+  } finally {
+    await runtime.close();
+  }
 });
 
 test("scoped close still defers after the callback manually completes the task", async () => {

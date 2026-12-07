@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { addAbortListener } from "node:events";
 import type { Transform } from "node:stream";
 import type { ChildProcess } from "node:child_process";
 import type { LaquWorkflowStepIdentity } from "./events.js";
@@ -738,9 +739,8 @@ class StoreTaskHandle implements TaskHandle {
       return;
     }
     // Abort is an internal lifecycle transition, including while close drains work.
-    const onAbort = () => this.forceCancel("aborted");
-    signal.addEventListener("abort", onAbort, { once: true });
-    this.#abortCleanup = () => signal.removeEventListener("abort", onAbort);
+    const subscription = addAbortListener(signal, () => this.forceCancel("aborted"));
+    this.#abortCleanup = () => subscription[Symbol.dispose]();
   }
 
   dispose(): void {
