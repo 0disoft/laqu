@@ -6,6 +6,7 @@ import type { Frame, JsonSerialization, Renderer } from "./renderer.js";
 import type { RuntimeSnapshot } from "./task-store.js";
 import type { StreamTarget } from "./types.js";
 import { TerminalScreen } from "./terminal-screen.js";
+import { escapeJsonDisplayControls } from "./width.js";
 
 type JsonEvents = Extract<Frame, { readonly kind: "json" }>["events"];
 
@@ -380,7 +381,7 @@ export class OutputCoordinator {
   }
 
   #serializeEvent(event: JsonEvents[number]): string {
-    const json = JSON.stringify(event);
+    const json = escapeJsonDisplayControls(JSON.stringify(event));
     // The legacy command marker is active even inside a JSON string.
     return this.#protectWorkflowOutput ? json.replaceAll("##[", "\\u0023#[") : json;
   }

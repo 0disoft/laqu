@@ -55,7 +55,7 @@ test("inspect emits one versioned JSON report and preserves the final counts and
       task("old", "failed"),
       task("new", "failed", {
         message: diagnostic,
-        detail: "retry exhausted",
+        detail: "retry \u200fexhausted",
         location: { file: "src/app.ts", line: 3 },
       }),
       logEvent("not part of the report", 3),
@@ -66,6 +66,7 @@ test("inspect emits one versioned JSON report and preserves the final counts and
   const text = target.stdout.text();
   strictEqual(text.split("\n").length, 2);
   strictEqual(text.includes("\u009b"), false);
+  strictEqual(text.includes("\u200f"), false);
   strictEqual(text.includes("\u001b"), false);
   strictEqual(text.includes("::error::"), false);
   strictEqual(text.includes("##"), false);
@@ -84,7 +85,7 @@ test("inspect emits one versioned JSON report and preserves the final counts and
         id: "new",
         title: "new",
         message: diagnostic,
-        detail: "retry exhausted",
+        detail: "retry \u200fexhausted",
         location: { file: "src/app.ts", line: 3 },
       },
     ],

@@ -1,3 +1,4 @@
+import { escapeJsonDisplayControls } from "./width.js";
 import {
   message,
   parseCliLimit,
@@ -86,11 +87,7 @@ function runReportCommand(
       : (await inspectInput(paths[0], io, options)).report;
     io.signal?.throwIfAborted();
     // Keep terminal controls and CI command markers inert in the serialized report.
-    const json = JSON.stringify(report)
-      .replace(
-        /[\u007f-\u009f\u2028\u2029]/gu,
-        (character) => `\\u${character.charCodeAt(0).toString(16).padStart(4, "0")}`,
-      )
+    const json = escapeJsonDisplayControls(JSON.stringify(report))
       .replaceAll("::", "\\u003a\\u003a")
       .replaceAll("##", "\\u0023\\u0023");
     await writeLines(io.stdout, [json]);

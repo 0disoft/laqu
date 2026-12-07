@@ -110,6 +110,14 @@ export function sanitizeText(input: string): string {
   );
 }
 
+/** Keep controls inert when serialized JSON is displayed while preserving its parsed values. */
+export function escapeJsonDisplayControls(json: string): string {
+  return json.replace(
+    /[\u007f-\u009f\u2028\u2029\p{Bidi_Control}]/gu,
+    (control) => `\\u${control.charCodeAt(0).toString(16).padStart(4, "0")}`,
+  );
+}
+
 export function graphemes(input: string): string[] {
   return Array.from(segmenter.segment(input), (segment) => segment.segment);
 }

@@ -1,8 +1,32 @@
 import { deepStrictEqual, strictEqual } from "node:assert";
 import test from "node:test";
 
-import { LAQU_EVENT_SCHEMA, LAQU_EVENT_SCHEMA_VERSION, taskEvent } from "../src/events.js";
+import {
+  LAQU_EVENT_SCHEMA,
+  LAQU_EVENT_SCHEMA_VERSION,
+  taskEvent,
+  type LaquEvent,
+} from "../src/events.js";
+import { createLaqu } from "../src/index.js";
 import { TaskStore } from "../src/task-store.js";
+import { createTestStream, parseEvents } from "../src/testing-entry.js";
+
+test("machine output escapes display controls and preserves parsed task and log values", async () => {
+  const label = "작업 \u200f완료";
+  const notice = "다음 기록\u0085두 번째 줄\u2028끝";
+  for (const format of ["json", "ndjson"] as const) {
+    const statusStream = createTestStream();
+    const runtime = createLaqu({ env: {}, statusStream, format });
+    runtime.createTask(label).succeed();
+    runtime.log(notice);
+    await runtime.close();
+    const wire = statusStream.text();
+    strictEqual(/[\u0085\u2028\u200f]/u.test(wire), false, format);
+    const events: readonly LaquEvent[] = format === "json" ? JSON.parse(wire) : parseEvents(wire);
+    strictEqual(events.find((event) => event.type === "log")?.message, notice);
+    strictEqual(events.find((event) => event.type === "task")?.task.title, label);
+  }
+});
 
 test("task event schema is versioned and nests task payload", () => {
   const store = new TaskStore();
