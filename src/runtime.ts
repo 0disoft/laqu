@@ -168,7 +168,7 @@ class LaquRuntime implements ProgressRuntime {
   #updateCheckCleanup: (() => void) | undefined;
   readonly #handles = new Set<StoreTaskHandle>();
   readonly #taskCloseContext = new AsyncLocalStorage<StoreTaskHandle>();
-  #activeScopedTasks = 0;
+  readonly #activeScopedTasks = new Set<StoreTaskHandle>();
   #closeRequestedByScopedTask = false;
   #scopedTasksDrained: Promise<void> | undefined;
   #resolveScopedTasksDrained: (() => void) | undefined;
@@ -238,7 +238,7 @@ class LaquRuntime implements ProgressRuntime {
         ? this.#createRootHandle(title, options, true)
         : this.#createChildHandle(parent.id, title, options, true, workflowStep);
     if (parent !== undefined) this.store.retainForScope(handle.id);
-    this.#activeScopedTasks += 1;
+    this.#activeScopedTasks.add(handle);
     let result!: Awaited<T>;
     let callbackFailure: { error: unknown } | undefined;
     let cleanupFailure: { error: unknown } | undefined;
@@ -261,8 +261,8 @@ class LaquRuntime implements ProgressRuntime {
     } finally {
       this.store.releaseScope(handle.id);
       handle.dispose();
-      this.#activeScopedTasks -= 1;
-      if (this.#activeScopedTasks === 0) {
+      this.#activeScopedTasks.delete(handle);
+      if (this.#activeScopedTasks.size === 0) {
         this.#resolveScopedTasksDrained?.();
         this.#resolveScopedTasksDrained = undefined;
         this.#scopedTasksDrained = undefined;
@@ -272,7 +272,7 @@ class LaquRuntime implements ProgressRuntime {
       } catch (error) {
         if (!(error instanceof LaquOutputError)) cleanupFailure = { error };
       }
-      if (this.#closeRequestedByScopedTask && this.#activeScopedTasks === 0) {
+      if (this.#closeRequestedByScopedTask && this.#activeScopedTasks.size === 0) {
         this.#closeRequestedByScopedTask = false;
         try {
           await this.#gracefulClosePromise;
@@ -387,7 +387,7 @@ class LaquRuntime implements ProgressRuntime {
   }
 
   async #closeAfterScopedTasks(): Promise<void> {
-    if (this.#activeScopedTasks > 0) {
+    if (this.#activeScopedTasks.size > 0) {
       this.#scopedTasksDrained ??= new Promise<void>((resolve) => {
         this.#resolveScopedTasksDrained = resolve;
       });
@@ -566,9 +566,10 @@ class LaquRuntime implements ProgressRuntime {
   }
 
   #shouldDeferScopedClose(): boolean {
+    const scope = this.#taskCloseContext.getStore();
     return (
-      this.#taskCloseContext.getStore() !== undefined &&
-      this.#activeScopedTasks > 0 &&
+      scope !== undefined &&
+      this.#activeScopedTasks.has(scope) &&
       this.#state !== "finalizing" &&
       this.#state !== "closed"
     );

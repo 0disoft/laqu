@@ -1,4 +1,5 @@
 import { deepStrictEqual, rejects, strictEqual, throws } from "node:assert";
+import { setImmediate } from "node:timers/promises";
 import test from "node:test";
 
 import { createLaqu } from "../src/index.js";
@@ -301,6 +302,35 @@ test("external close waits for active scoped tasks", async () => {
   const summary = events.find((event) => event.type === "summary");
   strictEqual(summary?.tasks.running, 0);
   strictEqual(summary?.tasks.succeeded, 1);
+});
+
+test("close from a completed task's async context waits for unrelated active tasks", async () => {
+  const stderr = new FakeStream();
+  const runtime = createLaqu({ stderr, env: {}, format: "json" });
+  const request = Promise.withResolvers<void>();
+  let closing!: Promise<void>;
+  let closeResolved = false;
+  await runtime.task("completed scope", () => {
+    closing = request.promise.then(async () => {
+      await runtime.close();
+      closeResolved = true;
+    });
+  });
+
+  const gate = Promise.withResolvers<void>();
+  const active = runtime.task("independent task", () => gate.promise);
+  request.resolve();
+  try {
+    await setImmediate();
+    strictEqual(closeResolved, false);
+  } finally {
+    gate.resolve();
+    await active;
+    await closing;
+  }
+  const events: LaquEvent[] = JSON.parse(stderr.text());
+  const summary = events.find((event) => event.type === "summary");
+  strictEqual(summary?.tasks.succeeded, 2);
 });
 
 test("task options reject conflicting progress", () => {
