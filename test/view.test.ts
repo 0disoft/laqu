@@ -326,6 +326,39 @@ test("live viewer updates before EOF, handles resize and restores the cursor on 
   strictEqual(stderr.listenerCount("resize"), 0);
 });
 
+test(
+  "viewer cancels a pending read when the idle status stream fails",
+  { timeout: 5_000 },
+  async (t) => {
+    const stdin = new PassThrough();
+    t.after(() => {
+      stdin.destroy();
+    });
+    const firstWrite = Promise.withResolvers<void>();
+    class StatusStream extends Terminal {
+      override write(chunk: string) {
+        const written = super.write(chunk);
+        firstWrite.resolve();
+        return written;
+      }
+    }
+    const stderr = new StatusStream();
+    const stdout = new Terminal();
+    const viewing = runViewCommand(["view", "--plain"], { stdin, stderr, stdout, env: {} });
+    stdin.write(encoded(task("shown before failure")) + "\n");
+    await firstWrite.promise;
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    ok(stderr.text().includes("shown before failure"));
+
+    stderr.emit("error", new Error("status transport failed"));
+    strictEqual(await viewing, 2);
+    strictEqual(stdin.destroyed, true);
+    strictEqual(stdout.text(), "");
+    ok(stderr.text().includes("status stream emitted an error"));
+    strictEqual(stderr.listenerCount("error"), 0);
+  },
+);
+
 test("viewer throttles input while its status stream is backpressured", async () => {
   let read = 0;
   let ready!: () => void;

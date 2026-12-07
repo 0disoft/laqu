@@ -119,6 +119,7 @@ async function view(
     },
   };
   const coordinator = new OutputCoordinator(io.stderr, renderer, live);
+  const outputSignal = coordinator.failureSignal;
   let dirty = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let deliveryFailure: { error: unknown } | undefined;
@@ -131,12 +132,12 @@ async function view(
     }
     await coordinator.flush();
   };
-  const backgroundFlush = () => {
-    void flush().catch((error: unknown) => {
-      deliveryFailure ??= { error };
-      input.destroy();
-    });
+  const failDelivery = (error: unknown) => {
+    deliveryFailure ??= { error };
+    input.destroy();
   };
+  const backgroundFlush = () => void flush().catch(failDelivery);
+  const onOutputFailure = () => failDelivery(outputSignal.reason);
   const onAbort = () => input.destroy();
   const target = io.stderr as unknown as {
     on?(event: string, listener: () => void): unknown;
@@ -151,6 +152,8 @@ async function view(
   try {
     io.signal?.addEventListener("abort", onAbort, { once: true });
     io.signal?.throwIfAborted();
+    outputSignal.addEventListener("abort", onOutputFailure, { once: true });
+    if (outputSignal.aborted) throw outputSignal.reason;
     if (live && target.on !== undefined && target.off !== undefined) target.on("resize", onResize);
     let count = 0;
     for await (const record of readViewEventRecords(input)) {
@@ -168,6 +171,7 @@ async function view(
   } finally {
     clearTimeout(timer);
     io.signal?.removeEventListener("abort", onAbort);
+    outputSignal.removeEventListener("abort", onOutputFailure);
     if (live) target.off?.("resize", onResize);
     try {
       coordinator.finalize(state.snapshot());
