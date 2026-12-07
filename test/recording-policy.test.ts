@@ -413,6 +413,10 @@ test("invalid policy CLI inputs fail before attempting to read recordings", asyn
   for (const [options, diagnostic] of [
     [["--decision-json"], /requires --policy/u],
     [["--explain-json"], /requires --policy/u],
+    [["--scoped-evidence"], /requires --policy with --decision-json or --explain-json/u],
+    [["--scoped-evidence", "--policy", path], /requires --policy with/u],
+    [["--max-step-identities", "1"], /identity limits require --scoped-evidence/u],
+    [["--max-step-identity-bytes", "0"], /requires an integer/u],
     [["--decision-json", "--explain-json", "--policy", path], /choose either/u],
     [["--policy"], /requires a local JSON file/u],
     [["--policy", "-"], /requires a local JSON file/u],
@@ -441,6 +445,130 @@ test("invalid policy CLI inputs fail before attempting to read recordings", asyn
     strictEqual(preflight.stdout.text(), "");
     strictEqual(preflight.stderr.text(), target.stderr.text());
   }
+});
+
+test("policy-scoped CLI retains matching step metrics after eviction without charging unrelated keys", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "laqu-scoped-policy-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const baselinePath = join(directory, "baseline.ndjson");
+  const policyPath = join(directory, "policy.json");
+  const unrelated = [
+    step("other-build-step"),
+    ...Array.from({ length: 12 }, (_, index) =>
+      step(`other-${index}`, "failed", undefined, "other"),
+    ),
+  ];
+  const baseline = recording([step("compile", "succeeded", metrics(7)), ...unrelated]);
+  const candidate = recording([step("compile", "failed", metrics(12)), ...unrelated]);
+  const exact = {
+    workflowKey: "build",
+    stepId: "compile",
+    failOnNewFailure: true,
+    executionTime: { maxIncreaseMs: 3, maxIncreasePercent: 10 },
+  } as const;
+  const rules = policy(exact);
+  await writeFile(baselinePath, baseline);
+  await writeFile(policyPath, JSON.stringify(rules));
+  const args = [
+    "compare",
+    baselinePath,
+    "-",
+    "--policy",
+    policyPath,
+    "--explain-json",
+    "--max-tasks",
+    "1",
+    "--max-step-tasks",
+    "1",
+    "--max-step-bytes",
+    "32",
+  ];
+  const raw = io(candidate);
+  strictEqual(await runCompareCommand(args, raw), 2);
+  match(raw.stderr.text(), /truncated-steps/u);
+  const scoped = io(candidate);
+  strictEqual(await runCompareCommand([...args, "--scoped-evidence"], scoped), 1);
+  strictEqual(scoped.stderr.text(), "");
+  const expected = await compareRecordings(input(baseline), input(candidate), {
+    stepMetrics: true,
+  });
+  deepStrictEqual(JSON.parse(scoped.stdout.text()), explainRecordingPolicy(expected, rules));
+
+  await writeFile(
+    policyPath,
+    JSON.stringify(policy(exact, { workflowKey: "build", failOnNewFailure: true })),
+  );
+  const tooSmall = io(candidate);
+  strictEqual(await runCompareCommand([...args, "--scoped-evidence"], tooSmall), 2);
+  match(tooSmall.stderr.text(), /truncated-steps/u);
+  const broad = io(candidate);
+  const wider = args.slice(0, -4);
+  strictEqual(await runCompareCommand([...wider, "--scoped-evidence"], broad), 1);
+  deepStrictEqual(
+    JSON.parse(broad.stdout.text()),
+    explainRecordingPolicy(
+      expected,
+      policy(exact, { workflowKey: "build", failOnNewFailure: true }),
+    ),
+  );
+});
+
+test("policy-scoped CLI detects ambiguous or re-used selected identities and exhausted ID history", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "laqu-scoped-identities-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const baselinePath = join(directory, "baseline.ndjson");
+  const policyPath = join(directory, "policy.json");
+  const selected = step("compile", "succeeded", undefined, "build", "빌드");
+  const other = step("noise", "succeeded", undefined, "other", "x");
+  const noise = step("noise", "succeeded", undefined, "other", "빌드");
+  const { workflowStep: _workflowStep, ...unkeyedTask } = noise.task;
+  const unkeyed = { ...noise, task: unkeyedTask };
+  const baseline = recording([selected, other]);
+  await writeFile(baselinePath, baseline);
+  await writeFile(
+    policyPath,
+    JSON.stringify(
+      policy({
+        workflowKey: "build",
+        stepId: "compile",
+        failOnNewFailure: true,
+      }),
+    ),
+  );
+  const args = [
+    "compare",
+    baselinePath,
+    "-",
+    "--policy",
+    policyPath,
+    "--decision-json",
+    "--scoped-evidence",
+    "--max-tasks",
+    "1",
+  ];
+  for (const [candidate, limits, issue] of [
+    [baseline, ["--max-step-identities", "2", "--max-step-identity-bytes", "7"], undefined],
+    [baseline, ["--max-step-identities", "1"], "truncated-steps"],
+    [baseline, ["--max-step-identity-bytes", "6"], "truncated-steps"],
+    [recording([unkeyed, other, selected]), [], "truncated-steps"],
+    [recording([selected, other, unkeyed]), [], "truncated-steps"],
+    [recording([selected, other, selected]), [], "truncated-steps"],
+    [recording([selected, other, step("compile")]), [], "unresolved-step"],
+    [recording([other, selected, other]), [], undefined],
+    [recording([other]), [], "unresolved-step"],
+  ] as const) {
+    const target = io(candidate);
+    strictEqual(await runCompareCommand([...args, ...limits], target), issue === undefined ? 0 : 2);
+    const decision = JSON.parse(target.stdout.text());
+    strictEqual(decision.status, issue === undefined ? "pass" : "indeterminate");
+    strictEqual(decision.issues[0]?.reason, issue);
+  }
+  const malformed = io(
+    recording([selected, other, { ...other, task: { ...other.task, depth: 1 } }]),
+  );
+  strictEqual(await runCompareCommand(args, malformed), 2);
+  strictEqual(malformed.stdout.text(), "");
+  match(malformed.stderr.text(), /candidate: line 3: task depth changed/u);
 });
 
 test("policy validate accepts an exact-limit UTF-8 policy with no recording input", async (t) => {

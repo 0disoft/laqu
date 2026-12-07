@@ -820,6 +820,7 @@ laqu policy validate laqu-policy.json
 laqu compare baseline.ndjson candidate.ndjson --policy laqu-policy.json
 laqu compare baseline.ndjson candidate.ndjson --policy laqu-policy.json --decision-json
 laqu compare baseline.ndjson candidate.ndjson --policy laqu-policy.json --explain-json
+laqu compare baseline.ndjson candidate.ndjson --policy laqu-policy.json --explain-json --scoped-evidence
 ```
 
 A step-specific rule replaces its workflow rule for that step. The compile rule above flags an
@@ -827,6 +828,14 @@ increase in execution time only when it exceeds both 100 ms and 20%. A zero-mill
 uses the millisecond limit alone. Record both runs with `recordStepMetrics: true` for the timing and
 attempt checks. Missing metrics, missing scopes, or incomplete evidence produce an indeterminate
 decision. Use `--retain-steps` alongside `--policy` to keep step evidence after task-row eviction.
+
+With large recordings and a policy that checks only a subset of steps, use `--scoped-evidence`
+with `--decision-json` or `--explain-json`. It keeps step status and measurements only for the
+policy's exact steps and whole-workflow rules. The step limits apply to those selected tasks
+and their step keys. A separate per-input history covers all task IDs and defaults to 100,000 IDs
+and 16 MiB of UTF-8 ID bytes. Adjust it with `--max-step-identities` and
+`--max-step-identity-bytes`. If either budget is exhausted or a selected task ID cannot be
+disambiguated after eviction, the decision remains indeterminate.
 
 Policy mode exits `0` on pass, `1` on regression or `2` on an indeterminate decision or invalid input.
 It normally writes the `laqu.compare` report. `--decision-json` writes a single `laqu.compare-decision`

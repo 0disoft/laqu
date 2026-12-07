@@ -3,6 +3,13 @@
 - Status: Active
 - Owner: Maintainers
 
+## Upgrading to 2.17.0
+
+For CI policies that check a subset of steps, add `--scoped-evidence` to `compare --policy FILE`
+with `--decision-json` or `--explain-json`. The step limits apply to selected evidence and a
+separate bounded history tracks task IDs across the input. Existing scripts can keep their
+commands, JSON schemas, and exit-code handling.
+
 ## Upgrading to 2.16.0
 
 Use `laqu policy validate FILE` to check new policies before capturing recordings. For detailed

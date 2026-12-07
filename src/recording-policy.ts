@@ -125,6 +125,20 @@ export interface CompiledPolicy {
   readonly requiresMetrics: boolean;
 }
 
+function ruleForStep(
+  workflow: WorkflowRules | undefined,
+  stepId: string,
+): CompiledRule | undefined {
+  return workflow?.steps.get(stepId) ?? workflow?.defaultRule;
+}
+
+export function policyIncludesStep(
+  policy: CompiledPolicy,
+  { workflowKey, stepId }: LaquWorkflowStepIdentity,
+): boolean {
+  return ruleForStep(policy.workflows.get(workflowKey), stepId) !== undefined;
+}
+
 /** Apply a policy to a comparison report without modifying it or reading recordings again. */
 export function evaluateRecordingPolicy(
   report: RecordingComparisonReport,
@@ -199,7 +213,7 @@ export function evaluateCompiledRecordingPolicy(
       const workflow = policy.workflows.get(workflowKey);
       if (workflow === undefined) return undefined;
       if (workflow.defaultRule !== undefined) seenRules.add(workflow.defaultRule.number);
-      const rule = workflow.steps.get(stepId) ?? workflow.defaultRule;
+      const rule = ruleForStep(workflow, stepId);
       if (rule !== undefined) seenRules.add(rule.number);
       return rule;
     }

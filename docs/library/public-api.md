@@ -389,6 +389,16 @@ stdout. Valid but indeterminate comparisons write the selected JSON and a stderr
 `--explain-json` requires `--policy` and writes one `laqu.compare-explanation` v1 object with the
 same exit status. Select one of `--decision-json` and `--explain-json`.
 
+`--scoped-evidence` requires `--policy` and one of these two outputs. It retains comparison
+evidence for steps selected by the compiled policy independently of task rows. In this mode
+`--max-step-tasks` bounds selected task IDs and `--max-step-bytes` bounds their UTF-8 ID bytes and
+encoded workflow keys. `--max-step-identities` and `--max-step-identity-bytes` apply only in this mode
+and cap the history of all task IDs, including unkeyed tasks, at 100,000 IDs and 16 MiB by default.
+Exhausting either budget or encountering an ID reused after eviction that was or is selected
+produces `truncated-steps`. Ambiguous, missing, or incomplete selected evidence remains
+indeterminate under the same decision schema. Every input event still goes through normal
+recording validation.
+
 ### Policy validation CLI
 
 `laqu policy validate FILE` uses the comparison policy's UTF-8 loader, 1 MiB limit and rule

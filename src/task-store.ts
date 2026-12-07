@@ -46,7 +46,7 @@ export interface RuntimeSnapshot {
   readonly outputRecords?: readonly OutputRecord[];
   readonly outputOverflowed?: boolean;
   readonly removedTaskIds?: readonly string[];
-  readonly liveTasks?: "full" | "changed";
+  readonly liveTasks?: "full" | "changed" | "structure";
 }
 
 export type OutputRecord =

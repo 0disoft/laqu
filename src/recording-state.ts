@@ -41,6 +41,7 @@ interface RecordingOptions {
   maxTasks?: number;
   maxBytes?: number;
   onRecord?: (change: RecordedChange) => void;
+  onTaskStructure?: (kind: "add" | "remove", node: RecordedTask) => void;
 }
 
 export class RecordingRetentionError extends Error {
@@ -74,15 +75,18 @@ export class RecordingState {
   readonly #maxTasks: number;
   readonly #maxBytes: number;
   readonly #onRecord: RecordingOptions["onRecord"];
+  readonly #onTaskStructure: RecordingOptions["onTaskStructure"];
 
   constructor({
     maxTasks = defaultMaxRecordingTasks,
     maxBytes = defaultMaxRetainedBytes,
     onRecord,
+    onTaskStructure,
   }: RecordingOptions = {}) {
     this.#maxTasks = maxTasks;
     this.#maxBytes = maxBytes;
     this.#onRecord = onRecord;
+    this.#onTaskStructure = onTaskStructure;
   }
 
   get hasFinalSummary(): boolean {
@@ -103,6 +107,10 @@ export class RecordingState {
 
   get taskTreeRevision(): number {
     return this.#taskTreeRevision;
+  }
+
+  get hasTaskLinks(): boolean {
+    return this.#children.size !== 0;
   }
 
   tasks(): IterableIterator<RecordedTask> {
@@ -177,6 +185,7 @@ export class RecordingState {
       this.#pruned = true;
       if (status === "failed") this.#prunedFailure = true;
       if (workflowStep !== undefined) this.#prunedWorkflowStep = true;
+      this.#onTaskStructure?.("remove", candidate);
     }
   }
 
@@ -279,6 +288,7 @@ export class RecordingState {
         }
         children.add(source.id);
       }
+      this.#onTaskStructure?.("add", node);
     }
     this.#terminal.add(node);
     return node;

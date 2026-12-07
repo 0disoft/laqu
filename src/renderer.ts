@@ -124,7 +124,8 @@ export class AnsiLiveRenderer implements Renderer {
     let waiting: number;
     let visible: readonly TaskSnapshot[];
     let failures: readonly TaskSnapshot[];
-    if (snapshot.liveTasks === "changed") {
+    const structuralDelta = snapshot.liveTasks === "structure";
+    if (structuralDelta || snapshot.liveTasks === "changed") {
       if (this.#pendingRows !== undefined) {
         const { rows, waiting } = this.#pendingRows;
         this.#taskRows = new LiveTaskRows(rows, waiting);
@@ -132,7 +133,8 @@ export class AnsiLiveRenderer implements Renderer {
       }
       if (this.#taskRows === undefined)
         throw new Error("Live task updates require an initial snapshot");
-      failures = this.#taskRows.update(snapshot.tasks, this.#seenFailures);
+      if (structuralDelta) this.#taskRows.remove(snapshot.removedTaskIds ?? [], this.#seenFailures);
+      failures = this.#taskRows.update(snapshot.tasks, this.#seenFailures, structuralDelta);
       total = this.#taskRows.size;
       waiting = this.#taskRows.pending;
       visible = this.#taskRows.visible(liveTaskBudget(columns, maxRows, total));
@@ -231,9 +233,11 @@ class LiveTaskRows {
   readonly #rows = new Map<string, LiveRow>();
   readonly #groups: [LiveRow[], LiveRow[], LiveRow[]] = [[], [], []];
   #pending: number;
+  #nextOrder: number;
 
   constructor(rows: readonly TaskSnapshot[], pending: number) {
     this.#pending = pending;
+    this.#nextOrder = rows.length;
     for (const [order, task] of rows.entries()) {
       const row = { order, task };
       this.#rows.set(task.id, row);
@@ -248,13 +252,37 @@ class LiveTaskRows {
     return this.#pending;
   }
 
-  update(tasks: readonly TaskSnapshot[], seenFailures: Map<string, string>): TaskSnapshot[] {
+  remove(ids: readonly string[], seenFailures: Map<string, string>): void {
+    for (const id of ids) {
+      const row = this.#rows.get(id);
+      if (row === undefined) throw new Error(`Live task removal is missing its row: ${id}`);
+      this.#rows.delete(id);
+      const group = this.#groups[taskPriority(row.task)];
+      group.splice(rowIndex(group, row.order), 1);
+      if (row.task.status === "pending") this.#pending--;
+      seenFailures.delete(id);
+    }
+  }
+
+  update(
+    tasks: readonly TaskSnapshot[],
+    seenFailures: Map<string, string>,
+    allowAdditions: boolean,
+  ): TaskSnapshot[] {
     const failures: LiveRow[] = [];
     const batch = tasks.length > 64;
     let rebuildGroups = false;
     for (const task of tasks) {
       const row = this.#rows.get(task.id);
-      if (row === undefined) throw new Error(`Live task update is missing its row: ${task.id}`);
+      if (row === undefined) {
+        if (!allowAdditions) throw new Error(`Live task update is missing its row: ${task.id}`);
+        const added = { order: this.#nextOrder++, task };
+        this.#rows.set(task.id, added);
+        this.#groups[taskPriority(task)].push(added);
+        if (task.status === "pending") this.#pending++;
+        if (task.status === "failed") failures.push(added);
+        continue;
+      }
       const previous = row.task;
       const before = taskPriority(previous);
       const after = taskPriority(task);

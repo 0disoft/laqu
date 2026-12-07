@@ -303,6 +303,75 @@ test("live replay deltas preserve screen and scrollback through resize, relinkin
   strictEqual(final.summary.failed, 3);
 });
 
+test("flat replay adds and removes rows incrementally while preserving ordering and failure scrollback", () => {
+  const full = new ViewState({ maxTasks: 4 });
+  const replay = new ViewState({ maxTasks: 4, live: true });
+  const theme = compileTheme({ useColor: false });
+  let columns = 85;
+  const fullRenderer = new AnsiLiveRenderer(theme, () => columns, 9);
+  const renderer = new AnsiLiveRenderer(theme, () => columns, 9);
+  function apply(...events: LaquEvent[]): void {
+    for (const event of events) {
+      full.apply(event);
+      replay.apply(event);
+    }
+  }
+  function compare(mode: "full" | "changed" | "structure", ids?: string[], removed?: string[]) {
+    const snapshot = replay.snapshot("live");
+    strictEqual(snapshot.liveTasks, mode);
+    if (ids !== undefined)
+      deepStrictEqual(
+        snapshot.tasks.map(({ id }) => id),
+        ids,
+      );
+    deepStrictEqual(snapshot.removedTaskIds, removed);
+    const expected = full.snapshot();
+    deepStrictEqual(snapshot.summary, expected.summary);
+    const frame = renderer.render(snapshot);
+    deepStrictEqual(frame, fullRenderer.render(expected));
+    return frame;
+  }
+
+  const old = task("old", "failed", { detail: "recoverable diagnostics" });
+  apply(old, task("running"), task("waiting", "pending"));
+  compare("full");
+  apply(task("first", "failed"));
+  compare("structure", ["first"], []);
+  columns = 37;
+  apply(task("waiting", "running"), task("last", "pending"));
+  compare("structure", ["waiting", "last"], ["old"]);
+  apply(old);
+  const returned = compare("structure", ["old"], ["first"]);
+  ok(returned.kind === "live" && returned.scrollbackLines.join(" ").includes("diagnostics"));
+
+  apply(task("tail", "pending"), old);
+  compare("full");
+  apply(task("transient", "failed"));
+  const transient = compare("structure", [], []);
+  ok(transient.kind === "live" && transient.scrollbackLines.length === 0);
+  apply(summary(9, 4));
+  compare("changed", []);
+  deepStrictEqual(renderer.render(replay.snapshot()), fullRenderer.render(full.snapshot()));
+});
+
+test("flat replay falls back to a full snapshot when a batch exceeds its structural change journal", () => {
+  const replay = new ViewState({ maxTasks: 100, live: true });
+  const theme = compileTheme({ useColor: false });
+  const renderer = new AnsiLiveRenderer(theme, 80, 8);
+  const fullRenderer = new AnsiLiveRenderer(theme, 80, 8);
+  renderer.render(replay.snapshot("live"));
+  for (let index = 0; index < 100; index++) replay.apply(task(`root-${index}`, "succeeded"));
+  const full = replay.snapshot("live");
+  strictEqual(full.liveTasks, "full");
+  strictEqual(full.tasks.length, 100);
+  deepStrictEqual(renderer.render(full), fullRenderer.render(full));
+  replay.apply(task("new-root", "succeeded"));
+  const delta = replay.snapshot("live");
+  strictEqual(delta.liveTasks, "structure");
+  deepStrictEqual(delta.removedTaskIds, ["root-0"]);
+  deepStrictEqual(renderer.render(delta), fullRenderer.render(replay.snapshot()));
+});
+
 test("NDJSON reader handles split UTF-8, CRLF, blanks and missing final newline", async () => {
   const event: LaquEvent = { ...base, type: "log", message: "한글 😀" };
   const bytes = Buffer.from(`\r\n${JSON.stringify(event)}\r\n\n${JSON.stringify(event)}`);

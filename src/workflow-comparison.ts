@@ -53,17 +53,32 @@ export interface RecordingStepRetentionOptions {
   readonly maxBytes?: number;
 }
 
+export interface WorkflowStepScope {
+  readonly includes: (identity: LaquWorkflowStepIdentity) => boolean;
+  readonly maxIdentities: number;
+  readonly maxIdentityBytes: number;
+}
+
 export class WorkflowStepEvidence {
   readonly #tasks = new Map<string, ObservedStep | undefined>();
   readonly #steps = new Map<string, ObservedStep>();
+  #taskCount = 0;
   #bytes = 0;
+  #identityBytes = 0;
   #truncated = false;
 
-  constructor(private readonly limits: Required<RecordingStepRetentionOptions>) {}
+  constructor(
+    private readonly limits: Required<RecordingStepRetentionOptions>,
+    private readonly scope?: WorkflowStepScope,
+  ) {}
 
   observe(task: LaquTaskEvent["task"], wasRetained: boolean): void {
     if (this.#truncated) return;
-    const identity = task.workflowStep;
+    const scope = this.scope;
+    const identity =
+      task.workflowStep !== undefined && (scope === undefined || scope.includes(task.workflowStep))
+        ? task.workflowStep
+        : undefined;
     const previous = this.#tasks.get(task.id);
     if (previous !== undefined || this.#tasks.has(task.id)) {
       // After eviction, a keyed ID can no longer be verified as the same task occurrence.
@@ -76,13 +91,26 @@ export class WorkflowStepEvidence {
       return;
     }
 
-    let bytes = Buffer.byteLength(task.id);
-    const key = identity === undefined ? undefined : stepKey(identity);
-    let entry = key === undefined ? undefined : this.#steps.get(key);
-    if (key !== undefined && entry === undefined) bytes += Buffer.byteLength(key);
-    if (this.#tasks.size >= this.limits.maxTasks || bytes > this.limits.maxBytes - this.#bytes) {
+    const idBytes = Buffer.byteLength(task.id);
+    if (
+      scope !== undefined &&
+      (this.#tasks.size >= scope.maxIdentities ||
+        idBytes > scope.maxIdentityBytes - this.#identityBytes)
+    ) {
       this.#truncated = true;
       return;
+    }
+    const key = identity === undefined ? undefined : stepKey(identity);
+    let entry = key === undefined ? undefined : this.#steps.get(key);
+    if (scope === undefined || identity !== undefined) {
+      const bytes =
+        idBytes + (key !== undefined && entry === undefined ? Buffer.byteLength(key) : 0);
+      if (this.#taskCount >= this.limits.maxTasks || bytes > this.limits.maxBytes - this.#bytes) {
+        this.#truncated = true;
+        return;
+      }
+      this.#taskCount++;
+      this.#bytes += bytes;
     }
 
     if (key !== undefined && identity !== undefined) {
@@ -92,7 +120,7 @@ export class WorkflowStepEvidence {
       } else entry.ambiguous = true;
     }
     this.#tasks.set(task.id, entry);
-    this.#bytes += bytes;
+    if (scope !== undefined) this.#identityBytes += idBytes;
   }
 
   result(final: boolean): WorkflowSteps {

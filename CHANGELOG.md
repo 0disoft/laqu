@@ -16,10 +16,13 @@ Notable user-facing changes to `@0disoft/laqu` are recorded here. The project fo
   failures, additional attempts and execution time. `--decision-json` emits a versioned decision.
 - `policy validate FILE` checks a policy before any recordings are read. `compare --explain-json`
   and `explainRecordingPolicy()` show the applied rules, check outcomes, thresholds and input evidence.
+- `compare --scoped-evidence` optionally retains only policy-selected step evidence with a separate
+  bounded task ID history for detecting reuse.
 
 ### Changed
 
 - Live NDJSON replay sends only changed task rows while the retained tree is stable.
+- Live NDJSON replay incrementally adds and evicts flat task rows within small batches.
 
 ## [2.12.0] - 2026-12-07
 

@@ -19,12 +19,13 @@ import {
 import {
   evaluateCompiledRecordingPolicy,
   explainCompiledRecordingPolicy,
+  policyIncludesStep,
 } from "./recording-policy.js";
-import type { RecordingStepRetentionOptions } from "./workflow-comparison.js";
+import type { RecordingStepRetentionOptions, WorkflowStepScope } from "./workflow-comparison.js";
 
 const reportFlags = `[--json] ${recordingLimitUsage}`;
 export const inspectUsage = `laqu inspect [file|-] ${reportFlags} [--require-summary]`;
-export const compareUsage = `laqu compare <baseline|-> <candidate|-> ${reportFlags} [--by-step] [--step-metrics] [--fail-on-new-failure | --policy FILE [--decision-json | --explain-json]] [--retain-steps] [--max-step-tasks N] [--max-step-bytes N]`;
+export const compareUsage = `laqu compare <baseline|-> <candidate|-> ${reportFlags} [--by-step] [--step-metrics] [--fail-on-new-failure | --policy FILE [--decision-json | --explain-json]] [--retain-steps] [--max-step-tasks N] [--max-step-bytes N] [--scoped-evidence [--max-step-identities N] [--max-step-identity-bytes N]]`;
 
 export function runInspectCommand(args: readonly string[], io: CliIO): Promise<number> {
   return runReportCommand("inspect", args, io);
@@ -50,6 +51,9 @@ function runReportCommand(
     let failOnNewFailure = false;
     let policyPath: string | undefined;
     let policyOutput: "--decision-json" | "--explain-json" | undefined;
+    let scopedEvidence = false;
+    let maxIdentities: number | undefined;
+    let maxIdentityBytes: number | undefined;
     let requireSummary = false;
     let literal = false;
     for (let index = 1; index < args.length; index++) {
@@ -64,7 +68,7 @@ function runReportCommand(
             await message(
               io.stdout,
               compare
-                ? `Usage: ${compareUsage}\n\nCompare two schema-v1 NDJSON recordings and write a JSON report to stdout.\n--step-metrics includes metrics for matched steps and implies --by-step.\n--fail-on-new-failure implies --by-step. Exits 1 for a new step failure or 2 if the check is indeterminate.\n--retain-steps keeps step evidence independently of task rows. The step limits enable it and apply per input.\n--policy applies a JSON step policy and exits 0 on pass, 1 on regression, or 2 if indeterminate or invalid.\n--decision-json requires --policy and writes the structured policy decision to stdout.\n--explain-json requires --policy and includes check values, thresholds, and per-input evidence.`
+                ? `Usage: ${compareUsage}\n\nCompare two schema-v1 NDJSON recordings and write a JSON report to stdout.\n--step-metrics includes metrics for matched steps and implies --by-step.\n--fail-on-new-failure implies --by-step. Exits 1 for a new step failure or 2 if the check is indeterminate.\n--retain-steps keeps step evidence independently of task rows. The step limits enable it and apply per input.\n--policy applies a JSON step policy and exits 0 on pass, 1 on regression, or 2 if indeterminate or invalid.\n--decision-json requires --policy and writes the structured policy decision to stdout.\n--explain-json requires --policy and includes check values, thresholds, and per-input evidence.\n--scoped-evidence retains only policy-selected step evidence and requires --policy with --decision-json or --explain-json. The identity limits independently bound all task IDs per input.`
                 : `Usage: ${inspectUsage}\n\nRead one schema-v1 NDJSON recording and write a JSON report to stdout.`,
             );
             return;
@@ -94,6 +98,18 @@ function runReportCommand(
               ...stepRetention,
               ...(arg === "--max-step-tasks" ? { maxTasks: limit } : { maxBytes: limit }),
             };
+            continue;
+          }
+          case "--scoped-evidence":
+            if (!compare) throw new Error(`unknown option ${arg}`);
+            scopedEvidence = true;
+            continue;
+          case "--max-step-identities":
+          case "--max-step-identity-bytes": {
+            if (!compare) throw new Error(`unknown option ${arg}`);
+            const limit = parseCliLimit(arg, args[++index]);
+            if (arg === "--max-step-identities") maxIdentities = limit;
+            else maxIdentityBytes = limit;
             continue;
           }
           case "--fail-on-new-failure":
@@ -144,15 +160,33 @@ function runReportCommand(
       throw new Error(`${policyOutput} requires --policy`);
     if (policyPath !== undefined && failOnNewFailure)
       throw new Error("--policy cannot be combined with --fail-on-new-failure");
+    if (scopedEvidence && (policyPath === undefined || policyOutput === undefined))
+      throw new Error("--scoped-evidence requires --policy with --decision-json or --explain-json");
+    if (!scopedEvidence && (maxIdentities !== undefined || maxIdentityBytes !== undefined))
+      throw new Error("step identity limits require --scoped-evidence");
     const policy =
       policyPath === undefined ? undefined : await readPolicyFile(policyPath, io.signal);
+    const stepScope: WorkflowStepScope | undefined =
+      scopedEvidence && policy !== undefined
+        ? {
+            includes: (identity) => policyIncludesStep(policy, identity),
+            maxIdentities: maxIdentities ?? 100_000,
+            maxIdentityBytes: maxIdentityBytes ?? 16_777_216,
+          }
+        : undefined;
     const report = compare
-      ? await comparePaths(paths[0]!, paths[1]!, io, {
-          ...options,
-          byStep: byStep || failOnNewFailure || policy !== undefined,
-          stepMetrics: stepMetrics || policy?.requiresMetrics === true,
-          retainSteps: stepRetention ?? false,
-        })
+      ? await comparePaths(
+          paths[0]!,
+          paths[1]!,
+          io,
+          {
+            ...options,
+            byStep: byStep || failOnNewFailure || policy !== undefined,
+            stepMetrics: stepMetrics || policy?.requiresMetrics === true,
+            retainSteps: stepRetention ?? scopedEvidence,
+          },
+          stepScope,
+        )
       : (await inspectInput(paths[0], io, options)).report;
     io.signal?.throwIfAborted();
     if (requireSummary && report.schema === "laqu.inspect" && !report.hasFinalSummary)
@@ -203,6 +237,7 @@ async function inspectInput(
   side?: "baseline" | "candidate",
   byStep = false,
   stepRetention?: Required<RecordingStepRetentionOptions>,
+  stepScope?: WorkflowStepScope,
 ) {
   io.signal?.throwIfAborted();
   try {
@@ -210,7 +245,7 @@ async function inspectInput(
       const onAbort = () => input.destroy();
       io.signal?.addEventListener("abort", onAbort, { once: true });
       try {
-        return await analyzeRecording(input, options, byStep, stepRetention);
+        return await analyzeRecording(input, options, byStep, stepRetention, stepScope);
       } finally {
         io.signal?.removeEventListener("abort", onAbort);
       }
@@ -228,6 +263,7 @@ async function comparePaths(
   candidatePath: string,
   io: CliIO,
   options: RecordingComparisonOptions,
+  stepScope?: WorkflowStepScope,
 ) {
   if (baselinePath === "-" && candidatePath === "-")
     throw new Error("compare accepts stdin for only one input");
@@ -240,6 +276,7 @@ async function comparePaths(
         side,
         byStep,
         stepRetention,
+        stepScope,
       ),
     options,
   );

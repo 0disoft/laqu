@@ -445,6 +445,15 @@ try {
   assert.match(policyUnknown.stderr, /unresolved-step/u);
   assert.equal(JSON.parse(policyUnknown.stdout).status, "indeterminate");
 
+  const scoped = spawnSync(
+    process.execPath,
+    [...policyArgs, "--scoped-evidence", "--max-step-tasks", "1", "-"],
+    { encoding: "utf8", input: regression },
+  );
+  assert.equal(scoped.status, 1, scoped.stderr);
+  assert.equal(scoped.stderr, policyRegression.stderr);
+  assert.equal(scoped.stdout, policyRegression.stdout);
+
   const validation = spawnSync(process.execPath, [cli, "policy", "validate", policyFile], {
     encoding: "utf8",
   });
@@ -492,6 +501,7 @@ try {
       compareCli: true,
       policyCli: true,
       policyExplanationCli: true,
+      scopedPolicyCli: true,
     })}\n`,
   );
 } finally {

@@ -3,11 +3,14 @@ import type { LaquEvent } from "./events.js";
 import { RecordingState, type RecordedTask } from "./recording-state.js";
 import type { OutputRecord, RuntimeSnapshot, TaskSnapshot } from "./task-store.js";
 
+const maxLiveStructureChanges = 64;
+
 export class ViewState {
   readonly #recording: RecordingState;
   readonly #changedTasks: Map<string, RecordedTask> | undefined;
   #records: OutputRecord[] = [];
   #snapshotRevision: number | undefined;
+  #structure: { added: Set<string>; removed: Set<string>; changes: number } | undefined;
 
   constructor({
     live = false,
@@ -17,9 +20,10 @@ export class ViewState {
     this.#changedTasks = changedTasks;
     this.#recording = new RecordingState({
       ...options,
+      ...(live ? { onTaskStructure: (kind, node) => this.#trackStructure(kind, node) } : {}),
       onRecord: (change) => {
         if (changedTasks !== undefined) {
-          if (change.kind === "task" && this.#snapshotRevision === this.#recording.taskTreeRevision)
+          if (change.kind === "task" && this.#structure !== undefined)
             changedTasks.set(change.node.task.id, change.node);
           return;
         }
@@ -30,6 +34,29 @@ export class ViewState {
         );
       },
     });
+  }
+
+  #trackStructure(kind: "add" | "remove", { task, hasChildren }: RecordedTask): void {
+    const structure = this.#structure;
+    if (structure === undefined) return;
+    const { id, parentId } = task;
+    if (
+      parentId !== undefined ||
+      hasChildren ||
+      this.#recording.hasTaskLinks ||
+      structure.changes >= maxLiveStructureChanges ||
+      (kind === "add" && structure.removed.has(id))
+    ) {
+      this.#structure = undefined;
+      this.#changedTasks?.clear();
+      return;
+    }
+    structure.changes++;
+    if (kind === "add") structure.added.add(id);
+    else {
+      this.#changedTasks?.delete(id);
+      if (!structure.added.delete(id)) structure.removed.add(id);
+    }
   }
 
   get hasFinalSummary(): boolean {
@@ -54,17 +81,29 @@ export class ViewState {
     const revision = this.#recording.taskTreeRevision;
     const changedTasks = this.#changedTasks;
     const live = mode === "live" && changedTasks !== undefined;
-    const delta = live && this.#snapshotRevision === revision;
+    const structure = this.#structure;
+    const delta = live && structure !== undefined;
+    const structuralDelta = delta && this.#snapshotRevision !== revision;
     const tasks = delta ? Array.from(changedTasks.values(), taskSnapshot) : this.#taskTree();
+    const removedTaskIds = structuralDelta ? [...structure.removed] : undefined;
     changedTasks?.clear();
     // Only a live snapshot initializes the renderer's incremental rows.
     this.#snapshotRevision = live || changedTasks === undefined ? revision : undefined;
+    if (!live) this.#structure = undefined;
+    else if (structure === undefined)
+      this.#structure = { added: new Set(), removed: new Set(), changes: 0 };
+    else {
+      structure.added.clear();
+      structure.removed.clear();
+      structure.changes = 0;
+    }
     return {
       tasks,
       logs: this.#recording.logs(),
       summary: this.#recording.counts(),
       createdAt: this.#recording.createdAt,
-      ...(live ? { liveTasks: delta ? "changed" : "full" } : {}),
+      ...(live ? { liveTasks: structuralDelta ? "structure" : delta ? "changed" : "full" } : {}),
+      ...(removedTaskIds === undefined ? {} : { removedTaskIds }),
       outputRecords: this.#drainRecords(),
     };
   }

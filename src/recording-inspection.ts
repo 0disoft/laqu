@@ -12,6 +12,7 @@ import {
   WorkflowStepEvidence,
   type RecordingStepComparison,
   type RecordingStepRetentionOptions,
+  type WorkflowStepScope,
   type WorkflowSteps,
 } from "./workflow-comparison.js";
 
@@ -119,9 +120,10 @@ export async function analyzeRecording(
   options: RecordingInspectionOptions = {},
   byStep = false,
   stepRetention?: Required<RecordingStepRetentionOptions>,
+  stepScope?: WorkflowStepScope,
 ): Promise<RecordingAnalysis> {
   const evidence =
-    stepRetention === undefined ? undefined : new WorkflowStepEvidence(stepRetention);
+    stepRetention === undefined ? undefined : new WorkflowStepEvidence(stepRetention, stepScope);
   const state = await readRecordingState(source, options, evidence);
   const steps = evidence?.result(state.hasFinalSummary);
   return {

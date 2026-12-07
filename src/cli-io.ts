@@ -70,7 +70,9 @@ export function parseCliLimit(flag: string, value: string | undefined): number {
     flag === "--max-line-bytes" ||
     flag === "--max-retained-bytes" ||
     flag === "--max-step-tasks" ||
-    flag === "--max-step-bytes"
+    flag === "--max-step-bytes" ||
+    flag === "--max-step-identities" ||
+    flag === "--max-step-identity-bytes"
       ? Number.MAX_SAFE_INTEGER
       : 100_000;
   const limit = Number(value);
