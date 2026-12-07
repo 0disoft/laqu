@@ -816,8 +816,10 @@ Save a JSON policy using the workflow keys and step IDs recorded in both runs.
 ```
 
 ```sh
+laqu policy validate laqu-policy.json
 laqu compare baseline.ndjson candidate.ndjson --policy laqu-policy.json
 laqu compare baseline.ndjson candidate.ndjson --policy laqu-policy.json --decision-json
+laqu compare baseline.ndjson candidate.ndjson --policy laqu-policy.json --explain-json
 ```
 
 A step-specific rule replaces its workflow rule for that step. The compile rule above flags an
@@ -828,9 +830,14 @@ decision. Use `--retain-steps` alongside `--policy` to keep step evidence after 
 
 Policy mode exits `0` on pass, `1` on regression or `2` on an indeterminate decision or invalid input.
 It normally writes the `laqu.compare` report. `--decision-json` writes a single `laqu.compare-decision`
-v1 object with `status`, `issues` and `violations`. Keep the report output for the full comparison.
-For the same policy evaluation in JavaScript or TypeScript, pass an existing `compareRecordings()`
-report and the policy object to `evaluateRecordingPolicy()` from `@0disoft/laqu/events`.
+v1 object with `status`, `issues` and `violations`. Choose `--explain-json` to see that same decision
+alongside the check values, thresholds and evidence from each input. For JavaScript or TypeScript,
+pass an existing `compareRecordings()` report and the policy object to `evaluateRecordingPolicy()`
+or `explainRecordingPolicy()` from `@0disoft/laqu/events`.
+
+`policy validate` reads the policy file alone. It exits `0` with a `laqu.policy-validation` v1
+report containing the rule count and whether the policy needs recorded metrics. Invalid policies
+exit `2` with a diagnostic on stderr.
 
 ## Decode Event Streams in JavaScript or TypeScript
 

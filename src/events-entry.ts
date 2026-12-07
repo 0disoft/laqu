@@ -10,8 +10,11 @@ export {
 } from "./recording-inspection.js";
 export {
   evaluateRecordingPolicy,
+  explainRecordingPolicy,
   type RecordingComparisonPolicy,
+  type RecordingPolicyCheck,
   type RecordingPolicyDecision,
+  type RecordingPolicyExplanation,
   type RecordingPolicyIssue,
   type RecordingPolicyRule,
   type RecordingPolicyViolation,

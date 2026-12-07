@@ -282,6 +282,20 @@ rule number and recorded keys. Violations also contain `check` (`new-failure`, `
 or `execution-time`) and the baseline and candidate values. With complete evidence, a decision is
 `regression` if any check failed, and `pass` otherwise.
 
+`explainRecordingPolicy(report, policy)` runs the same assessment and returns a
+`RecordingPolicyExplanation` (`laqu.compare-explanation` v1). Its `decision` is the same
+`RecordingPolicyDecision` returned by `evaluateRecordingPolicy()`. The explanation also includes
+the following evidence.
+
+- `inputs` gives each input's `hasFinalSummary` and `stepsTruncated`. A missing step comparison
+  gives a `null` truncation value. Global evidence issues prevent rule checks from running.
+- `checks` lists enabled checks on matched steps, with the one-based `rule`, selectors, baseline and
+  candidate values, applied limits and `pass`, `regression` or `blocked` status. A `null` value
+  identifies the input whose measurement is unavailable. `increasePercent` is `null` when a value is
+  unavailable, the baseline is zero or the percentage is outside the finite number range.
+- `unresolvedSteps` gives each selected unresolved step's baseline and candidate observations.
+  Rules without observations appear as `missing-scope` in `decision.issues`.
+
 ## NDJSON Viewer CLI
 
 The additive package bin `laqu` points to `dist/cli.js`. `laqu view [file|-]` displays one recorded
@@ -371,6 +385,16 @@ report remains the default output. `--decision-json` requires `--policy` and swi
 `laqu.compare-decision` v1 object. Policy mode exits `0` for `pass`, `1` for `regression`, and `2`
 for `indeterminate` or invalid input. Invalid policy/input yields a stderr diagnostic and empty
 stdout. Valid but indeterminate comparisons write the selected JSON and a stderr diagnostic.
+
+`--explain-json` requires `--policy` and writes one `laqu.compare-explanation` v1 object with the
+same exit status. Select one of `--decision-json` and `--explain-json`.
+
+### Policy validation CLI
+
+`laqu policy validate FILE` uses the comparison policy's UTF-8 loader, 1 MiB limit and rule
+validator. It needs only the policy file. Exit `0` writes one `laqu.policy-validation` v1 JSON
+object with `ruleCount` and `requiresMetrics`. Exit `2` writes a diagnostic to stderr and leaves
+stdout empty. Signal and delivery errors follow the comparison command contract.
 
 ## Testing Utilities
 

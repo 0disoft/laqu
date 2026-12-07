@@ -3,6 +3,12 @@
 - Status: Active
 - Owner: Maintainers
 
+## Upgrading to 2.16.0
+
+Use `laqu policy validate FILE` to check new policies before capturing recordings. For detailed
+CI diagnostics, set `compare --policy FILE --explain-json` or call `explainRecordingPolicy()`.
+Existing comparison and decision JSON consumers can keep their current commands and imports.
+
 ## Upgrading to 2.15.0
 
 Opt in to `compare --policy FILE` or `evaluateRecordingPolicy(report, policy)` to check per-step

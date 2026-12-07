@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { runCompareCommand, runInspectCommand } from "./inspect-cli.js";
+import { runPolicyCommand } from "./policy-cli.js";
 import { runViewCommand } from "./view-cli.js";
 
 const controller = new AbortController();
@@ -16,12 +17,18 @@ process.once("SIGINT", onInterrupt);
 process.once("SIGTERM", onTerminate);
 try {
   const args = process.argv.slice(2);
-  const run =
-    args[0] === "compare"
-      ? runCompareCommand
-      : args[0] === "inspect"
-        ? runInspectCommand
-        : runViewCommand;
+  let run = runViewCommand;
+  switch (args[0]) {
+    case "compare":
+      run = runCompareCommand;
+      break;
+    case "inspect":
+      run = runInspectCommand;
+      break;
+    case "policy":
+      run = runPolicyCommand;
+      break;
+  }
   const code = await run(args, {
     stdin: process.stdin,
     stdout: process.stdout,

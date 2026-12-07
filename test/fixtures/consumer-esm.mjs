@@ -10,6 +10,7 @@ import {
   compareRecordings,
   evaluateRecordingComparison,
   evaluateRecordingPolicy,
+  explainRecordingPolicy,
   inspectRecording,
   LAQU_EVENT_SCHEMA_VERSION,
   readEventRecords,
@@ -73,6 +74,13 @@ assert.deepEqual(
   }),
   { schema: "laqu.compare-decision", version: 1, status: "pass", issues: [], violations: [] },
 );
+const explanation = explainRecordingPolicy(compareRecordedWorkflow, {
+  version: 1,
+  rules: [{ workflowKey: "installed workflow", stepId: "compile", failOnNewFailure: true }],
+});
+assert.equal(explanation.schema, "laqu.compare-explanation");
+assert.equal(explanation.decision.status, "pass");
+assert.equal(explanation.checks[0].status, "pass");
 assert.deepEqual(
   assertTaskEvent(recordedWorkflow.events(), { title: "keyed step", status: "succeeded" }).task
     .workflowStep,

@@ -33,6 +33,7 @@ export type RecordingPolicyIssue =
     });
 
 type MatchedStep = RecordingStepComparison["matched"][number];
+type UnresolvedStep = RecordingStepComparison["unresolved"][number];
 type RecordingEvidenceIssue =
   | "missing-final-summary"
   | "missing-step-comparison"
@@ -59,6 +60,56 @@ export interface RecordingPolicyDecision {
   readonly violations: readonly RecordingPolicyViolation[];
 }
 
+type RuleStep = LaquWorkflowStepIdentity & { readonly rule: number };
+
+export type RecordingPolicyCheck = RuleStep &
+  (
+    | {
+        readonly check: "new-failure";
+        readonly status: "pass" | "regression";
+        readonly baseline: MatchedStep["baselineStatus"];
+        readonly candidate: MatchedStep["candidateStatus"];
+      }
+    | ({
+        readonly status: "pass" | "regression" | "blocked";
+        readonly baseline: number | null;
+        readonly candidate: number | null;
+      } & (
+        | {
+            readonly check: "additional-attempts";
+            readonly increase: number | null;
+            readonly maxAdditionalAttempts: number;
+          }
+        | {
+            readonly check: "execution-time";
+            readonly increaseMs: number | null;
+            readonly increasePercent: number | null;
+            readonly maxIncreaseMs: number;
+            readonly maxIncreasePercent: number;
+          }
+      ))
+  );
+
+type InputEvidence = { readonly hasFinalSummary: boolean; readonly stepsTruncated: boolean | null };
+type UnresolvedEvidence = RuleStep & {
+  readonly baseline: Readonly<UnresolvedStep["baseline"]>;
+  readonly candidate: Readonly<UnresolvedStep["candidate"]>;
+};
+
+export interface RecordingPolicyExplanation {
+  readonly schema: "laqu.compare-explanation";
+  readonly version: 1;
+  readonly decision: RecordingPolicyDecision;
+  readonly inputs: { readonly baseline: InputEvidence; readonly candidate: InputEvidence };
+  readonly checks: readonly RecordingPolicyCheck[];
+  readonly unresolvedSteps: readonly UnresolvedEvidence[];
+}
+
+interface ExplanationDetails {
+  readonly checks: RecordingPolicyCheck[];
+  readonly unresolvedSteps: UnresolvedEvidence[];
+}
+
 interface CompiledRule extends RecordingPolicyRule {
   readonly number: number;
 }
@@ -68,7 +119,7 @@ interface WorkflowRules {
   readonly steps: Map<string, CompiledRule>;
 }
 
-interface CompiledPolicy {
+export interface CompiledPolicy {
   readonly rules: readonly CompiledRule[];
   readonly workflows: ReadonlyMap<string, WorkflowRules>;
   readonly requiresMetrics: boolean;
@@ -80,6 +131,38 @@ export function evaluateRecordingPolicy(
   policy: RecordingComparisonPolicy,
 ): RecordingPolicyDecision {
   return evaluateCompiledRecordingPolicy(report, compileRecordingPolicy(policy));
+}
+
+/** Explain policy checks and input evidence using the same verdict as evaluateRecordingPolicy. */
+export function explainRecordingPolicy(
+  report: RecordingComparisonReport,
+  policy: RecordingComparisonPolicy,
+): RecordingPolicyExplanation {
+  return explainCompiledRecordingPolicy(report, compileRecordingPolicy(policy));
+}
+
+export function explainCompiledRecordingPolicy(
+  report: RecordingComparisonReport,
+  policy: CompiledPolicy,
+): RecordingPolicyExplanation {
+  const details: ExplanationDetails = { checks: [], unresolvedSteps: [] };
+  const decision = evaluateCompiledRecordingPolicy(report, policy, details);
+  return {
+    schema: "laqu.compare-explanation",
+    version: 1,
+    decision,
+    inputs: {
+      baseline: {
+        hasFinalSummary: report.baseline.hasFinalSummary,
+        stepsTruncated: report.steps?.baselineTruncated ?? null,
+      },
+      candidate: {
+        hasFinalSummary: report.candidate.hasFinalSummary,
+        stepsTruncated: report.steps?.candidateTruncated ?? null,
+      },
+    },
+    ...details,
+  };
 }
 
 export function recordingComparisonEvidence({
@@ -103,6 +186,7 @@ export function isNewStepFailure(step: MatchedStep): boolean {
 export function evaluateCompiledRecordingPolicy(
   report: RecordingComparisonReport,
   policy: CompiledPolicy,
+  details?: ExplanationDetails,
 ): RecordingPolicyDecision {
   const evidence = recordingComparisonEvidence(report);
   const issues: RecordingPolicyIssue[] = [];
@@ -122,17 +206,18 @@ export function evaluateCompiledRecordingPolicy(
 
     for (const step of matched) {
       const rule = ruleFor(step);
-      if (rule !== undefined) checkMatchedStep(step, rule, issues, violations);
+      if (rule !== undefined) checkMatchedStep(step, rule, issues, violations, details?.checks);
     }
     for (const step of unresolved) {
       const rule = ruleFor(step);
-      if (rule !== undefined)
-        issues.push({
-          rule: rule.number,
-          workflowKey: step.workflowKey,
-          stepId: step.stepId,
-          reason: "unresolved-step",
-        });
+      if (rule === undefined) continue;
+      const scope = { rule: rule.number, workflowKey: step.workflowKey, stepId: step.stepId };
+      issues.push({ ...scope, reason: "unresolved-step" });
+      details?.unresolvedSteps.push({
+        ...scope,
+        baseline: { ...step.baseline },
+        candidate: { ...step.candidate },
+      });
     }
     for (const { number, workflowKey, stepId } of policy.rules) {
       if (!seenRules.has(number))
@@ -159,48 +244,88 @@ function checkMatchedStep(
   rule: CompiledRule,
   issues: RecordingPolicyIssue[],
   violations: RecordingPolicyViolation[],
+  checks?: RecordingPolicyCheck[],
 ): void {
   const scope = { rule: rule.number, workflowKey: step.workflowKey, stepId: step.stepId };
-  if (rule.failOnNewFailure && isNewStepFailure(step))
-    violations.push({
+  if (rule.failOnNewFailure) {
+    const regression = isNewStepFailure(step);
+    if (regression)
+      violations.push({
+        ...scope,
+        check: "new-failure",
+        baseline: step.baselineStatus,
+        candidate: "failed",
+      });
+    checks?.push({
       ...scope,
       check: "new-failure",
+      status: regression ? "regression" : "pass",
       baseline: step.baselineStatus,
-      candidate: "failed",
+      candidate: step.candidateStatus,
     });
+  }
 
   const { maxAdditionalAttempts, executionTime } = rule;
   if (maxAdditionalAttempts === undefined && executionTime === undefined) return;
-  const metrics = step.metrics;
-  if (metrics === undefined || metrics.baseline === null || metrics.candidate === null) {
+  const baseline = step.metrics?.baseline ?? null;
+  const candidate = step.metrics?.candidate ?? null;
+  const measured = baseline !== null && candidate !== null;
+  if (!measured) {
     issues.push({ ...scope, reason: "missing-metrics" });
-    return;
+    if (checks === undefined) return;
   }
 
-  const { baseline, candidate } = metrics;
-  if (
-    maxAdditionalAttempts !== undefined &&
-    candidate.attempts - baseline.attempts > maxAdditionalAttempts
-  )
-    violations.push({
+  if (maxAdditionalAttempts !== undefined) {
+    const increase = measured ? candidate.attempts - baseline.attempts : null;
+    const regression = increase !== null && increase > maxAdditionalAttempts;
+    if (measured && regression)
+      violations.push({
+        ...scope,
+        check: "additional-attempts",
+        baseline: baseline.attempts,
+        candidate: candidate.attempts,
+      });
+    checks?.push({
       ...scope,
       check: "additional-attempts",
-      baseline: baseline.attempts,
-      candidate: candidate.attempts,
+      status: regression ? "regression" : measured ? "pass" : "blocked",
+      baseline: baseline?.attempts ?? null,
+      candidate: candidate?.attempts ?? null,
+      increase,
+      maxAdditionalAttempts,
     });
-  const increaseMs = candidate.executionMs - baseline.executionMs;
-  if (
-    executionTime !== undefined &&
-    increaseMs > executionTime.maxIncreaseMs &&
-    (baseline.executionMs === 0 ||
-      increaseMs / baseline.executionMs > executionTime.maxIncreasePercent / 100)
-  )
-    violations.push({
-      ...scope,
-      check: "execution-time",
-      baseline: baseline.executionMs,
-      candidate: candidate.executionMs,
-    });
+  }
+  if (executionTime !== undefined) {
+    const increaseMs = measured ? candidate.executionMs - baseline.executionMs : null;
+    const relativeIncrease =
+      increaseMs !== null && baseline !== null && baseline.executionMs !== 0
+        ? increaseMs / baseline.executionMs
+        : null;
+    const regression =
+      increaseMs !== null &&
+      increaseMs > executionTime.maxIncreaseMs &&
+      (relativeIncrease === null || relativeIncrease > executionTime.maxIncreasePercent / 100);
+    if (measured && regression)
+      violations.push({
+        ...scope,
+        check: "execution-time",
+        baseline: baseline.executionMs,
+        candidate: candidate.executionMs,
+      });
+    if (checks !== undefined) {
+      const percent = relativeIncrease === null ? null : relativeIncrease * 100;
+      checks.push({
+        ...scope,
+        check: "execution-time",
+        status: regression ? "regression" : measured ? "pass" : "blocked",
+        baseline: baseline?.executionMs ?? null,
+        candidate: candidate?.executionMs ?? null,
+        increaseMs,
+        increasePercent: percent !== null && Number.isFinite(percent) ? percent : null,
+        ...executionTime,
+      });
+    }
+  }
 }
 
 export function compileRecordingPolicy(value: unknown): CompiledPolicy {

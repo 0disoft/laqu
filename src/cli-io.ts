@@ -5,7 +5,7 @@ import { OutputCoordinator } from "./output-coordinator.js";
 import { RecordingRetentionError } from "./recording-state.js";
 import { NullRenderer } from "./renderer.js";
 import type { RuntimeEnvironment, StreamTarget } from "./types.js";
-import { sanitizeText } from "./width.js";
+import { escapeJsonDisplayControls, sanitizeText } from "./width.js";
 
 export const recordingLimitUsage = "[--max-tasks N] [--max-line-bytes N] [--max-retained-bytes N]";
 
@@ -94,6 +94,14 @@ export async function message(target: StreamTarget, text: string): Promise<void>
         sanitizeText(line).replaceAll("::", ":\u200b:").replaceAll("##[", "#\u200b#["),
       ),
   );
+}
+
+export function writeJsonReport(target: StreamTarget, report: object): Promise<void> {
+  // Keep terminal controls and CI command markers inert in the serialized report.
+  const json = escapeJsonDisplayControls(JSON.stringify(report))
+    .replaceAll("::", "\\u003a\\u003a")
+    .replaceAll("##", "\\u0023\\u0023");
+  return writeLines(target, [json]);
 }
 
 export async function writeLines(target: StreamTarget, lines: readonly string[]): Promise<void> {

@@ -8,6 +8,7 @@ import test from "node:test";
 import {
   compareRecordings,
   evaluateRecordingPolicy,
+  explainRecordingPolicy,
   summaryEvent,
   type LaquWorkflowStepMetrics,
   type LaquTaskEvent,
@@ -15,6 +16,7 @@ import {
   type RecordingPolicyRule,
 } from "../src/events-entry.js";
 import { runCompareCommand } from "../src/inspect-cli.js";
+import { runPolicyCommand } from "../src/policy-cli.js";
 import { compileRecordingPolicy } from "../src/recording-policy.js";
 import { createTestStream } from "../src/testing-stream.js";
 
@@ -86,13 +88,15 @@ test("execution thresholds require both limits to be exceeded and use millisecon
     [0, 20, "pass"],
     [0, 21, "regression"],
     [100, 10, "pass"],
+    [Number.MIN_VALUE, 25, "regression"],
   ] as const) {
     const report = await compareRecordings(
       input(recording([step("compile", "succeeded", metrics(baseline))])),
       input(recording([step("compile", "succeeded", metrics(candidate))])),
       { stepMetrics: true },
     );
-    deepStrictEqual(evaluateRecordingPolicy(report, rules), {
+    const decision = evaluateRecordingPolicy(report, rules);
+    deepStrictEqual(decision, {
       schema: "laqu.compare-decision",
       version: 1,
       status,
@@ -111,6 +115,24 @@ test("execution thresholds require both limits to be exceeded and use millisecon
               },
             ],
     });
+    const explanation = explainRecordingPolicy(report, rules);
+    const percent = baseline === 0 ? null : ((candidate - baseline) / baseline) * 100;
+    deepStrictEqual(explanation.decision, decision);
+    deepStrictEqual(explanation.checks, [
+      {
+        rule: 1,
+        workflowKey: "build",
+        stepId: "compile",
+        check: "execution-time",
+        status,
+        baseline,
+        candidate,
+        increaseMs: candidate - baseline,
+        increasePercent: percent !== null && Number.isFinite(percent) ? percent : null,
+        maxIncreaseMs: 20,
+        maxIncreasePercent: 25,
+      },
+    ]);
   }
 });
 
@@ -157,7 +179,7 @@ test("policy uses exact rules in preference to workflow rules and ignores unrela
 
 test("missing scope, unresolved scoped step and absent metrics take priority over a known regression", async () => {
   const baseline = recording([
-    step("compile"),
+    step("compile", "succeeded", metrics(5, 2)),
     step("test"),
     step("lint", "succeeded", metrics(0, 0)),
   ]);
@@ -166,13 +188,11 @@ test("missing scope, unresolved scoped step and absent metrics take priority ove
     step("lint", "succeeded", metrics(0, 0)),
   ]);
   const report = await compareRecordings(input(baseline), input(candidate), { stepMetrics: true });
-  const decision = evaluateRecordingPolicy(
-    report,
-    policy(
-      { workflowKey: "build", failOnNewFailure: true, maxAdditionalAttempts: 0 },
-      { workflowKey: "publish", stepId: "upload", failOnNewFailure: true },
-    ),
+  const rules = policy(
+    { workflowKey: "build", failOnNewFailure: true, maxAdditionalAttempts: 0 },
+    { workflowKey: "publish", stepId: "upload", failOnNewFailure: true },
   );
+  const decision = evaluateRecordingPolicy(report, rules);
   strictEqual(decision.status, "indeterminate");
   deepStrictEqual(decision.issues, [
     { rule: 1, workflowKey: "build", stepId: "compile", reason: "missing-metrics" },
@@ -187,6 +207,59 @@ test("missing scope, unresolved scoped step and absent metrics take priority ove
       check: "new-failure",
       baseline: "succeeded",
       candidate: "failed",
+    },
+  ]);
+  const explanation = explainRecordingPolicy(report, rules);
+  deepStrictEqual(explanation.decision, decision);
+  deepStrictEqual(explanation.checks, [
+    {
+      rule: 1,
+      workflowKey: "build",
+      stepId: "compile",
+      check: "new-failure",
+      status: "regression",
+      baseline: "succeeded",
+      candidate: "failed",
+    },
+    {
+      rule: 1,
+      workflowKey: "build",
+      stepId: "compile",
+      check: "additional-attempts",
+      status: "blocked",
+      baseline: 2,
+      candidate: null,
+      increase: null,
+      maxAdditionalAttempts: 0,
+    },
+    {
+      rule: 1,
+      workflowKey: "build",
+      stepId: "lint",
+      check: "new-failure",
+      status: "pass",
+      baseline: "succeeded",
+      candidate: "succeeded",
+    },
+    {
+      rule: 1,
+      workflowKey: "build",
+      stepId: "lint",
+      check: "additional-attempts",
+      status: "pass",
+      baseline: 0,
+      candidate: 0,
+      increase: 0,
+      maxAdditionalAttempts: 0,
+    },
+  ]);
+  deepStrictEqual(explanation.unresolvedSteps, [
+    {
+      rule: 1,
+      workflowKey: "build",
+      stepId: "test",
+      baseline: { state: "known", status: "succeeded" },
+      candidate: { state: "missing" },
     },
   ]);
   const noMetricsSection = await compareRecordings(input(baseline), input(candidate), {
@@ -220,6 +293,20 @@ test("policy shares global evidence requirements and can use independently retai
     const decision = evaluateRecordingPolicy(report, rules);
     strictEqual(decision.status, "indeterminate");
     deepStrictEqual(decision.issues, [{ reason }]);
+    const explanation = explainRecordingPolicy(report, rules);
+    deepStrictEqual(explanation.decision, decision);
+    deepStrictEqual(explanation.checks, []);
+    deepStrictEqual(explanation.unresolvedSteps, []);
+    deepStrictEqual(explanation.inputs, {
+      baseline: {
+        hasFinalSummary: true,
+        stepsTruncated: reason === "missing-step-comparison" ? null : reason === "truncated-steps",
+      },
+      candidate: {
+        hasFinalSummary: reason !== "missing-final-summary",
+        stepsTruncated: reason === "missing-step-comparison" ? null : reason === "truncated-steps",
+      },
+    });
   }
   const retained = await compareRecordings(input(baseline), input(candidate), {
     retainSteps: true,
@@ -288,10 +375,10 @@ test("policy CLI returns the same structured decision as the API and preserves r
     [recording([step(stepId, "succeeded", metrics(10, 2))]), 1],
     [recording([step(stepId)]), 2],
   ] as const) {
-    const expected = evaluateRecordingPolicy(
-      await compareRecordings(input(baseline), input(candidate), { stepMetrics: true }),
-      rules,
-    );
+    const report = await compareRecordings(input(baseline), input(candidate), {
+      stepMetrics: true,
+    });
+    const expected = evaluateRecordingPolicy(report, rules);
     const args = ["compare", baselinePath, "-", "--policy", policyPath];
     const structured = io(candidate);
     strictEqual(await runCompareCommand([...args, "--decision-json"], structured), code);
@@ -307,6 +394,12 @@ test("policy CLI returns the same structured decision as the API and preserves r
     );
     strictEqual(raw.stdout.text(), legacy.stdout.text());
     strictEqual(raw.stderr.text(), structured.stderr.text());
+    const explained = io(candidate);
+    strictEqual(await runCompareCommand([...args, "--explain-json"], explained), code);
+    strictEqual(explained.stderr.text(), structured.stderr.text());
+    strictEqual(explained.stdout.text().includes("::"), false);
+    strictEqual(explained.stdout.text().includes("\u001b"), false);
+    deepStrictEqual(JSON.parse(explained.stdout.text()), explainRecordingPolicy(report, rules));
     if (code === 2) match(raw.stderr.text(), /missing-metrics \(rule 1\)/u);
     else strictEqual(raw.stderr.text(), "");
   }
@@ -319,6 +412,8 @@ test("invalid policy CLI inputs fail before attempting to read recordings", asyn
   const args = ["compare", join(directory, "missing-baseline.ndjson"), "-"];
   for (const [options, diagnostic] of [
     [["--decision-json"], /requires --policy/u],
+    [["--explain-json"], /requires --policy/u],
+    [["--decision-json", "--explain-json", "--policy", path], /choose either/u],
     [["--policy"], /requires a local JSON file/u],
     [["--policy", "-"], /requires a local JSON file/u],
     [["--policy", path, "--fail-on-new-failure"], /cannot be combined/u],
@@ -341,5 +436,40 @@ test("invalid policy CLI inputs fail before attempting to read recordings", asyn
     strictEqual(target.stdout.text(), "");
     strictEqual(target.stderr.text().includes("secret parse input"), false);
     match(target.stderr.text(), diagnostic);
+    const preflight = io("");
+    strictEqual(await runPolicyCommand(["policy", "validate", path], preflight), 2);
+    strictEqual(preflight.stdout.text(), "");
+    strictEqual(preflight.stderr.text(), target.stderr.text());
   }
+});
+
+test("policy validate accepts an exact-limit UTF-8 policy with no recording input", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "laqu-policy-validation-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const path = join(directory, "policy with spaces.json");
+  const text = "\ufeff" + JSON.stringify(policy({ workflowKey: "빌드", maxAdditionalAttempts: 0 }));
+  await writeFile(path, text + " ".repeat(1_048_576 - Buffer.byteLength(text)));
+  const target = {
+    ...io(""),
+    stdin: new Readable({
+      read() {
+        throw new Error("validation attempted to read stdin");
+      },
+    }),
+  };
+  strictEqual(await runPolicyCommand(["policy", "validate", path], target), 0);
+  strictEqual(target.stdin.readableDidRead, false);
+  strictEqual(target.stderr.text(), "");
+  deepStrictEqual(JSON.parse(target.stdout.text()), {
+    schema: "laqu.policy-validation",
+    version: 1,
+    ruleCount: 1,
+    requiresMetrics: true,
+  });
+  const controller = new AbortController();
+  controller.abort();
+  const aborted = { ...io(""), signal: controller.signal };
+  strictEqual(await runPolicyCommand(["policy", "validate", path], aborted), 130);
+  strictEqual(aborted.stdout.text(), "");
+  strictEqual(aborted.stderr.text(), "");
 });

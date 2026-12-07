@@ -14,6 +14,8 @@ Notable user-facing changes to `@0disoft/laqu` are recorded here. The project fo
   independently of retained task rows.
 - `compare --policy FILE` and `evaluateRecordingPolicy()` apply workflow and step rules for new
   failures, additional attempts and execution time. `--decision-json` emits a versioned decision.
+- `policy validate FILE` checks a policy before any recordings are read. `compare --explain-json`
+  and `explainRecordingPolicy()` show the applied rules, check outcomes, thresholds and input evidence.
 
 ### Changed
 

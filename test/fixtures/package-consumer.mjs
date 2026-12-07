@@ -240,6 +240,7 @@ try {
     !viewerHelp.stdout.includes("Usage: laqu view") ||
     !viewerHelp.stdout.includes("--require-summary") ||
     !viewerHelp.stdout.includes("laqu compare") ||
+    !viewerHelp.stdout.includes("laqu policy validate FILE") ||
     viewerStdin.status !== 0 ||
     viewerStdin.stdout !== "" ||
     !viewerStdin.stderr.includes("Recorded summary") ||
@@ -444,6 +445,40 @@ try {
   assert.match(policyUnknown.stderr, /unresolved-step/u);
   assert.equal(JSON.parse(policyUnknown.stdout).status, "indeterminate");
 
+  const validation = spawnSync(process.execPath, [cli, "policy", "validate", policyFile], {
+    encoding: "utf8",
+  });
+  assert.equal(validation.status, 0, validation.stderr);
+  assert.equal(validation.stderr, "");
+  assert.deepEqual(JSON.parse(validation.stdout), {
+    schema: "laqu.policy-validation",
+    version: 1,
+    ruleCount: 1,
+    requiresMetrics: false,
+  });
+
+  const explained = spawnSync(
+    process.execPath,
+    [cli, "compare", "--policy", policyFile, "--explain-json", keyedFile, "-"],
+    {
+      encoding: "utf8",
+      input: regression,
+    },
+  );
+  assert.equal(explained.status, 1, explained.stderr);
+  assert.equal(explained.stderr, policyRegression.stderr);
+  const explanation = JSON.parse(explained.stdout);
+  assert.equal(explanation.schema, "laqu.compare-explanation");
+  assert.deepEqual(explanation.decision, JSON.parse(policyRegression.stdout));
+  assert.deepEqual(explanation.checks[0], {
+    ...key,
+    rule: 1,
+    check: "new-failure",
+    status: "regression",
+    baseline: "succeeded",
+    candidate: "failed",
+  });
+
   process.stdout.write(
     `${JSON.stringify({
       id: packageRecord.id,
@@ -456,6 +491,7 @@ try {
       inspectCli: true,
       compareCli: true,
       policyCli: true,
+      policyExplanationCli: true,
     })}\n`,
   );
 } finally {
