@@ -1,5 +1,10 @@
-import { createReadStream } from "node:fs";
-import { message, runRecordingCommand, writeJsonReport, type CliIO } from "./cli-io.js";
+import {
+  message,
+  readCliJsonFile,
+  runRecordingCommand,
+  writeJsonReport,
+  type CliIO,
+} from "./cli-io.js";
 import { compileRecordingPolicy, type CompiledPolicy } from "./recording-policy.js";
 
 export const policyUsage = "laqu policy validate FILE";
@@ -43,27 +48,10 @@ export function runPolicyCommand(args: readonly string[], io: CliIO): Promise<nu
 }
 
 export async function readPolicyFile(path: string, signal?: AbortSignal): Promise<CompiledPolicy> {
-  signal?.throwIfAborted();
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  try {
-    for await (const chunk of createReadStream(path, signal === undefined ? {} : { signal })) {
-      size += chunk.length;
-      if (size > maxPolicyBytes) throw new Error(`policy file exceeds ${maxPolicyBytes} bytes`);
-      chunks.push(chunk);
-    }
-  } catch (error) {
-    const detail = error instanceof Error ? error.message : "read failed";
-    throw new Error(`cannot read comparison policy: ${detail}`, { cause: error });
-  }
-  signal?.throwIfAborted();
-  let value: unknown;
-  try {
-    value = JSON.parse(
-      new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks, size)),
-    );
-  } catch (error) {
-    throw new Error("comparison policy must contain valid UTF-8 JSON", { cause: error });
-  }
+  const value = await readCliJsonFile(
+    path,
+    { label: "comparison policy", fileLabel: "policy file", maxBytes: maxPolicyBytes },
+    signal,
+  );
   return compileRecordingPolicy(value);
 }

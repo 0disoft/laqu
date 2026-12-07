@@ -1,6 +1,11 @@
 import type { LaquWorkflowStepIdentity } from "./events.js";
 import type { RecordingComparisonReport } from "./recording-inspection.js";
-import type { RecordingStepComparison } from "./workflow-comparison.js";
+import {
+  minTimingSamples,
+  type TimingBaselineEvaluation,
+  type TimingStepStats,
+} from "./timing-baseline.js";
+import { stepKey, type RecordingStepComparison } from "./workflow-comparison.js";
 
 export interface RecordingPolicyRule {
   readonly workflowKey: string;
@@ -105,8 +110,27 @@ export interface RecordingPolicyExplanation {
   readonly unresolvedSteps: readonly UnresolvedEvidence[];
 }
 
+type TimingIssue = RuleStep & {
+  readonly reason:
+    | "timing-baseline-profile-mismatch"
+    | "missing-timing-baseline-step"
+    | "insufficient-timing-samples";
+};
+
+type PolicyDecisionWithTiming = Omit<RecordingPolicyDecision, "issues"> & {
+  readonly issues: readonly (RecordingPolicyIssue | TimingIssue)[];
+};
+
+type CheckWithTiming = RecordingPolicyCheck & { readonly timingBaseline?: TimingStepStats | null };
+
+type PolicyExplanationWithTiming = Omit<RecordingPolicyExplanation, "checks" | "decision"> & {
+  readonly decision: PolicyDecisionWithTiming;
+  readonly checks: readonly CheckWithTiming[];
+  readonly timingBaseline?: Omit<TimingBaselineEvaluation, "byStep">;
+};
+
 interface ExplanationDetails {
-  readonly checks: RecordingPolicyCheck[];
+  readonly checks: CheckWithTiming[];
   readonly unresolvedSteps: UnresolvedEvidence[];
 }
 
@@ -139,6 +163,13 @@ export function policyIncludesStep(
   return ruleForStep(policy.workflows.get(workflowKey), stepId) !== undefined;
 }
 
+export function policyTimesStep(
+  policy: CompiledPolicy,
+  { workflowKey, stepId }: LaquWorkflowStepIdentity,
+): boolean {
+  return ruleForStep(policy.workflows.get(workflowKey), stepId)?.executionTime !== undefined;
+}
+
 /** Apply a policy to a comparison report without modifying it or reading recordings again. */
 export function evaluateRecordingPolicy(
   report: RecordingComparisonReport,
@@ -158,9 +189,19 @@ export function explainRecordingPolicy(
 export function explainCompiledRecordingPolicy(
   report: RecordingComparisonReport,
   policy: CompiledPolicy,
-): RecordingPolicyExplanation {
+): RecordingPolicyExplanation;
+export function explainCompiledRecordingPolicy(
+  report: RecordingComparisonReport,
+  policy: CompiledPolicy,
+  timing: TimingBaselineEvaluation | undefined,
+): PolicyExplanationWithTiming;
+export function explainCompiledRecordingPolicy(
+  report: RecordingComparisonReport,
+  policy: CompiledPolicy,
+  timing?: TimingBaselineEvaluation,
+): PolicyExplanationWithTiming {
   const details: ExplanationDetails = { checks: [], unresolvedSteps: [] };
-  const decision = evaluateCompiledRecordingPolicy(report, policy, details);
+  const decision = evaluateCompiledRecordingPolicy(report, policy, timing, details);
   return {
     schema: "laqu.compare-explanation",
     version: 1,
@@ -175,6 +216,15 @@ export function explainCompiledRecordingPolicy(
         stepsTruncated: report.steps?.candidateTruncated ?? null,
       },
     },
+    ...(timing === undefined
+      ? {}
+      : {
+          timingBaseline: {
+            profile: timing.profile,
+            candidateProfile: timing.candidateProfile,
+            recordingCount: timing.recordingCount,
+          },
+        }),
     ...details,
   };
 }
@@ -200,10 +250,21 @@ export function isNewStepFailure(step: MatchedStep): boolean {
 export function evaluateCompiledRecordingPolicy(
   report: RecordingComparisonReport,
   policy: CompiledPolicy,
+): RecordingPolicyDecision;
+export function evaluateCompiledRecordingPolicy(
+  report: RecordingComparisonReport,
+  policy: CompiledPolicy,
+  timing: TimingBaselineEvaluation | undefined,
   details?: ExplanationDetails,
-): RecordingPolicyDecision {
+): PolicyDecisionWithTiming;
+export function evaluateCompiledRecordingPolicy(
+  report: RecordingComparisonReport,
+  policy: CompiledPolicy,
+  timing?: TimingBaselineEvaluation,
+  details?: ExplanationDetails,
+): PolicyDecisionWithTiming {
   const evidence = recordingComparisonEvidence(report);
-  const issues: RecordingPolicyIssue[] = [];
+  const issues: (RecordingPolicyIssue | TimingIssue)[] = [];
   const violations: RecordingPolicyViolation[] = [];
   if ("reason" in evidence) issues.push(evidence);
   else {
@@ -220,7 +281,8 @@ export function evaluateCompiledRecordingPolicy(
 
     for (const step of matched) {
       const rule = ruleFor(step);
-      if (rule !== undefined) checkMatchedStep(step, rule, issues, violations, details?.checks);
+      if (rule !== undefined)
+        checkMatchedStep(step, rule, issues, violations, timing, details?.checks);
     }
     for (const step of unresolved) {
       const rule = ruleFor(step);
@@ -256,9 +318,10 @@ export function evaluateCompiledRecordingPolicy(
 function checkMatchedStep(
   step: MatchedStep,
   rule: CompiledRule,
-  issues: RecordingPolicyIssue[],
+  issues: (RecordingPolicyIssue | TimingIssue)[],
   violations: RecordingPolicyViolation[],
-  checks?: RecordingPolicyCheck[],
+  timing: TimingBaselineEvaluation | undefined,
+  checks?: CheckWithTiming[],
 ): void {
   const scope = { rule: rule.number, workflowKey: step.workflowKey, stepId: step.stepId };
   if (rule.failOnNewFailure) {
@@ -284,10 +347,11 @@ function checkMatchedStep(
   const baseline = step.metrics?.baseline ?? null;
   const candidate = step.metrics?.candidate ?? null;
   const measured = baseline !== null && candidate !== null;
-  if (!measured) {
+  if (
+    candidate === null ||
+    (baseline === null && (maxAdditionalAttempts !== undefined || timing === undefined))
+  )
     issues.push({ ...scope, reason: "missing-metrics" });
-    if (checks === undefined) return;
-  }
 
   if (maxAdditionalAttempts !== undefined) {
     const increase = measured ? candidate.attempts - baseline.attempts : null;
@@ -310,33 +374,49 @@ function checkMatchedStep(
     });
   }
   if (executionTime !== undefined) {
-    const increaseMs = measured ? candidate.executionMs - baseline.executionMs : null;
+    let referenceMs = baseline?.executionMs ?? null;
+    let stats: TimingStepStats | undefined;
+    if (timing !== undefined) {
+      stats = timing.byStep.get(stepKey(step));
+      referenceMs = null;
+      if (timing.profile !== timing.candidateProfile)
+        issues.push({ ...scope, reason: "timing-baseline-profile-mismatch" });
+      else if (stats === undefined)
+        issues.push({ ...scope, reason: "missing-timing-baseline-step" });
+      else if (stats.sampleCount < minTimingSamples)
+        issues.push({ ...scope, reason: "insufficient-timing-samples" });
+      else referenceMs = stats.medianExecutionMs;
+    }
+    const candidateMs = candidate?.executionMs ?? null;
+    const increaseMs =
+      referenceMs !== null && candidateMs !== null ? candidateMs - referenceMs : null;
     const relativeIncrease =
-      increaseMs !== null && baseline !== null && baseline.executionMs !== 0
-        ? increaseMs / baseline.executionMs
+      increaseMs !== null && referenceMs !== null && referenceMs !== 0
+        ? increaseMs / referenceMs
         : null;
     const regression =
       increaseMs !== null &&
       increaseMs > executionTime.maxIncreaseMs &&
       (relativeIncrease === null || relativeIncrease > executionTime.maxIncreasePercent / 100);
-    if (measured && regression)
+    if (referenceMs !== null && candidateMs !== null && regression)
       violations.push({
         ...scope,
         check: "execution-time",
-        baseline: baseline.executionMs,
-        candidate: candidate.executionMs,
+        baseline: referenceMs,
+        candidate: candidateMs,
       });
     if (checks !== undefined) {
       const percent = relativeIncrease === null ? null : relativeIncrease * 100;
       checks.push({
         ...scope,
         check: "execution-time",
-        status: regression ? "regression" : measured ? "pass" : "blocked",
-        baseline: baseline?.executionMs ?? null,
-        candidate: candidate?.executionMs ?? null,
+        status: regression ? "regression" : increaseMs !== null ? "pass" : "blocked",
+        baseline: referenceMs,
+        candidate: candidateMs,
         increaseMs,
         increasePercent: percent !== null && Number.isFinite(percent) ? percent : null,
         ...executionTime,
+        ...(timing === undefined ? {} : { timingBaseline: stats ?? null }),
       });
     }
   }

@@ -59,6 +59,9 @@ export interface WorkflowStepScope {
   readonly maxIdentityBytes: number;
 }
 
+export const defaultStepRetention = { maxTasks: 10_000, maxBytes: 4_194_304 };
+export const defaultStepIdentityLimits = { maxIdentities: 100_000, maxIdentityBytes: 16_777_216 };
+
 export class WorkflowStepEvidence {
   readonly #tasks = new Map<string, ObservedStep | undefined>();
   readonly #steps = new Map<string, ObservedStep>();
@@ -145,7 +148,7 @@ export function collectWorkflowSteps(recording: RecordingState): WorkflowSteps {
   };
 }
 
-function stepKey(identity: LaquWorkflowStepIdentity): string {
+export function stepKey(identity: LaquWorkflowStepIdentity): string {
   return JSON.stringify([identity.workflowKey, identity.stepId]);
 }
 

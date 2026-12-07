@@ -3,6 +3,13 @@
 - Status: Active
 - Owner: Maintainers
 
+## Upgrading to 2.18.0
+
+Create a timing reference from repeated runs with `laqu baseline create --profile NAME`, then
+pass `--timing-baseline FILE --profile NAME` to a policy comparison. The reference affects
+execution-time rules. The two input recordings continue to supply the other checks and the raw
+comparison report. Existing callers can keep their current commands and imports.
+
 ## Upgrading to 2.17.0
 
 For CI policies that check a subset of steps, add `--scoped-evidence` to `compare --policy FILE`

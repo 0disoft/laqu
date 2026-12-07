@@ -1,16 +1,15 @@
+import { readTimingBaseline } from "./baseline-cli.js";
 import {
   message,
   parseCliLimit,
-  recordingErrorMessage,
   recordingLimitUsage,
   runRecordingCommand,
-  withRecordingInput,
   writeJsonReport,
   type CliIO,
 } from "./cli-io.js";
 import { readPolicyFile } from "./policy-cli.js";
+import { inspectInput } from "./recording-input-cli.js";
 import {
-  analyzeRecording,
   compareRecordingInputs,
   evaluateRecordingComparison,
   type RecordingComparisonOptions,
@@ -21,11 +20,16 @@ import {
   explainCompiledRecordingPolicy,
   policyIncludesStep,
 } from "./recording-policy.js";
-import type { RecordingStepRetentionOptions, WorkflowStepScope } from "./workflow-comparison.js";
+import { timingProfile } from "./timing-baseline.js";
+import {
+  defaultStepIdentityLimits,
+  type RecordingStepRetentionOptions,
+  type WorkflowStepScope,
+} from "./workflow-comparison.js";
 
 const reportFlags = `[--json] ${recordingLimitUsage}`;
 export const inspectUsage = `laqu inspect [file|-] ${reportFlags} [--require-summary]`;
-export const compareUsage = `laqu compare <baseline|-> <candidate|-> ${reportFlags} [--by-step] [--step-metrics] [--fail-on-new-failure | --policy FILE [--decision-json | --explain-json]] [--retain-steps] [--max-step-tasks N] [--max-step-bytes N] [--scoped-evidence [--max-step-identities N] [--max-step-identity-bytes N]]`;
+export const compareUsage = `laqu compare <baseline|-> <candidate|-> ${reportFlags} [--by-step] [--step-metrics] [--fail-on-new-failure | --policy FILE [--decision-json | --explain-json] [--timing-baseline FILE --profile NAME]] [--retain-steps] [--max-step-tasks N] [--max-step-bytes N] [--scoped-evidence [--max-step-identities N] [--max-step-identity-bytes N]]`;
 
 export function runInspectCommand(args: readonly string[], io: CliIO): Promise<number> {
   return runReportCommand("inspect", args, io);
@@ -51,6 +55,8 @@ function runReportCommand(
     let failOnNewFailure = false;
     let policyPath: string | undefined;
     let policyOutput: "--decision-json" | "--explain-json" | undefined;
+    let timingPath: string | undefined;
+    let profile: string | undefined;
     let scopedEvidence = false;
     let maxIdentities: number | undefined;
     let maxIdentityBytes: number | undefined;
@@ -68,7 +74,7 @@ function runReportCommand(
             await message(
               io.stdout,
               compare
-                ? `Usage: ${compareUsage}\n\nCompare two schema-v1 NDJSON recordings and write a JSON report to stdout.\n--step-metrics includes metrics for matched steps and implies --by-step.\n--fail-on-new-failure implies --by-step. Exits 1 for a new step failure or 2 if the check is indeterminate.\n--retain-steps keeps step evidence independently of task rows. The step limits enable it and apply per input.\n--policy applies a JSON step policy and exits 0 on pass, 1 on regression, or 2 if indeterminate or invalid.\n--decision-json requires --policy and writes the structured policy decision to stdout.\n--explain-json requires --policy and includes check values, thresholds, and per-input evidence.\n--scoped-evidence retains only policy-selected step evidence and requires --policy with --decision-json or --explain-json. The identity limits independently bound all task IDs per input.`
+                ? `Usage: ${compareUsage}\n\nCompare two schema-v1 NDJSON recordings and write a JSON report to stdout.\n--step-metrics includes metrics for matched steps and implies --by-step.\n--fail-on-new-failure implies --by-step. Exits 1 for a new step failure or 2 if the check is indeterminate.\n--retain-steps keeps step evidence independently of task rows. The step limits enable it and apply per input.\n--policy applies a JSON step policy and exits 0 on pass, 1 on regression, or 2 if indeterminate or invalid.\n--decision-json requires --policy and writes the structured policy decision to stdout.\n--explain-json requires --policy and includes check values, thresholds, and per-input evidence.\n--scoped-evidence retains only policy-selected step evidence and requires --policy with --decision-json or --explain-json. The identity limits independently bound all task IDs per input.\n--timing-baseline requires a timing policy and --profile. It uses repeated runs as the reference for execution-time checks.`
                 : `Usage: ${inspectUsage}\n\nRead one schema-v1 NDJSON recording and write a JSON report to stdout.`,
             );
             return;
@@ -125,6 +131,24 @@ function runReportCommand(
             policyPath = value;
             continue;
           }
+          case "--timing-baseline": {
+            if (!compare) throw new Error(`unknown option ${arg}`);
+            if (timingPath !== undefined) throw new Error("--timing-baseline accepts one file");
+            const value = args[++index];
+            if (value === undefined || value === "" || value.startsWith("-"))
+              throw new Error("--timing-baseline requires a local JSON file path");
+            timingPath = value;
+            continue;
+          }
+          case "--profile": {
+            if (!compare) throw new Error(`unknown option ${arg}`);
+            if (profile !== undefined) throw new Error("--profile accepts one profile name");
+            const value = args[++index];
+            if (value === undefined || value.startsWith("-"))
+              throw new Error("--profile requires a profile name");
+            profile = timingProfile(value);
+            continue;
+          }
           case "--decision-json":
           case "--explain-json":
             if (!compare) throw new Error(`unknown option ${arg}`);
@@ -164,14 +188,24 @@ function runReportCommand(
       throw new Error("--scoped-evidence requires --policy with --decision-json or --explain-json");
     if (!scopedEvidence && (maxIdentities !== undefined || maxIdentityBytes !== undefined))
       throw new Error("step identity limits require --scoped-evidence");
+    if (timingPath !== undefined && (policyPath === undefined || profile === undefined))
+      throw new Error("--timing-baseline requires --policy and --profile");
+    if (profile !== undefined && timingPath === undefined)
+      throw new Error("--profile requires --timing-baseline");
     const policy =
       policyPath === undefined ? undefined : await readPolicyFile(policyPath, io.signal);
+    if (timingPath !== undefined && !policy?.rules.some((rule) => rule.executionTime !== undefined))
+      throw new Error("--timing-baseline requires at least one execution-time rule");
+    const timing =
+      timingPath === undefined || profile === undefined
+        ? undefined
+        : await readTimingBaseline(timingPath, profile, io.signal);
     const stepScope: WorkflowStepScope | undefined =
       scopedEvidence && policy !== undefined
         ? {
             includes: (identity) => policyIncludesStep(policy, identity),
-            maxIdentities: maxIdentities ?? 100_000,
-            maxIdentityBytes: maxIdentityBytes ?? 16_777_216,
+            maxIdentities: maxIdentities ?? defaultStepIdentityLimits.maxIdentities,
+            maxIdentityBytes: maxIdentityBytes ?? defaultStepIdentityLimits.maxIdentityBytes,
           }
         : undefined;
     const report = compare
@@ -193,12 +227,12 @@ function runReportCommand(
       throw new Error("recording is missing a final summary");
     const explanation =
       policyOutput === "--explain-json" && policy !== undefined && report.schema === "laqu.compare"
-        ? explainCompiledRecordingPolicy(report, policy)
+        ? explainCompiledRecordingPolicy(report, policy, timing)
         : undefined;
     const policyDecision =
       explanation?.decision ??
       (policy !== undefined && report.schema === "laqu.compare"
-        ? evaluateCompiledRecordingPolicy(report, policy)
+        ? evaluateCompiledRecordingPolicy(report, policy, timing)
         : undefined);
     const output =
       explanation ??
@@ -230,34 +264,6 @@ function runReportCommand(
   });
 }
 
-async function inspectInput(
-  path: string | undefined,
-  io: CliIO,
-  options: RecordingInspectionOptions,
-  side?: "baseline" | "candidate",
-  byStep = false,
-  stepRetention?: Required<RecordingStepRetentionOptions>,
-  stepScope?: WorkflowStepScope,
-) {
-  io.signal?.throwIfAborted();
-  try {
-    return await withRecordingInput(path, io, async (input) => {
-      const onAbort = () => input.destroy();
-      io.signal?.addEventListener("abort", onAbort, { once: true });
-      try {
-        return await analyzeRecording(input, options, byStep, stepRetention, stepScope);
-      } finally {
-        io.signal?.removeEventListener("abort", onAbort);
-      }
-    });
-  } catch (error) {
-    if (!(error instanceof Error)) throw error;
-    const description = recordingErrorMessage(error, true);
-    if (side === undefined && description === error.message) throw error;
-    throw new Error(side === undefined ? description : `${side}: ${description}`, { cause: error });
-  }
-}
-
 async function comparePaths(
   baselinePath: string,
   candidatePath: string,
@@ -273,10 +279,8 @@ async function comparePaths(
         side === "baseline" ? baselinePath : candidatePath,
         io,
         options,
+        { byStep, stepRetention, stepScope },
         side,
-        byStep,
-        stepRetention,
-        stepScope,
       ),
     options,
   );

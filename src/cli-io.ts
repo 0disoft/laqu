@@ -87,6 +87,34 @@ export function parseCliLimit(flag: string, value: string | undefined): number {
   return limit;
 }
 
+export async function readCliJsonFile(
+  path: string,
+  { label, fileLabel, maxBytes }: { label: string; fileLabel: string; maxBytes: number },
+  signal?: AbortSignal,
+): Promise<unknown> {
+  signal?.throwIfAborted();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  try {
+    for await (const chunk of createReadStream(path, signal === undefined ? {} : { signal })) {
+      size += chunk.length;
+      if (size > maxBytes) throw new Error(`${fileLabel} exceeds ${maxBytes} bytes`);
+      chunks.push(chunk);
+    }
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : "read failed";
+    throw new Error(`cannot read ${label}: ${detail}`, { cause: error });
+  }
+  signal?.throwIfAborted();
+  try {
+    return JSON.parse(
+      new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks, size)),
+    );
+  } catch (error) {
+    throw new Error(`${label} must contain valid UTF-8 JSON`, { cause: error });
+  }
+}
+
 export async function message(target: StreamTarget, text: string): Promise<void> {
   await writeLines(
     target,

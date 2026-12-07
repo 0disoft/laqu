@@ -18,6 +18,8 @@ Notable user-facing changes to `@0disoft/laqu` are recorded here. The project fo
   and `explainRecordingPolicy()` show the applied rules, check outcomes, thresholds and input evidence.
 - `compare --scoped-evidence` optionally retains only policy-selected step evidence with a separate
   bounded task ID history for detecting reuse.
+- `baseline create` builds reusable timing reference artifacts from repeated NDJSON recordings.
+  Policy comparisons can use the per-step median with `--timing-baseline FILE --profile NAME`.
 
 ### Changed
 

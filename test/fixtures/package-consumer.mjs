@@ -488,6 +488,67 @@ try {
     candidate: "failed",
   });
 
+  const timingInputs = Array.from({ length: 5 }, (_, i) => {
+    const file = join(consumerDirectory, `measured-${i}.ndjson`);
+    const measured = readFileSync(keyedFile, "utf8")
+      .trimEnd()
+      .split("\n")
+      .map((line) => {
+        const event = JSON.parse(line);
+        if (
+          event.type === "task" &&
+          event.task.id === sampleTask &&
+          event.task.status === "succeeded"
+        )
+          event.task.workflowStepMetrics = { attempts: 1, executionMs: i + 1, retryWaitMs: 0 };
+        return JSON.stringify(event);
+      })
+      .join("\n");
+    writeFileSync(file, measured);
+    return file;
+  });
+  const created = spawnSync(
+    process.execPath,
+    [cli, "baseline", "create", "--profile", "installed", ...timingInputs],
+    { encoding: "utf8" },
+  );
+  assert.equal(created.status, 0, created.stderr);
+  const timingFile = join(consumerDirectory, "timing.json");
+  writeFileSync(timingFile, created.stdout);
+  assert.deepEqual(JSON.parse(created.stdout).steps, [
+    { ...key, sampleCount: 5, medianExecutionMs: 3, madExecutionMs: 1 },
+  ]);
+  const timingPolicy = join(consumerDirectory, "timing-policy.json");
+  writeFileSync(
+    timingPolicy,
+    JSON.stringify({
+      version: 1,
+      rules: [{ ...key, executionTime: { maxIncreaseMs: 4, maxIncreasePercent: 20 } }],
+    }),
+  );
+  const timingComparison = spawnSync(
+    process.execPath,
+    [
+      cli,
+      "compare",
+      keyedFile,
+      "-",
+      "--policy",
+      timingPolicy,
+      "--explain-json",
+      "--timing-baseline",
+      timingFile,
+      "--profile",
+      "installed",
+    ],
+    { encoding: "utf8", input: measuredRegression },
+  );
+  assert.equal(timingComparison.status, 1, timingComparison.stderr);
+  const timedExplanation = JSON.parse(timingComparison.stdout);
+  assert.equal(timedExplanation.checks[0].baseline, 3);
+  assert.equal(timedExplanation.checks[0].candidate, 12.5);
+  assert.equal(timedExplanation.timingBaseline.recordingCount, 5);
+
   process.stdout.write(
     `${JSON.stringify({
       id: packageRecord.id,
@@ -502,6 +563,7 @@ try {
       policyCli: true,
       policyExplanationCli: true,
       scopedPolicyCli: true,
+      timingBaselineCli: true,
     })}\n`,
   );
 } finally {

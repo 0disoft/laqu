@@ -1,4 +1,5 @@
 import { readEventRecords } from "./event-decoder.js";
+import type { LaquEvent } from "./events.js";
 import { isNewStepFailure, recordingComparisonEvidence } from "./recording-policy.js";
 import {
   defaultMaxRecordingTasks,
@@ -9,6 +10,7 @@ import {
 import {
   collectWorkflowSteps,
   compareWorkflowSteps,
+  defaultStepRetention,
   WorkflowStepEvidence,
   type RecordingStepComparison,
   type RecordingStepRetentionOptions,
@@ -94,12 +96,10 @@ export async function compareRecordings(
   return compareRecordingInputs(
     async (side, compareSteps, stepRetention) => {
       try {
-        return await analyzeRecording(
-          side === "baseline" ? baseline : candidate,
-          options,
-          compareSteps,
+        return await analyzeRecording(side === "baseline" ? baseline : candidate, options, {
+          byStep: compareSteps,
           stepRetention,
-        );
+        });
       } catch (error) {
         options.signal?.throwIfAborted();
         const description = error instanceof Error ? error.message : "recording input failed";
@@ -110,21 +110,26 @@ export async function compareRecordings(
   );
 }
 
-interface RecordingAnalysis {
+export interface RecordingAnalysis {
   readonly report: RecordingInspectionReport;
   readonly steps: WorkflowSteps | undefined;
+}
+
+export interface RecordingAnalysisOptions {
+  readonly byStep?: boolean;
+  readonly stepRetention?: Required<RecordingStepRetentionOptions> | undefined;
+  readonly stepScope?: WorkflowStepScope | undefined;
+  readonly onEvent?: (event: LaquEvent) => void;
 }
 
 export async function analyzeRecording(
   source: AsyncIterable<Uint8Array | string>,
   options: RecordingInspectionOptions = {},
-  byStep = false,
-  stepRetention?: Required<RecordingStepRetentionOptions>,
-  stepScope?: WorkflowStepScope,
+  { byStep = false, stepRetention, stepScope, onEvent }: RecordingAnalysisOptions = {},
 ): Promise<RecordingAnalysis> {
   const evidence =
     stepRetention === undefined ? undefined : new WorkflowStepEvidence(stepRetention, stepScope);
-  const state = await readRecordingState(source, options, evidence);
+  const state = await readRecordingState(source, options, evidence, onEvent);
   const steps = evidence?.result(state.hasFinalSummary);
   return {
     report: state.inspect(),
@@ -157,7 +162,8 @@ function normalizeStepRetention(
   if (value === false) return undefined;
   if (value !== true && (value === null || typeof value !== "object" || Array.isArray(value)))
     throw new TypeError("retainSteps must be a boolean or an object");
-  const { maxTasks = 10_000, maxBytes = 4_194_304 } = value === true ? {} : value;
+  const { maxTasks = defaultStepRetention.maxTasks, maxBytes = defaultStepRetention.maxBytes } =
+    value === true ? {} : value;
   if (!Number.isSafeInteger(maxTasks) || maxTasks < 1)
     throw new RangeError("retainSteps.maxTasks must be a positive safe integer");
   if (!Number.isSafeInteger(maxBytes) || maxBytes < 1)
@@ -203,6 +209,7 @@ async function readRecordingState(
   source: AsyncIterable<Uint8Array | string>,
   options: RecordingInspectionOptions,
   evidence?: WorkflowStepEvidence,
+  onEvent?: (event: LaquEvent) => void,
 ): Promise<RecordingState> {
   if (options === null || typeof options !== "object" || Array.isArray(options))
     throw new TypeError("recording inspection options must be an object");
@@ -228,6 +235,7 @@ async function readRecordingState(
       const wasRetained = task !== undefined && state.hasTask(task.id);
       state.applyRecord(record);
       if (task !== undefined) evidence?.observe(task, wasRetained);
+      onEvent?.(record.event);
     }
   } catch (error) {
     signal?.throwIfAborted();

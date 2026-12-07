@@ -399,6 +399,35 @@ produces `truncated-steps`. Ambiguous, missing, or incomplete selected evidence 
 indeterminate under the same decision schema. Every input event still goes through normal
 recording validation.
 
+### Timing baseline CLI
+
+`laqu baseline create --profile NAME [--policy FILE] <recording|->...` reads up to 100 recordings,
+with one optional stdin input, and writes one `laqu.timing-baseline` v1 object to stdout. It accepts
+the usual recording line, task and retained-byte limits. An input with no final summary or
+truncated step evidence fails the command with exit `2`. The profile is an exact, user-supplied
+label of up to 256 UTF-8 bytes.
+
+The artifact contains `profile`, `recordingCount`, `duplicatesIgnored` and `steps`. Duplicate
+schema-v1 event sequences count once after decoding. Each step entry contains `workflowKey`,
+`stepId`, `sampleCount`, `medianExecutionMs` and `madExecutionMs` (the median absolute deviation
+from the median). Only unambiguous succeeded steps with at least one recorded attempt
+contribute time samples. A creation policy applies the same exact-step precedence as comparison.
+
+`compare --policy FILE --timing-baseline TIMING.json --profile NAME` uses the artifact's median
+for execution-time rules on matched steps. The artifact file is limited to 16 MiB. Both
+positional recordings still need complete, unambiguous evidence for the comparison. Their
+recorded statuses and attempt counts remain the source for the other policy checks. The raw
+`laqu.compare` report continues to describe the two recordings. `--explain-json` adds
+`timingBaseline` with the artifact and candidate profile names and recording count. Each
+execution-time check adds `timingBaseline` with the step statistics or `null` if absent.
+
+A profile mismatch (`timing-baseline-profile-mismatch`), missing step
+(`missing-timing-baseline-step`), or fewer than five samples (`insufficient-timing-samples`)
+blocks the timing check and produces an indeterminate comparison (exit `2`). Invalid timing
+files exit `2` before reading the positional recordings and leave stdout empty. The profile
+is asserted by the caller. The deviation is diagnostic and the rule thresholds determine
+the verdict.
+
 ### Policy validation CLI
 
 `laqu policy validate FILE` uses the comparison policy's UTF-8 loader, 1 MiB limit and rule

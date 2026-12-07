@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { runBaselineCommand } from "./baseline-cli.js";
 import { runCompareCommand, runInspectCommand } from "./inspect-cli.js";
 import { runPolicyCommand } from "./policy-cli.js";
 import { runViewCommand } from "./view-cli.js";
@@ -27,6 +28,9 @@ try {
       break;
     case "policy":
       run = runPolicyCommand;
+      break;
+    case "baseline":
+      run = runBaselineCommand;
       break;
   }
   const code = await run(args, {

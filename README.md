@@ -848,6 +848,31 @@ or `explainRecordingPolicy()` from `@0disoft/laqu/events`.
 report containing the rule count and whether the policy needs recorded metrics. Invalid policies
 exit `2` with a diagnostic on stderr.
 
+### Reuse timing measurements from repeated runs
+
+Record at least five runs with `recordStepMetrics: true` under the same environment and workload.
+Choose a profile name that describes those conditions and pass the same name when comparing a
+candidate captured under those conditions.
+
+```sh
+laqu baseline create --profile linux-x64/node22 --policy laqu-policy.json \
+  run-1.ndjson run-2.ndjson run-3.ndjson run-4.ndjson run-5.ndjson > timing.json
+laqu compare baseline.ndjson candidate.ndjson --policy laqu-policy.json \
+  --timing-baseline timing.json --profile linux-x64/node22 --explain-json
+```
+
+The timing artifact stores the sample count, median execution time, and median absolute
+deviation per workflow step. Each complete recording contributes at most one measurement per
+unambiguous, successfully executed step. Copies of the same decoded event sequence count once.
+`--policy` is optional when creating the artifact. It restricts collection to steps covered by
+execution-time rules, including rule overrides.
+
+Comparison still matches steps across both positional recordings. Execution-time rules use the
+artifact's median, with the existing millisecond and percentage thresholds. New-failure and
+additional-attempt checks use the positional baseline. The comparison is indeterminate when
+a matched timing step has fewer than five samples, is absent from the artifact, or the profile
+names differ. Use `--explain-json` to see which measurements and profiles informed the decision.
+
 ## Decode Event Streams in JavaScript or TypeScript
 
 ```ts

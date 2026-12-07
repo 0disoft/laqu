@@ -1,4 +1,5 @@
 import type { Readable } from "node:stream";
+import { baselineUsage } from "./baseline-cli.js";
 import {
   message,
   parseCliLimit,
@@ -18,7 +19,7 @@ import { readViewEventRecords } from "./view-parse.js";
 import { defaultMaxRecordingTasks, defaultMaxRetainedBytes } from "./recording-state.js";
 import { ViewState } from "./view-state.js";
 
-const usage = `Usage: laqu view [file|-] [--plain] [--max-rows N] ${recordingLimitUsage} [--require-summary]\n       ${inspectUsage}\n       ${compareUsage}\n       ${policyUsage}\n       laqu --help\n\nRead schema-v1 NDJSON from a file or stdin. View status stays on stderr.\nUse --require-summary with view or inspect to fail if the recording ends without a final summary.\nExit 0: valid input read (including recorded task failures). Exit 2: argument/input/output error.\n`;
+const usage = `Usage: laqu view [file|-] [--plain] [--max-rows N] ${recordingLimitUsage} [--require-summary]\n       ${inspectUsage}\n       ${compareUsage}\n       ${policyUsage}\n       ${baselineUsage}\n       laqu --help\n\nRead schema-v1 NDJSON from a file or stdin. View status stays on stderr.\nUse --require-summary with view or inspect to fail if the recording ends without a final summary.\nExit 0: valid input read (including recorded task failures). Exit 2: argument/input/output error.\n`;
 
 export function runViewCommand(args: readonly string[], io: CliIO): Promise<number> {
   return runRecordingCommand(io, "viewer failed", async () => {
