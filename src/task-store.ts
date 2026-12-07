@@ -34,6 +34,7 @@ export interface TaskSnapshot {
   readonly weight: number;
   readonly depth: number;
   readonly children: readonly TaskSnapshot[];
+  readonly startedAt?: number;
   readonly updatedAt: number;
 }
 
@@ -89,6 +90,7 @@ interface TaskNode {
   weight: number;
   depth: number;
   children: Set<string>;
+  readonly startedAt: number;
   updatedAt: number;
   snapshottedTerminal: boolean;
   pruneCandidateQueued: boolean;
@@ -191,6 +193,7 @@ export class TaskStore {
       weight,
       depth: parent === undefined ? 0 : parent.depth + 1,
       children: new Set(),
+      startedAt: now,
       updatedAt: now,
       snapshottedTerminal: false,
       pruneCandidateQueued: false,
@@ -417,6 +420,7 @@ export class TaskStore {
         weight: node.weight,
         depth: item.depth,
         children,
+        startedAt: node.startedAt,
         updatedAt: node.updatedAt,
       });
     }

@@ -62,7 +62,7 @@ export class GitHubActionsRenderer implements Renderer {
       this.#rows.delete(task.id);
       this.#rows.set(task.id, {
         task: { ...task, children: [] },
-        startedAt: previous?.startedAt ?? createdAt,
+        startedAt: task.startedAt ?? previous?.startedAt ?? createdAt,
       });
       if (this.#rows.size > 200) this.#rows.delete(this.#rows.keys().next().value!);
       if (task.status === "failed") {

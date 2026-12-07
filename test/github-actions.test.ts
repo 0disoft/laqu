@@ -9,6 +9,8 @@ import {
   type RuntimeOptions,
   type TaskOptions,
 } from "../src/index.js";
+import { createRuntime } from "../src/runtime.js";
+import { createTestClock } from "../src/testing-entry.js";
 
 function streams() {
   const status: string[] = [];
@@ -163,6 +165,32 @@ test("GitHub summary bounds retained rows while reporting full lifetime counts",
     const summary = await readFile(path, "utf8");
     ok(summary.includes("Total: 210"));
     ok(summary.includes("latest 200 observed tasks of 210"));
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("GitHub summary preserves elapsed time when an active row leaves the recent set", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "laqu-summary-timing-"));
+  try {
+    const path = join(directory, "summary.md");
+    const clock = createTestClock(10_000);
+    const runtime = createRuntime(
+      { ...streams(), env: {}, githubActions: { summary: path } },
+      clock,
+    );
+    const long = runtime.createTask("Long-running");
+    await runtime.flush();
+
+    for (let index = 0; index < 205; index++) runtime.createTask(`brief-${index}`).succeed();
+    await runtime.flush();
+    clock.advance(3_000);
+    long.succeed();
+    await runtime.close();
+
+    const summary = await readFile(path, "utf8");
+    const row = summary.split("\n").find((line) => line.startsWith("| Long-running |"));
+    strictEqual(row, "| Long-running | succeeded | 3s |  |");
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
