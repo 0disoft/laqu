@@ -214,6 +214,40 @@ test("a status output failure stops a child that is waiting after one log line",
   ok(process.exitCode !== null || process.signalCode !== null);
 });
 
+test("a child output pipe error preserves the cause and releases the process", async () => {
+  const f = fixture();
+  const subprocess = child("process.stdin.resume();");
+  const { stdout, stderr } = subprocess;
+  ok(stdout && stderr);
+  const cause = new Error("child stdout unavailable");
+  let closed = false;
+  subprocess.once("close", () => {
+    closed = true;
+  });
+  const failOutput = once(subprocess, "spawn").then(() => {
+    stdout.destroy(cause);
+  });
+  try {
+    await Promise.all([
+      failOutput,
+      rejects(
+        f.runtime.trackProcess(subprocess, {
+          stdout: "capture",
+          stderr: "capture",
+          signal: AbortSignal.timeout(5_000),
+        }),
+        (error) => error === cause,
+      ),
+    ]);
+    strictEqual(closed, true);
+    strictEqual(stdout.destroyed, true);
+    strictEqual(stderr.destroyed, true);
+  } finally {
+    if (subprocess.exitCode === null && subprocess.signalCode === null) subprocess.kill();
+    await f.close();
+  }
+});
+
 test("capture limits bound memory and terminate output-producing children", async () => {
   const f = fixture();
   const process = child("process.stdout.write(Buffer.alloc(10000)); setInterval(()=>{},1000);");
