@@ -118,7 +118,13 @@ export async function trackChildProcess(
               : newline;
         while (lineEnd - start > maxLineLength) {
           // Wait for the next chunk to distinguish a CRLF from a literal CR.
-          if (newline < 0 && lineEnd - start === maxLineLength + 1 && pending.endsWith("\r")) break;
+          if (
+            !final &&
+            newline < 0 &&
+            lineEnd - start === maxLineLength + 1 &&
+            pending.endsWith("\r")
+          )
+            break;
           // Keep surrogate pairs together when fragmenting long UTF-8 log lines.
           const boundary = start + maxLineLength;
           const end = /[\uD800-\uDBFF]/u.test(pending[boundary - 1]!) ? boundary - 1 : boundary;
@@ -131,7 +137,7 @@ export async function trackChildProcess(
       }
       pending = pending.slice(start);
       if (final && pending !== "") {
-        await emit(pending.endsWith("\r") ? pending.slice(0, -1) : pending);
+        await emit(pending);
         pending = "";
       }
     };

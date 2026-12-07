@@ -281,6 +281,20 @@ test("CRLF does not add fragments or remove carriage returns from log content", 
   deepStrictEqual(logs, ["abcd", "1234", "5678", "abc\r", "X", ""]);
 });
 
+test("a final unterminated child log preserves a carriage return as content", async () => {
+  for (const { output, expected } of [
+    { output: "end\r", expected: ["end\r"] },
+    { output: "full\r\n1234\r", expected: ["full", "1234", "\r"] },
+  ]) {
+    const f = fixture();
+    const process = child(`process.stdout.write(${JSON.stringify(output)});`);
+    await f.runtime.trackProcess(process, { stdout: "log", maxLineLength: 4 });
+    await f.close();
+    const logs = f.events().flatMap((event) => (event.type === "log" ? [event.message] : []));
+    deepStrictEqual(logs, expected);
+  }
+});
+
 test("invalid output modes/bounds reject promptly; callers retain control of their process", async () => {
   for (const options of [
     {},
