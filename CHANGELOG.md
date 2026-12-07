@@ -5,6 +5,8 @@ Notable user-facing changes to `@0disoft/laqu` are recorded here. The project fo
 
 ## [Unreleased]
 
+## [2.18.0] - 2026-12-08
+
 ### Added
 
 - `evaluateRecordingComparison()` in `@0disoft/laqu/events` exposes the new-failure check with a
@@ -25,6 +27,11 @@ Notable user-facing changes to `@0disoft/laqu` are recorded here. The project fo
 
 - Live NDJSON replay sends only changed task rows while the retained tree is stable.
 - Live NDJSON replay incrementally adds and evicts flat task rows within small batches.
+
+### Compatibility
+
+- Node.js 22+, ESM imports, event schema version 1 and default CLI output remain supported.
+  Scoped evidence, policy explanations, and timing baselines are opt-in.
 
 ## [2.12.0] - 2026-12-07
 

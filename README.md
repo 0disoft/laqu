@@ -21,7 +21,7 @@ your terminal width; colors follow your terminal theme. Regenerate it with
 `bun run build && node tools/generate-terminal-preview.mjs`.
 
 ```text
-laqu 2.12.0  ───────────────────────────────────────────────────────────────────
+laqu 2.18.0  ───────────────────────────────────────────────────────────────────
 TASK                    PROGRESS                 COUNT      %  STATE
 ────────────────────────────────────────────────────────────────────────────────
 › install packages      [███████████████░░░░░]  76/100    76%  downloading
@@ -46,7 +46,7 @@ later screen redraws or task retention do not erase already-written scrollback.
 Standalone indeterminate tasks use the theme's indeterminate symbol at every terminal width;
 `mixed` describes an aggregate containing children with unknown progress.
 
-The live header displays the package version, for example `laqu 2.12.0`. Builds embed the version from
+The live header displays the package version, for example `laqu 2.18.0`. Builds embed the version from
 `package.json`, so bundled CLIs do not need Laqu's package files at runtime to display it.
 Interactive human output on the default stderr checks npm's public registry for a newer stable
 version in the background. A successful check is cached for 24 hours in the user's cache directory
@@ -56,7 +56,7 @@ Checks use a 1.5-second network timeout, accept at most 8 KiB, and never wait du
 At most one notice is displayed per process, through live scrollback on the status stream:
 
 ```text
-Update available: laqu 2.9.0 → 2.12.0. Run npm install @0disoft/laqu@latest
+Update available: laqu 2.12.0 → 2.18.0. Run npm install @0disoft/laqu@latest
 ```
 
 CI, dumb terminals,
@@ -1050,14 +1050,14 @@ supported runtime, Node.js 22. The three-platform matrix runs on Node.js 24.
 ## Release
 
 GitHub Actions publishes npm releases from maintainer-created version tags. The tag must match
-`package.json` exactly, for example `v2.12.0` for version `2.12.0`. Push the release commit to
+`package.json` exactly, for example `v2.18.0` for version `2.18.0`. Push the release commit to
 `main` and wait for its CI checks before creating the tag.
 
 ```sh
 git push origin main
 # After main-branch CI passes
-git tag -a v2.12.0 -m "v2.12.0"
-git push origin v2.12.0
+git tag -a v2.18.0 -m "v2.18.0"
+git push origin v2.18.0
 ```
 
 The npm package must define a Trusted Publisher connection for GitHub Actions with organization/user

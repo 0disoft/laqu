@@ -2,9 +2,9 @@
 
 This document summarizes the public package surface for `@0disoft/laqu`.
 
-Version 2.12.0 adds the typed `compareRecordings()` API, opt-in workflow step measurements,
-and stricter inspection and comparison options. Recordings continue to use event schema version 1,
-and existing imports and defaults remain supported. See the
+Version 2.18.0 includes recording comparison policies, bounded step evidence, policy explanations,
+and reusable execution-time baselines. Recordings continue to use event schema version 1, and
+existing imports and defaults remain supported. See the
 [migration guide](migration-guide.md) for upgrade details.
 
 ## Repository Type Contract
