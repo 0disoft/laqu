@@ -5,13 +5,24 @@ import type { OutputRecord, RuntimeSnapshot, TaskSnapshot } from "./task-store.j
 
 export class ViewState {
   readonly #recording: RecordingState;
+  readonly #changedTasks: Map<string, RecordedTask> | undefined;
   #records: OutputRecord[] = [];
   #snapshotRevision: number | undefined;
 
-  constructor(options: { maxTasks?: number; maxBytes?: number } = {}) {
+  constructor({
+    live = false,
+    ...options
+  }: { maxTasks?: number; maxBytes?: number; live?: boolean } = {}) {
+    const changedTasks = live ? new Map<string, RecordedTask>() : undefined;
+    this.#changedTasks = changedTasks;
     this.#recording = new RecordingState({
       ...options,
       onRecord: (change) => {
+        if (changedTasks !== undefined) {
+          if (change.kind === "task" && this.#snapshotRevision === this.#recording.taskTreeRevision)
+            changedTasks.set(change.node.task.id, change.node);
+          return;
+        }
         this.#records.push(
           change.kind === "log"
             ? change
@@ -39,7 +50,26 @@ export class ViewState {
     return this.#drainRecords();
   }
 
-  snapshot(): RuntimeSnapshot {
+  snapshot(mode?: "live"): RuntimeSnapshot {
+    const revision = this.#recording.taskTreeRevision;
+    const changedTasks = this.#changedTasks;
+    const live = mode === "live" && changedTasks !== undefined;
+    const delta = live && this.#snapshotRevision === revision;
+    const tasks = delta ? Array.from(changedTasks.values(), taskSnapshot) : this.#taskTree();
+    changedTasks?.clear();
+    // Only a live snapshot initializes the renderer's incremental rows.
+    this.#snapshotRevision = live || changedTasks === undefined ? revision : undefined;
+    return {
+      tasks,
+      logs: this.#recording.logs(),
+      summary: this.#recording.counts(),
+      createdAt: this.#recording.createdAt,
+      ...(live ? { liveTasks: delta ? "changed" : "full" } : {}),
+      outputRecords: this.#drainRecords(),
+    };
+  }
+
+  #taskTree(): TaskSnapshot[] {
     const nodes = new Map(
       Array.from(this.#recording.tasks(), (node) => [node.task.id, taskSnapshot(node)]),
     );
@@ -52,14 +82,7 @@ export class ViewState {
         parent.aggregateFromChildren = true;
       }
     }
-    this.#snapshotRevision = this.#recording.taskTreeRevision;
-    return {
-      tasks,
-      logs: this.#recording.logs(),
-      summary: this.#recording.counts(),
-      createdAt: this.#recording.createdAt,
-      outputRecords: this.#drainRecords(),
-    };
+    return tasks;
   }
 
   #drainRecords(): OutputRecord[] {

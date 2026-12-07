@@ -753,6 +753,7 @@ laqu compare --json baseline.ndjson - < candidate.ndjson
 laqu compare --json --by-step baseline.ndjson candidate.ndjson
 laqu compare --step-metrics baseline.ndjson candidate.ndjson
 laqu compare --fail-on-new-failure baseline.ndjson candidate.ndjson
+laqu compare --retain-steps --fail-on-new-failure baseline.ndjson candidate.ndjson
 ```
 
 `compare` writes one `laqu.compare` v1 JSON report to stdout after reading both recordings.
@@ -771,6 +772,13 @@ runs. Matching uses these two values even if titles and generated task IDs diffe
 recordings need final summaries and each matched key needs a unique terminal task on each
 side. If retention evicts a keyed task, the report marks that side as truncated and withholds
 matches involving it.
+
+Use `--retain-steps` when completed task rows may be evicted before comparison. It tracks task IDs
+and keyed step statuses and measurements independently of the retained rows. It implies `--by-step`.
+Each input defaults to 10,000 observed task IDs and 4 MiB of UTF-8 task IDs and encoded workflow keys.
+Set `--max-step-tasks` or `--max-step-bytes` to adjust these limits and enable this mode. Step evidence
+does not extend the limits for task diagnostics or logs. Duplicate keys remain ambiguous, and an
+exceeded evidence limit or a keyed ID reappearing after eviction makes that side truncated.
 
 `--step-metrics` implies `--by-step` and adds `metrics` to each matched step. It shows each
 side's recorded attempts and times, plus a `delta` computed as candidate minus baseline.
@@ -837,6 +845,8 @@ console.log(decision, report.delta, report.steps?.matched);
 `compare --fail-on-new-failure`. Use `byStep: true` or `stepMetrics: true` to include the matching
 data. The result has status `pass`, `regression`, or `indeterminate`. An indeterminate result
 includes a `reason` code. The evaluator accepts an existing report and leaves its contents intact.
+Set `retainSteps: true` or `retainSteps: { maxTasks, maxBytes }` in `compareRecordings()` to use
+the same independent step evidence as `compare --retain-steps`.
 
 ## GitHub Actions Output
 

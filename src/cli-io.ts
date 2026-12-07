@@ -67,7 +67,10 @@ export function recordingErrorMessage(error: Error, byteOptions = false): string
 
 export function parseCliLimit(flag: string, value: string | undefined): number {
   const max =
-    flag === "--max-line-bytes" || flag === "--max-retained-bytes"
+    flag === "--max-line-bytes" ||
+    flag === "--max-retained-bytes" ||
+    flag === "--max-step-tasks" ||
+    flag === "--max-step-bytes"
       ? Number.MAX_SAFE_INTEGER
       : 100_000;
   const limit = Number(value);

@@ -16,10 +16,11 @@ import {
   type RecordingComparisonOptions,
   type RecordingInspectionOptions,
 } from "./recording-inspection.js";
+import type { RecordingStepRetentionOptions } from "./workflow-comparison.js";
 
 const reportFlags = `[--json] ${recordingLimitUsage}`;
 export const inspectUsage = `laqu inspect [file|-] ${reportFlags} [--require-summary]`;
-export const compareUsage = `laqu compare <baseline|-> <candidate|-> ${reportFlags} [--by-step] [--step-metrics] [--fail-on-new-failure]`;
+export const compareUsage = `laqu compare <baseline|-> <candidate|-> ${reportFlags} [--by-step] [--step-metrics] [--fail-on-new-failure] [--retain-steps] [--max-step-tasks N] [--max-step-bytes N]`;
 
 export function runInspectCommand(args: readonly string[], io: CliIO): Promise<number> {
   return runReportCommand("inspect", args, io);
@@ -41,6 +42,7 @@ function runReportCommand(
     let options: RecordingInspectionOptions = io.signal === undefined ? {} : { signal: io.signal };
     let byStep = false;
     let stepMetrics = false;
+    let stepRetention: RecordingStepRetentionOptions | undefined;
     let failOnNewFailure = false;
     let requireSummary = false;
     let literal = false;
@@ -56,7 +58,7 @@ function runReportCommand(
             await message(
               io.stdout,
               compare
-                ? `Usage: ${compareUsage}\n\nCompare two schema-v1 NDJSON recordings and write a JSON report to stdout.\n--step-metrics includes metrics for matched steps and implies --by-step.\n--fail-on-new-failure implies --by-step. Exits 1 for a new step failure or 2 if the check is indeterminate.`
+                ? `Usage: ${compareUsage}\n\nCompare two schema-v1 NDJSON recordings and write a JSON report to stdout.\n--step-metrics includes metrics for matched steps and implies --by-step.\n--fail-on-new-failure implies --by-step. Exits 1 for a new step failure or 2 if the check is indeterminate.\n--retain-steps keeps step evidence independently of task rows. The step limits enable it and apply per input.`
                 : `Usage: ${inspectUsage}\n\nRead one schema-v1 NDJSON recording and write a JSON report to stdout.`,
             );
             return;
@@ -74,6 +76,20 @@ function runReportCommand(
             if (!compare) throw new Error(`unknown option ${arg}`);
             stepMetrics = true;
             continue;
+          case "--retain-steps":
+            if (!compare) throw new Error(`unknown option ${arg}`);
+            stepRetention ??= {};
+            continue;
+          case "--max-step-tasks":
+          case "--max-step-bytes": {
+            if (!compare) throw new Error(`unknown option ${arg}`);
+            const limit = parseCliLimit(arg, args[++index]);
+            stepRetention = {
+              ...stepRetention,
+              ...(arg === "--max-step-tasks" ? { maxTasks: limit } : { maxBytes: limit }),
+            };
+            continue;
+          }
           case "--fail-on-new-failure":
             if (!compare) throw new Error(`unknown option ${arg}`);
             failOnNewFailure = true;
@@ -107,6 +123,7 @@ function runReportCommand(
           ...options,
           byStep: byStep || failOnNewFailure,
           stepMetrics,
+          retainSteps: stepRetention ?? false,
         })
       : (await inspectInput(paths[0], io, options)).report;
     io.signal?.throwIfAborted();
@@ -138,6 +155,7 @@ async function inspectInput(
   options: RecordingInspectionOptions,
   side?: "baseline" | "candidate",
   byStep = false,
+  stepRetention?: Required<RecordingStepRetentionOptions>,
 ) {
   io.signal?.throwIfAborted();
   try {
@@ -145,7 +163,7 @@ async function inspectInput(
       const onAbort = () => input.destroy();
       io.signal?.addEventListener("abort", onAbort, { once: true });
       try {
-        return await analyzeRecording(input, options, byStep);
+        return await analyzeRecording(input, options, byStep, stepRetention);
       } finally {
         io.signal?.removeEventListener("abort", onAbort);
       }
@@ -167,8 +185,15 @@ async function comparePaths(
   if (baselinePath === "-" && candidatePath === "-")
     throw new Error("compare accepts stdin for only one input");
   return compareRecordingInputs(
-    (side, byStep) =>
-      inspectInput(side === "baseline" ? baselinePath : candidatePath, io, options, side, byStep),
+    (side, byStep, stepRetention) =>
+      inspectInput(
+        side === "baseline" ? baselinePath : candidatePath,
+        io,
+        options,
+        side,
+        byStep,
+        stepRetention,
+      ),
     options,
   );
 }

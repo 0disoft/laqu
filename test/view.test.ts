@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 
 import { createLaqu, type LaquEvent, type LaquTaskEvent } from "../src/index.js";
-import { PlainLogRenderer } from "../src/renderer.js";
+import { AnsiLiveRenderer, PlainLogRenderer } from "../src/renderer.js";
 import { compileTheme } from "../src/theme.js";
 import { runViewCommand } from "../src/view-cli.js";
 import { parseEvent } from "../src/event-decoder.js";
@@ -217,6 +217,90 @@ test("plain replay matches full snapshots across updates, late links, eviction a
   const final = replay.snapshot();
   deepStrictEqual(final, full.snapshot());
   ok(replay.summaryText(final).some((line) => line.startsWith("Older completed rows")));
+});
+
+test("live replay deltas preserve screen and scrollback through resize, relinking and finalization", () => {
+  const full = new ViewState({ maxTasks: 5 });
+  const replay = new ViewState({ maxTasks: 5, live: true });
+  const theme = compileTheme({ useColor: false });
+  let columns = 90;
+  let rows = 10;
+  const fullRenderer = new AnsiLiveRenderer(
+    theme,
+    () => columns,
+    () => rows,
+  );
+  const renderer = new AnsiLiveRenderer(
+    theme,
+    () => columns,
+    () => rows,
+  );
+  const orphan = { parentId: "late", depth: 1 };
+  const child = { parentId: "root", depth: 1 };
+  function apply(...events: LaquEvent[]): void {
+    for (const event of events) {
+      full.apply(event);
+      replay.apply(event);
+    }
+  }
+  function compare(mode: "full" | "changed", changed?: string[]) {
+    const snapshot = replay.snapshot("live");
+    strictEqual(snapshot.liveTasks, mode);
+    if (changed !== undefined)
+      deepStrictEqual(
+        snapshot.tasks.map((task) => task.id),
+        changed,
+      );
+    const fullSnapshot = full.snapshot();
+    deepStrictEqual(snapshot.summary, fullSnapshot.summary);
+    const frame = renderer.render(snapshot);
+    deepStrictEqual(frame, fullRenderer.render(fullSnapshot));
+    return { snapshot, frame };
+  }
+
+  apply(
+    task("orphan", "pending", orphan),
+    task("old", "succeeded"),
+    task("root"),
+    task("child", "running", child),
+  );
+  const initial = compare("full").snapshot;
+  strictEqual(initial.summary.total, 4);
+  strictEqual(initial.summary.running, 2);
+  apply(
+    task("root", "failed", { detail: "unpublished" }),
+    task("orphan", "running", orphan),
+    task("root", "failed", { detail: "first diagnostic" }),
+    { ...base, type: "log", message: "recorded log" },
+  );
+  const failed = compare("changed", ["root", "orphan"]);
+  strictEqual(failed.snapshot.summary.failed, 1);
+  strictEqual(failed.snapshot.summary.running, 2);
+  strictEqual(initial.summary.failed, 0);
+  ok(JSON.stringify(failed.frame).includes("first diagnostic"));
+  ok(!JSON.stringify(failed.frame).includes("unpublished"));
+
+  columns = 28;
+  rows = 4;
+  compare("changed", []);
+  apply(task("late"));
+  compare("full");
+  apply(task("child", "succeeded", child));
+  compare("changed", ["child"]);
+  apply(task("extra"));
+  const evicted = compare("full").snapshot;
+  strictEqual(evicted.summary.total, 5);
+  strictEqual(evicted.summary.succeeded, 1);
+  apply(task("old", "succeeded", { title: "old task returns" }));
+  compare("full");
+  apply({ ...base, type: "log", message: "done" }, summary(8, 3));
+  compare("changed", []);
+  const final = replay.snapshot();
+  const expected = full.snapshot();
+  deepStrictEqual(renderer.render(final), fullRenderer.render(expected));
+  deepStrictEqual(replay.summaryText(final), full.summaryText(expected));
+  strictEqual(final.summary.total, 8);
+  strictEqual(final.summary.failed, 3);
 });
 
 test("NDJSON reader handles split UTF-8, CRLF, blanks and missing final newline", async () => {
@@ -498,6 +582,11 @@ test("live viewer updates before EOF, handles resize and restores the cursor on 
   t.mock.timers.tick(67);
   await new Promise<void>((resolve) => setImmediate(resolve));
   ok(stderr.text().includes("live task"));
+  input.write(encoded(task("live task", "failed", { detail: "delta arrived before EOF" })) + "\n");
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  t.mock.timers.tick(67);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  ok(stderr.text().includes("delta arrived before EOF"));
   stderr.columns = 24;
   stderr.emit("resize");
   controller.abort();

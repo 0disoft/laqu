@@ -9,7 +9,10 @@ export {
   type RecordingInspectionOptions,
 } from "./recording-inspection.js";
 export type { RecordingFailedTask, RecordingInspectionReport } from "./recording-state.js";
-export type { RecordingStepComparison } from "./workflow-comparison.js";
+export type {
+  RecordingStepComparison,
+  RecordingStepRetentionOptions,
+} from "./workflow-comparison.js";
 export {
   LAQU_EVENT_SCHEMA,
   LAQU_EVENT_SCHEMA_VERSION,

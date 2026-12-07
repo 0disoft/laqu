@@ -975,6 +975,179 @@ test("compare flags keyed eviction while unkeyed eviction leaves step matching a
   }
 });
 
+test("retained step evidence keeps an evicted regression and its metrics without changing inspections", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "laqu-retained-steps-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const path = join(directory, "baseline.ndjson");
+  const fields = { workflowStep: { workflowKey: "build", stepId: "compile" } };
+  const metrics = { attempts: 2, executionMs: 3, retryWaitMs: 1 };
+  const final = { total: 2, running: 0, succeeded: 2, failed: 0, cancelled: 0, skipped: 0 };
+  const remaining = task("remaining", "succeeded");
+  const baseline = [task("old", "succeeded", fields), remaining, summaryEvent(final, 4)];
+  const candidate = [
+    task("new", "running", fields),
+    task("new", "failed", { ...fields, workflowStepMetrics: metrics }),
+    remaining,
+    summaryEvent({ ...final, succeeded: 1, failed: 1 }, 4),
+  ];
+  const options = { maxTasks: 1, stepMetrics: true };
+  const legacy = await compareRecordings(input(...baseline), input(...candidate), options);
+  deepStrictEqual(evaluateRecordingComparison(legacy), {
+    status: "indeterminate",
+    reason: "truncated-steps",
+  });
+  const retained = await compareRecordings(input(...baseline), input(...candidate), {
+    ...options,
+    retainSteps: true,
+  });
+  deepStrictEqual(retained.baseline, legacy.baseline);
+  deepStrictEqual(retained.candidate, legacy.candidate);
+  deepStrictEqual(retained.delta, legacy.delta);
+  strictEqual(retained.candidate.failedTasksTruncated, true);
+  deepStrictEqual(retained.steps, {
+    baselineTruncated: false,
+    candidateTruncated: false,
+    matched: [
+      {
+        ...fields.workflowStep,
+        baselineStatus: "succeeded",
+        candidateStatus: "failed",
+        metrics: { baseline: null, candidate: metrics, delta: null },
+      },
+    ],
+    unresolved: [],
+  });
+  deepStrictEqual(evaluateRecordingComparison(retained), { status: "regression" });
+
+  await writeFile(path, baseline.map(ndjsonLine).join(""));
+  const args = [
+    "compare",
+    path,
+    "-",
+    "--max-tasks",
+    "1",
+    "--step-metrics",
+    "--fail-on-new-failure",
+  ];
+  const before = io(input(...candidate));
+  strictEqual(await runCompareCommand(args, before), 2);
+  deepStrictEqual(JSON.parse(before.stdout.text()), legacy);
+  const after = io(input(...candidate));
+  strictEqual(await runCompareCommand([...args, "--retain-steps"], after), 1);
+  strictEqual(after.stderr.text(), "");
+  deepStrictEqual(JSON.parse(after.stdout.text()), retained);
+
+  const limited = io(input(...candidate));
+  strictEqual(await runCompareCommand([...args, "--max-step-tasks", "1"], limited), 2);
+  strictEqual(JSON.parse(limited.stdout.text()).steps.candidateTruncated, true);
+  match(limited.stderr.text(), /complete, unambiguous workflow step matches/u);
+});
+
+test("step evidence keeps duplicate keys ambiguous and refuses to certify reused IDs after eviction", async () => {
+  const fields = { workflowStep: { workflowKey: "build", stepId: "compile" } };
+  const final = summaryEvent(
+    { total: 3, running: 0, succeeded: 3, failed: 0, cancelled: 0, skipped: 0 },
+    4,
+  );
+  const baseline = [task("original", "succeeded", fields), final];
+  const remaining = task("remaining", "succeeded");
+  const options = { maxTasks: 1, retainSteps: true };
+  const duplicate = await compareRecordings(
+    input(...baseline),
+    input(
+      task("first", "succeeded", fields),
+      task("second", "succeeded", fields),
+      remaining,
+      final,
+    ),
+    options,
+  );
+  strictEqual(duplicate.steps?.candidateTruncated, false);
+  deepStrictEqual(duplicate.steps?.unresolved[0]?.candidate, { state: "ambiguous" });
+
+  for (const [before, after] of [
+    [fields, fields],
+    [fields, { workflowStep: { workflowKey: "build", stepId: "different" } }],
+    [fields, {}],
+    [{}, fields],
+  ]) {
+    const reused = await compareRecordings(
+      input(...baseline),
+      input(
+        task("reused", "succeeded", before),
+        remaining,
+        task("reused", "succeeded", after),
+        final,
+      ),
+      options,
+    );
+    deepStrictEqual(evaluateRecordingComparison(reused), {
+      status: "indeterminate",
+      reason: "truncated-steps",
+    });
+  }
+  const partial = await compareRecordings(
+    input(...baseline),
+    input(...baseline.slice(0, 1)),
+    options,
+  );
+  deepStrictEqual(evaluateRecordingComparison(partial), {
+    status: "indeterminate",
+    reason: "missing-final-summary",
+  });
+  await rejects(
+    compareRecordings(
+      input(...baseline),
+      input(
+        task("original", "running", fields),
+        task("original", "succeeded", {
+          workflowStep: { workflowKey: "build", stepId: "changed" },
+        }),
+      ),
+      options,
+    ),
+    /candidate: line 2: workflow step identity changed/u,
+  );
+});
+
+test("step evidence limits count distinct IDs and measure only their UTF-8 identity payload per input", async () => {
+  const fields = { workflowStep: { workflowKey: "빌드", stepId: "컴파일" } };
+  const final = summaryEvent(
+    { total: 1, running: 0, succeeded: 1, failed: 0, cancelled: 0, skipped: 0 },
+    4,
+  );
+  const exactBytes =
+    Buffer.byteLength("작업") + Buffer.byteLength(JSON.stringify(["빌드", "컴파일"]));
+  const baseline = [task("x", "succeeded", fields), final];
+  const candidate = [
+    task("작업", "running", fields),
+    logEvent("discarded log", 2),
+    task("작업", "succeeded", { ...fields, title: "ignored".repeat(1000) }),
+    final,
+  ];
+  const fit = await compareRecordings(input(...baseline), input(...candidate), {
+    retainSteps: { maxTasks: 1, maxBytes: exactBytes },
+  });
+  deepStrictEqual(evaluateRecordingComparison(fit), { status: "pass" });
+  const overflow = await compareRecordings(input(...baseline), input(...candidate), {
+    retainSteps: { maxTasks: 1, maxBytes: exactBytes - 1 },
+  });
+  strictEqual(overflow.steps?.baselineTruncated, false);
+  strictEqual(overflow.steps?.candidateTruncated, true);
+  deepStrictEqual(evaluateRecordingComparison(overflow), {
+    status: "indeterminate",
+    reason: "truncated-steps",
+  });
+  await rejects(
+    compareRecordings(input(), input(), { retainSteps: { maxTasks: 0 } }),
+    /retainSteps\.maxTasks/u,
+  );
+  await rejects(
+    compareRecordings(input(), input(), { retainSteps: { maxBytes: NaN } }),
+    /retainSteps\.maxBytes/u,
+  );
+});
+
 test("inspection rejects a changed workflow step identity within a retained task", async () => {
   await rejects(
     inspectRecording(

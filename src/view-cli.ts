@@ -99,7 +99,11 @@ async function view(
     !plain && io.stderr.isTTY === true && io.env["CI"] === undefined && io.env["TERM"] !== "dumb";
   const columns = () => Math.max(1, Math.min(1000, io.stderr.columns ?? 80));
   const rows = () => Math.max(1, Math.min(io.stderr.rows ?? maxRows, maxRows));
-  const state = new ViewState({ maxTasks, maxBytes: maxRetainedBytes ?? defaultMaxRetainedBytes });
+  const state = new ViewState({
+    maxTasks,
+    maxBytes: maxRetainedBytes ?? defaultMaxRetainedBytes,
+    live,
+  });
   const theme = compileTheme({ useColor: live && io.env["NO_COLOR"] === undefined });
   const base = live
     ? new AnsiLiveRenderer(theme, columns, rows, ["eta", "rate", "elapsed"])
@@ -144,7 +148,7 @@ async function view(
         return;
       }
     }
-    coordinator.render(state.snapshot());
+    coordinator.render(state.snapshot(live ? "live" : undefined));
   };
   let dirty = false;
   let timer: ReturnType<typeof setTimeout> | undefined;

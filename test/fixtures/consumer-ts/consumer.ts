@@ -50,6 +50,7 @@ import {
   type RecordingInspectionOptions,
   type RecordingInspectionReport,
   type RecordingStepComparison,
+  type RecordingStepRetentionOptions,
 } from "@0disoft/laqu/events";
 import { compileTheme, type CompiledTheme } from "@0disoft/laqu/theme";
 import { displayWidth, tokenizeAnsi, type AnsiToken, type WidthOptions } from "@0disoft/laqu/width";
@@ -102,7 +103,12 @@ const inspectionReport: RecordingInspectionReport = await inspectRecording(
 );
 const recordedFailures: readonly RecordingFailedTask[] = inspectionReport.failedTasks;
 void recordedFailures;
-const comparisonOptions: RecordingComparisonOptions = { ...inspectionOptions, stepMetrics: true };
+const retainSteps: RecordingStepRetentionOptions = { maxTasks: 10, maxBytes: 2048 };
+const comparisonOptions: RecordingComparisonOptions = {
+  ...inspectionOptions,
+  stepMetrics: true,
+  retainSteps,
+};
 const comparisonReport: RecordingComparisonReport = await compareRecordings(
   Readable.from([harness.stderr.text()]),
   Readable.from([harness.stderr.text()]),

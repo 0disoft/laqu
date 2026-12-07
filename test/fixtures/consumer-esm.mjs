@@ -62,7 +62,7 @@ await recordedWorkflow.close();
 const compareRecordedWorkflow = await compareRecordings(
   Readable.from([recordedWorkflow.stderr.text()]),
   Readable.from([recordedWorkflow.stderr.text()]),
-  { byStep: true },
+  { retainSteps: true },
 );
 assert.deepEqual(evaluateRecordingComparison(compareRecordedWorkflow), { status: "pass" });
 assert.deepEqual(

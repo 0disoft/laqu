@@ -231,6 +231,14 @@ failure names the affected side and retains the original error as its cause. Can
 rejects with the signal's reason. The API writes to no output stream and returns a report for
 valid partial recordings.
 
+`retainSteps: true` keeps step evidence in a separate index and implies `byStep`. Pass
+`retainSteps: { maxTasks, maxBytes }` (`RecordingStepRetentionOptions`) to override either per-input
+limit. `maxTasks` counts unique task IDs, including unkeyed IDs, so later reuse can be detected.
+`maxBytes` counts each ID once in UTF-8 plus each distinct step key as a JSON-encoded
+`[workflowKey, stepId]` tuple. Defaults are 10,000 IDs and 4 MiB. Both limits accept positive safe
+integers. The index retains only identity, status and step metrics. Regular task counts and retained
+failure diagnostics use the ordinary inspection limits.
+
 `evaluateRecordingComparison(report)` returns a `RecordingComparisonDecision` using the same
 new-failure check as `compare --fail-on-new-failure`. It consumes the existing report without
 mutating it or performing I/O. `pass` means no matched step newly failed. `regression` means a
@@ -238,7 +246,8 @@ matched step newly failed. For `indeterminate`, `reason` is the first applicable
 
 - `missing-final-summary` when either side lacks a final summary.
 - `missing-step-comparison` when the report has no `steps`. Set `byStep` or `stepMetrics`.
-- `truncated-steps` when either side evicted a keyed task.
+- `truncated-steps` when ordinary matching lost a keyed task to eviction, or when independent step
+  evidence hit a limit or could not establish the identity of a reappearing task ID.
 - `unresolved-steps` when a keyed step cannot be matched unambiguously as terminal on both sides.
   `report.steps.unresolved` contains the observations for each side.
 - `no-step-matches` when the reports have no matched steps.
@@ -296,6 +305,10 @@ diagnostics on stderr. The CLI follows the same signal exit codes as `view`.
 `laqu compare --json <baseline|-> <candidate|->` reads two recordings. It accepts the inspector's
 three limit options and applies them independently to each recording. Use `-` for stdin on one
 side. JSON is also the default output without `--json`.
+
+`--retain-steps` enables independent step evidence. `--max-step-tasks N` and `--max-step-bytes N`
+also enable it and set the corresponding per-input limit. Evidence exhaustion or reuse of a keyed
+task ID after eviction marks that side as truncated. Duplicate logical keys remain ambiguous.
 
 The report has `schema: "laqu.compare"`, `version: 1`, `baseline` and `candidate` inspection
 reports, and a `delta` field. When both inputs contain a final summary, `delta` has the six

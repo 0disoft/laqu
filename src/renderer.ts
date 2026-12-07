@@ -97,6 +97,7 @@ export class AnsiLiveRenderer implements Renderer {
   #seenLogSequence = 0;
   readonly #seenFailures = new Map<string, string>();
   #taskRows: LiveTaskRows | undefined;
+  #pendingRows: { rows: readonly TaskSnapshot[]; waiting: number } | undefined;
   #screen:
     | {
         readonly key: string;
@@ -124,6 +125,11 @@ export class AnsiLiveRenderer implements Renderer {
     let visible: readonly TaskSnapshot[];
     let failures: readonly TaskSnapshot[];
     if (snapshot.liveTasks === "changed") {
+      if (this.#pendingRows !== undefined) {
+        const { rows, waiting } = this.#pendingRows;
+        this.#taskRows = new LiveTaskRows(rows, waiting);
+        this.#pendingRows = undefined;
+      }
       if (this.#taskRows === undefined)
         throw new Error("Live task updates require an initial snapshot");
       failures = this.#taskRows.update(snapshot.tasks, this.#seenFailures);
@@ -137,8 +143,10 @@ export class AnsiLiveRenderer implements Renderer {
       failures = rows.filter((task) => task.status === "failed");
       pruneSeenTaskStates(this.#seenFailures, failures);
       const budget = liveTaskBudget(columns, maxRows, total);
-      this.#taskRows = snapshot.liveTasks === "full" ? new LiveTaskRows(rows, waiting) : undefined;
-      visible = this.#taskRows?.visible(budget) ?? prioritizeTasks(rows).slice(0, budget);
+      this.#taskRows = undefined;
+      // A sequence of full snapshots never needs the incremental row index.
+      this.#pendingRows = snapshot.liveTasks === "full" ? { rows, waiting } : undefined;
+      visible = prioritizeTasks(rows).slice(0, budget);
     }
     for (const task of failures) {
       const state = JSON.stringify([task.title, task.message, task.detail]);
@@ -168,7 +176,7 @@ export class AnsiLiveRenderer implements Renderer {
     total: number,
     waiting: number,
   ): readonly string[] {
-    if (this.#taskRows === undefined) {
+    if (this.#taskRows === undefined && this.#pendingRows === undefined) {
       this.#screen = undefined;
       return renderLiveRows(
         snapshot,
@@ -209,6 +217,7 @@ export class AnsiLiveRenderer implements Renderer {
     this.#seenLogSequence = 0;
     this.#seenFailures.clear();
     this.#taskRows = undefined;
+    this.#pendingRows = undefined;
     this.#screen = undefined;
   }
 }

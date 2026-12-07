@@ -3,6 +3,13 @@
 - Status: Active
 - Owner: Maintainers
 
+## Upgrading to 2.14.0
+
+Use `compare --retain-steps` or `compareRecordings(..., { retainSteps: true })` to compare steps
+whose completed task rows were evicted. The separate evidence budget can be adjusted independently
+of task retention. Workflows with duplicate keys or incomplete evidence still produce an
+indeterminate gate decision. Existing commands and comparison reports need no migration.
+
 ## Upgrading to 2.13.0
 
 To apply the CLI's new-failure check in your own program, call `evaluateRecordingComparison()`

@@ -54,6 +54,14 @@ export class RecordingState {
   readonly #children = new Map<string, Set<string>>();
   readonly #logs: { log: LogRecord; bytes: number }[] = [];
   readonly #terminal = new TerminalTasks();
+  readonly #retainedCounts = {
+    total: 0,
+    running: 0,
+    succeeded: 0,
+    failed: 0,
+    cancelled: 0,
+    skipped: 0,
+  } satisfies TaskSummaryCounts;
   #summary: TaskSummaryCounts | undefined;
   #bytes = 0;
   #sequence = 0;
@@ -101,24 +109,16 @@ export class RecordingState {
     return this.#tasks.values();
   }
 
+  hasTask(id: string): boolean {
+    return this.#tasks.has(id);
+  }
+
   logs(): LogRecord[] {
     return this.#logs.map(({ log }) => log);
   }
 
   counts(): TaskSummaryCounts {
-    if (this.#summary !== undefined) return this.#summary;
-    const counts = {
-      total: this.#tasks.size,
-      running: 0,
-      succeeded: 0,
-      failed: 0,
-      cancelled: 0,
-      skipped: 0,
-    };
-    for (const { task } of this.#tasks.values()) {
-      if (task.status !== "pending") counts[task.status]++;
-    }
-    return counts;
+    return this.#summary ?? { ...this.#retainedCounts };
   }
 
   applyRecord(record: EventRecord): void {
@@ -165,6 +165,8 @@ export class RecordingState {
         );
       const { id, parentId, status, workflowStep } = candidate.task;
       this.#tasks.delete(id);
+      this.#retainedCounts.total--;
+      if (isTerminalStatus(status)) this.#retainedCounts[status]--;
       this.#taskTreeRevision++;
       if (parentId !== undefined) {
         const children = this.#children.get(parentId);
@@ -248,6 +250,12 @@ export class RecordingState {
     }
 
     this.#bytes += bytes - (previous?.bytes ?? 0);
+    const previousStatus = previous?.task.status;
+    if (previousStatus !== source.status) {
+      if (previousStatus === undefined) this.#retainedCounts.total++;
+      else if (previousStatus !== "pending") this.#retainedCounts[previousStatus]--;
+      if (source.status !== "pending") this.#retainedCounts[source.status]++;
+    }
     const node = previous ?? {
       task: source,
       bytes,

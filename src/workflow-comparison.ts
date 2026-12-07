@@ -6,8 +6,8 @@ type Status = LaquTaskEvent["task"]["status"];
 
 interface ObservedStep {
   readonly identity: LaquWorkflowStepIdentity;
-  readonly status: Status;
-  readonly metrics: LaquWorkflowStepMetrics | undefined;
+  status: Status;
+  metrics: LaquWorkflowStepMetrics | undefined;
   ambiguous: boolean;
 }
 
@@ -45,20 +45,69 @@ export interface RecordingStepComparison {
   }[];
 }
 
+/** Independent observation budget for each input to a recording comparison. */
+export interface RecordingStepRetentionOptions {
+  /** Maximum observed task IDs, including unkeyed tasks. Defaults to 10,000. */
+  readonly maxTasks?: number;
+  /** Maximum UTF-8 bytes for task IDs and workflow step keys. Defaults to 4 MiB. */
+  readonly maxBytes?: number;
+}
+
+export class WorkflowStepEvidence {
+  readonly #tasks = new Map<string, ObservedStep | undefined>();
+  readonly #steps = new Map<string, ObservedStep>();
+  #bytes = 0;
+  #truncated = false;
+
+  constructor(private readonly limits: Required<RecordingStepRetentionOptions>) {}
+
+  observe(task: LaquTaskEvent["task"], wasRetained: boolean): void {
+    if (this.#truncated) return;
+    const identity = task.workflowStep;
+    const previous = this.#tasks.get(task.id);
+    if (previous !== undefined || this.#tasks.has(task.id)) {
+      // After eviction, a keyed ID can no longer be verified as the same task occurrence.
+      if (!wasRetained && (previous !== undefined || identity !== undefined)) {
+        this.#truncated = true;
+      } else if (previous !== undefined && !previous.ambiguous) {
+        previous.status = task.status;
+        previous.metrics = task.workflowStepMetrics;
+      }
+      return;
+    }
+
+    let bytes = Buffer.byteLength(task.id);
+    const key = identity === undefined ? undefined : stepKey(identity);
+    let entry = key === undefined ? undefined : this.#steps.get(key);
+    if (key !== undefined && entry === undefined) bytes += Buffer.byteLength(key);
+    if (this.#tasks.size >= this.limits.maxTasks || bytes > this.limits.maxBytes - this.#bytes) {
+      this.#truncated = true;
+      return;
+    }
+
+    if (key !== undefined && identity !== undefined) {
+      if (entry === undefined) {
+        entry = observeTask(task, identity);
+        this.#steps.set(key, entry);
+      } else entry.ambiguous = true;
+    }
+    this.#tasks.set(task.id, entry);
+    this.#bytes += bytes;
+  }
+
+  result(final: boolean): WorkflowSteps {
+    return { final, truncated: this.#truncated, entries: this.#steps };
+  }
+}
+
 export function collectWorkflowSteps(recording: RecordingState): WorkflowSteps {
   const entries = new Map<string, ObservedStep>();
   for (const { task } of recording.tasks()) {
     const identity = task.workflowStep;
     if (identity === undefined) continue;
-    const key = JSON.stringify([identity.workflowKey, identity.stepId]);
+    const key = stepKey(identity);
     const previous = entries.get(key);
-    if (previous === undefined)
-      entries.set(key, {
-        identity,
-        status: task.status,
-        metrics: task.workflowStepMetrics,
-        ambiguous: false,
-      });
+    if (previous === undefined) entries.set(key, observeTask(task, identity));
     else previous.ambiguous = true;
   }
   return {
@@ -66,6 +115,17 @@ export function collectWorkflowSteps(recording: RecordingState): WorkflowSteps {
     truncated: recording.workflowStepsTruncated,
     entries,
   };
+}
+
+function stepKey(identity: LaquWorkflowStepIdentity): string {
+  return JSON.stringify([identity.workflowKey, identity.stepId]);
+}
+
+function observeTask(
+  task: LaquTaskEvent["task"],
+  identity: LaquWorkflowStepIdentity,
+): ObservedStep {
+  return { identity, status: task.status, metrics: task.workflowStepMetrics, ambiguous: false };
 }
 
 export function compareWorkflowSteps(
@@ -121,7 +181,7 @@ function compareStepMetrics(
 
 function observe(recording: WorkflowSteps, entry: ObservedStep | undefined): StepObservation {
   if (entry?.ambiguous === true) return { state: "ambiguous" };
-  // An evicted keyed task could be another occurrence of any retained logical key.
+  // Incomplete evidence cannot rule out another occurrence of any retained logical key.
   if (recording.truncated) return { state: "truncated" };
   if (!recording.final) return { state: "partial" };
   if (entry === undefined) return { state: "missing" };

@@ -8,7 +8,9 @@ import {
 import {
   collectWorkflowSteps,
   compareWorkflowSteps,
+  WorkflowStepEvidence,
   type RecordingStepComparison,
+  type RecordingStepRetentionOptions,
   type WorkflowSteps,
 } from "./workflow-comparison.js";
 
@@ -28,6 +30,8 @@ export interface RecordingComparisonOptions extends RecordingInspectionOptions {
   readonly byStep?: boolean;
   /** Include recorded metrics for matched steps. Implies byStep. */
   readonly stepMetrics?: boolean;
+  /** Keep bounded workflow evidence independently of task rows. Implies byStep. */
+  readonly retainSteps?: boolean | RecordingStepRetentionOptions;
 }
 
 export interface RecordingComparisonReport {
@@ -89,17 +93,18 @@ export async function compareRecordings(
 ): Promise<RecordingComparisonReport> {
   if (options === null || typeof options !== "object" || Array.isArray(options))
     throw new TypeError("recording comparison options must be an object");
-  const { byStep = false, stepMetrics = false } = options;
+  const { byStep = false, stepMetrics = false, retainSteps = false } = options;
   if (typeof byStep !== "boolean") throw new TypeError("byStep must be a boolean");
   if (typeof stepMetrics !== "boolean") throw new TypeError("stepMetrics must be a boolean");
 
   return compareRecordingInputs(
-    async (side, compareSteps) => {
+    async (side, compareSteps, stepRetention) => {
       try {
         return await analyzeRecording(
           side === "baseline" ? baseline : candidate,
           options,
           compareSteps,
+          stepRetention,
         );
       } catch (error) {
         options.signal?.throwIfAborted();
@@ -107,7 +112,7 @@ export async function compareRecordings(
         throw new Error(`${side}: ${description}`, { cause: error });
       }
     },
-    { byStep, stepMetrics },
+    { byStep, stepMetrics, retainSteps },
   );
 }
 
@@ -120,22 +125,49 @@ export async function analyzeRecording(
   source: AsyncIterable<Uint8Array | string>,
   options: RecordingInspectionOptions = {},
   byStep = false,
+  stepRetention?: Required<RecordingStepRetentionOptions>,
 ): Promise<RecordingAnalysis> {
-  const state = await readRecordingState(source, options);
-  return { report: state.inspect(), steps: byStep ? collectWorkflowSteps(state) : undefined };
+  const evidence =
+    stepRetention === undefined ? undefined : new WorkflowStepEvidence(stepRetention);
+  const state = await readRecordingState(source, options, evidence);
+  const steps = evidence?.result(state.hasFinalSummary);
+  return {
+    report: state.inspect(),
+    steps: steps ?? (byStep ? collectWorkflowSteps(state) : undefined),
+  };
 }
 
 export async function compareRecordingInputs(
-  read: (side: "baseline" | "candidate", compareSteps: boolean) => Promise<RecordingAnalysis>,
+  read: (
+    side: "baseline" | "candidate",
+    compareSteps: boolean,
+    stepRetention: Required<RecordingStepRetentionOptions> | undefined,
+  ) => Promise<RecordingAnalysis>,
   {
     byStep = false,
     stepMetrics = false,
-  }: Pick<RecordingComparisonOptions, "byStep" | "stepMetrics">,
+    retainSteps = false,
+  }: Pick<RecordingComparisonOptions, "byStep" | "stepMetrics" | "retainSteps">,
 ): Promise<RecordingComparisonReport> {
-  const compareSteps = byStep || stepMetrics;
-  const baseline = await read("baseline", compareSteps);
-  const candidate = await read("candidate", compareSteps);
+  const stepRetention = normalizeStepRetention(retainSteps);
+  const compareSteps = byStep || stepMetrics || stepRetention !== undefined;
+  const baseline = await read("baseline", compareSteps, stepRetention);
+  const candidate = await read("candidate", compareSteps, stepRetention);
   return compareRecordingAnalyses(baseline, candidate, stepMetrics);
+}
+
+function normalizeStepRetention(
+  value: boolean | RecordingStepRetentionOptions,
+): Required<RecordingStepRetentionOptions> | undefined {
+  if (value === false) return undefined;
+  if (value !== true && (value === null || typeof value !== "object" || Array.isArray(value)))
+    throw new TypeError("retainSteps must be a boolean or an object");
+  const { maxTasks = 10_000, maxBytes = 4_194_304 } = value === true ? {} : value;
+  if (!Number.isSafeInteger(maxTasks) || maxTasks < 1)
+    throw new RangeError("retainSteps.maxTasks must be a positive safe integer");
+  if (!Number.isSafeInteger(maxBytes) || maxBytes < 1)
+    throw new RangeError("retainSteps.maxBytes must be a positive safe integer");
+  return { maxTasks, maxBytes };
 }
 
 function compareRecordingAnalyses(
@@ -175,6 +207,7 @@ function compareCounts(
 async function readRecordingState(
   source: AsyncIterable<Uint8Array | string>,
   options: RecordingInspectionOptions,
+  evidence?: WorkflowStepEvidence,
 ): Promise<RecordingState> {
   if (options === null || typeof options !== "object" || Array.isArray(options))
     throw new TypeError("recording inspection options must be an object");
@@ -195,7 +228,11 @@ async function readRecordingState(
     const reader = readEventRecords(source, maxLineBytes === undefined ? {} : { maxLineBytes });
     for await (const record of reader) {
       signal?.throwIfAborted();
+      const task =
+        evidence !== undefined && record.event.type === "task" ? record.event.task : undefined;
+      const wasRetained = task !== undefined && state.hasTask(task.id);
       state.applyRecord(record);
+      if (task !== undefined) evidence?.observe(task, wasRetained);
     }
   } catch (error) {
     signal?.throwIfAborted();

@@ -356,6 +356,12 @@ try {
   assert.equal(gatePassed.status, 0, gatePassed.stderr);
   assert.equal(gatePassed.stderr, "");
   assert.equal(gatePassed.stdout, comparedSteps.stdout);
+  const retainedGate = spawnSync(process.execPath, [...gateArgs, "--retain-steps", keyedFile], {
+    encoding: "utf8",
+  });
+  assert.equal(retainedGate.status, 0, retainedGate.stderr);
+  assert.equal(retainedGate.stdout, gatePassed.stdout);
+  assert.equal(retainedGate.stderr, "");
 
   const regression = events
     .map((event) => {

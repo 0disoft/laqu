@@ -36,6 +36,20 @@ samples per path. Every workload produced identical frame text on both paths.
 | 100 parents with 100 children each, one visible update |                   9.60 |                 3.63 |
 | One parent with 9,999 children, one visible update     |                   7.18 |                 4.72 |
 
+## Live replay of NDJSON recordings
+
+Run `bun run build` and `node benchmarks/live-replay.mjs`. Pass the path to a baseline build's
+`dist` directory to compare against the original full-snapshot replay. Without it, the benchmark
+uses the current full-snapshot path as a reference. Each path runs in a separate Node process.
+Use builds with the same package version when comparing their on-screen version headings.
+
+The benchmark measures 32-record frames for 1,000 and 10,000 retained tasks, including visible and
+hidden updates and 1,000-row task-tree changes. Predecoded samples time record application,
+snapshot construction, and rendering. NDJSON samples also include decoding of UTF-8 input.
+The report includes p95 frame time, sampled CPU time, and whole-process peak RSS, and verifies
+identical screen text, scrollback, and summary counts. Task setup and warmup are outside the sampled
+times but contribute to peak RSS. Disk and terminal writes are outside the benchmark.
+
 ## NDJSON task retention
 
 Run `bun run build` and `node benchmarks/recording-retention.mjs`. To compare with the
