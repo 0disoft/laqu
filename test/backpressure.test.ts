@@ -215,6 +215,52 @@ test("backpressure timeout is sticky and observable", async () => {
   strictEqual(output.includes("snapshot-2"), false);
 });
 
+test("drain listener failures propagate to the failure signal and release pending output", async () => {
+  for (const hook of ["newListener", "removeListener"] as const) {
+    const stream = new BackpressureStream();
+    const cause = new Error(hook);
+    stream.on(hook, (name: string | symbol) => {
+      if (name === "drain") throw cause;
+    });
+    const budget = new PendingOutputBudget(64);
+    const coordinator = new OutputCoordinator(
+      stream,
+      renderer,
+      false,
+      "none",
+      1_000,
+      4_096,
+      budget,
+    );
+    const failure = coordinator.failureSignal;
+
+    coordinator.render(snapshot(1));
+    if (hook === "removeListener") stream.emit("drain");
+    await rejects(coordinator.flush(), {
+      name: "LaquOutputError",
+      code: "LAQU_OUTPUT_WRITE_FAILED",
+      cause,
+    });
+    strictEqual(failure.aborted, true);
+    await rejects(coordinator.close(), (error) => error === failure.reason);
+    strictEqual(stream.listenerCount("drain"), 0);
+    strictEqual(budget.replace(0, budget.limit), true);
+  }
+});
+
+test("a synchronous drain during registration settles the wait and detaches the listener", async () => {
+  const stream = new BackpressureStream();
+  stream.on("newListener", (name: string | symbol, listener: () => void) => {
+    if (name === "drain") listener();
+  });
+  const coordinator = new OutputCoordinator(stream, renderer, false);
+  coordinator.render(snapshot(1));
+  await coordinator.flush();
+  strictEqual(stream.listenerCount("drain"), 0);
+  strictEqual(coordinator.failureSignal.aborted, false);
+  await coordinator.close();
+});
+
 test("stream errors without backpressure remain sticky until close", async () => {
   const stream = new BackpressureStream();
   stream.failNext = false;

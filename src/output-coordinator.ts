@@ -529,36 +529,62 @@ export class OutputCoordinator {
   }
 
   #waitForDrain(bytes: number): void {
+    const { promise, resolve } = Promise.withResolvers<void>();
+    this.#drainPromise = promise;
     this.#waitingForDrain = true;
-    this.#drainPromise = new Promise((resolve) => {
-      const settle = () => {
-        if (!this.#waitingForDrain) {
-          return;
-        }
-        if (this.#drainTimer !== undefined) {
-          clearTimeout(this.#drainTimer);
-          this.#drainTimer = undefined;
-        }
-        this.target.off?.("drain", onDrain);
-        this.#waitingForDrain = false;
-        this.#drainPromise = undefined;
-        this.#settleDrain = undefined;
-        this.budget?.release(bytes);
-        resolve();
-      };
-      const onDrain = () => settle();
-      this.#settleDrain = settle;
-      this.target.on?.("drain", onDrain);
-      this.#drainTimer = setTimeout(() => {
-        this.#storeError(
+    let registering = true;
+    const removeListener = () => {
+      try {
+        this.target.off?.("drain", settle);
+      } catch (error) {
+        this.#fail(
           new LaquOutputError(
-            "LAQU_OUTPUT_BACKPRESSURE_TIMEOUT",
-            `status stream did not drain within ${this.backpressureTimeoutMs}ms`,
+            "LAQU_OUTPUT_WRITE_FAILED",
+            "could not remove status drain listener",
+            {
+              cause: error,
+            },
           ),
         );
-        settle();
-      }, this.backpressureTimeoutMs);
-    });
+      }
+    };
+    const settle = () => {
+      if (this.#settleDrain !== settle) return;
+      clearTimeout(this.#drainTimer);
+      this.#drainTimer = undefined;
+      this.#waitingForDrain = false;
+      this.#drainPromise = undefined;
+      this.#settleDrain = undefined;
+      this.budget?.release(bytes);
+      if (!registering) removeListener();
+      resolve();
+    };
+    this.#settleDrain = settle;
+    this.#drainTimer = setTimeout(() => {
+      this.#fail(
+        new LaquOutputError(
+          "LAQU_OUTPUT_BACKPRESSURE_TIMEOUT",
+          `status stream did not drain within ${this.backpressureTimeoutMs}ms`,
+        ),
+      );
+    }, this.backpressureTimeoutMs);
+    try {
+      this.target.on?.("drain", settle);
+    } catch (error) {
+      this.#fail(
+        new LaquOutputError(
+          "LAQU_OUTPUT_WRITE_FAILED",
+          "could not register status drain listener",
+          {
+            cause: error,
+          },
+        ),
+      );
+    } finally {
+      registering = false;
+      // A custom stream can notify or fail while registering its listener.
+      if (this.#settleDrain !== settle) removeListener();
+    }
   }
 
   #writeBestEffortRaw(chunk: string): void {
