@@ -8,6 +8,14 @@ export {
   type RecordingComparisonReport,
   type RecordingInspectionOptions,
 } from "./recording-inspection.js";
+export {
+  evaluateRecordingPolicy,
+  type RecordingComparisonPolicy,
+  type RecordingPolicyDecision,
+  type RecordingPolicyIssue,
+  type RecordingPolicyRule,
+  type RecordingPolicyViolation,
+} from "./recording-policy.js";
 export type { RecordingFailedTask, RecordingInspectionReport } from "./recording-state.js";
 export type {
   RecordingStepComparison,

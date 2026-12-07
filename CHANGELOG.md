@@ -12,6 +12,8 @@ Notable user-facing changes to `@0disoft/laqu` are recorded here. The project fo
 - `laqu view` accepts `--max-line-bytes` and `--max-retained-bytes` to adjust its byte limits.
 - `compare --retain-steps` and the `retainSteps` comparison option keep bounded step evidence
   independently of retained task rows.
+- `compare --policy FILE` and `evaluateRecordingPolicy()` apply workflow and step rules for new
+  failures, additional attempts and execution time. `--decision-json` emits a versioned decision.
 
 ### Changed
 

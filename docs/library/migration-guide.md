@@ -3,6 +3,13 @@
 - Status: Active
 - Owner: Maintainers
 
+## Upgrading to 2.15.0
+
+Opt in to `compare --policy FILE` or `evaluateRecordingPolicy(report, policy)` to check per-step
+failures, attempts and execution time. Use `--decision-json` for a structured decision, or keep the
+default comparison report. Record both runs with `recordStepMetrics: true` for metric rules.
+Existing comparison commands, including `--fail-on-new-failure`, need no migration.
+
 ## Upgrading to 2.14.0
 
 Use `compare --retain-steps` or `compareRecordings(..., { retainSteps: true })` to compare steps

@@ -254,6 +254,34 @@ matched step newly failed. For `indeterminate`, `reason` is the first applicable
 
 `RecordingStepComparison` names the type of the existing `report.steps` field.
 
+### Recording policy API
+
+`evaluateRecordingPolicy(report, policy)` consumes a `RecordingComparisonReport` and a
+`RecordingComparisonPolicy`, performs no I/O, and returns a `RecordingPolicyDecision`. Use
+`compareRecordings(..., { byStep: true })` for failure-only policies or `{ stepMetrics: true }` for
+attempt or time rules. As with the comparison API, pass `retainSteps` to keep evidence beyond
+ordinary task retention. A malformed policy throws before evaluation.
+
+A policy has `version: 1` and a non-empty `rules` array. Each `RecordingPolicyRule` has a non-empty
+`workflowKey` and an optional non-empty `stepId`. Identifiers match the recorded values exactly.
+There can be one workflow rule per workflow and one exact rule per workflow/step pair. An exact rule
+replaces the workflow rule for that step. It may enable any combination of these checks:
+
+- `failOnNewFailure: true` checks for a transition from a non-failed state to failed.
+- `maxAdditionalAttempts` is a non-negative safe integer. The check fails when the increase exceeds it.
+- `executionTime` requires both `maxIncreaseMs` and `maxIncreasePercent` as finite non-negative
+  numbers. A regression must exceed both limits, except that a zero baseline uses the absolute
+  limit alone. Percent values use `20` for 20%. Execution time excludes retry wait.
+
+The decision has `schema: "laqu.compare-decision"`, `version: 1`, a `status`, and `issues` and
+`violations` arrays. Issues make the decision `indeterminate`, even when known violations are
+included. Global issues are `missing-final-summary`, `missing-step-comparison` and `truncated-steps`.
+Rule issues are `missing-scope`, `unresolved-step` and `missing-metrics`. An unresolved step outside
+the policy scopes does not affect the decision. Rule issues and violations identify the one-based
+rule number and recorded keys. Violations also contain `check` (`new-failure`, `additional-attempts`
+or `execution-time`) and the baseline and candidate values. With complete evidence, a decision is
+`regression` if any check failed, and `pass` otherwise.
+
 ## NDJSON Viewer CLI
 
 The additive package bin `laqu` points to `dist/cli.js`. `laqu view [file|-]` displays one recorded
@@ -328,13 +356,21 @@ side cannot establish a match. Older v1 records without keys can still be compar
 with `baseline` and `candidate` measurements, and a `delta` whose three values are candidate
 minus baseline. An unrecorded side is `null`. The delta is `null` unless both sides recorded
 metrics. Partial recordings and unresolved steps continue to follow the step matching rules.
-Metrics have no effect on the exit status.
+Metrics can affect the exit status when a policy selects a metric check.
 
 `--fail-on-new-failure` implies `--by-step`. A verdict requires both final summaries, at least one
 match, no unresolved keyed steps, and no keyed task eviction. A match that changes from
 `succeeded`, `skipped`, or `cancelled` to `failed` returns 1. Otherwise a comparison with a
 verdict returns 0. Unkeyed tasks do not participate. Valid inputs emit the JSON comparison even
 when the verdict is indeterminate, which returns 2 and writes a diagnostic to stderr.
+
+`compare --policy FILE` reads a local UTF-8 JSON policy of up to 1 MiB before reading either
+recording. It implies step matching and includes metrics when any rule needs them. It can be used
+with `--retain-steps`. Choose either `--policy` or `--fail-on-new-failure`. The `laqu.compare` v1
+report remains the default output. `--decision-json` requires `--policy` and switches stdout to one
+`laqu.compare-decision` v1 object. Policy mode exits `0` for `pass`, `1` for `regression`, and `2`
+for `indeterminate` or invalid input. Invalid policy/input yields a stderr diagnostic and empty
+stdout. Valid but indeterminate comparisons write the selected JSON and a stderr diagnostic.
 
 ## Testing Utilities
 

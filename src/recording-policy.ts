@@ -1,0 +1,312 @@
+import type { LaquWorkflowStepIdentity } from "./events.js";
+import type { RecordingComparisonReport } from "./recording-inspection.js";
+import type { RecordingStepComparison } from "./workflow-comparison.js";
+
+export interface RecordingPolicyRule {
+  readonly workflowKey: string;
+  /** Omit to target all steps in this workflow. An exact step rule takes precedence. */
+  readonly stepId?: string;
+  readonly failOnNewFailure?: boolean;
+  readonly maxAdditionalAttempts?: number;
+  readonly executionTime?: {
+    readonly maxIncreaseMs: number;
+    readonly maxIncreasePercent: number;
+  };
+}
+
+export interface RecordingComparisonPolicy {
+  readonly version: 1;
+  readonly rules: readonly RecordingPolicyRule[];
+}
+
+export type RecordingPolicyIssue =
+  | { readonly reason: RecordingEvidenceIssue }
+  | {
+      readonly rule: number;
+      readonly workflowKey: string;
+      readonly stepId?: string;
+      readonly reason: "missing-scope";
+    }
+  | (LaquWorkflowStepIdentity & {
+      readonly rule: number;
+      readonly reason: "unresolved-step" | "missing-metrics";
+    });
+
+type MatchedStep = RecordingStepComparison["matched"][number];
+type RecordingEvidenceIssue =
+  | "missing-final-summary"
+  | "missing-step-comparison"
+  | "truncated-steps";
+
+export type RecordingPolicyViolation = LaquWorkflowStepIdentity & { readonly rule: number } & (
+    | {
+        readonly check: "new-failure";
+        readonly baseline: MatchedStep["baselineStatus"];
+        readonly candidate: "failed";
+      }
+    | {
+        readonly check: "additional-attempts" | "execution-time";
+        readonly baseline: number;
+        readonly candidate: number;
+      }
+  );
+
+export interface RecordingPolicyDecision {
+  readonly schema: "laqu.compare-decision";
+  readonly version: 1;
+  readonly status: "pass" | "regression" | "indeterminate";
+  readonly issues: readonly RecordingPolicyIssue[];
+  readonly violations: readonly RecordingPolicyViolation[];
+}
+
+interface CompiledRule extends RecordingPolicyRule {
+  readonly number: number;
+}
+
+interface WorkflowRules {
+  defaultRule?: CompiledRule;
+  readonly steps: Map<string, CompiledRule>;
+}
+
+interface CompiledPolicy {
+  readonly rules: readonly CompiledRule[];
+  readonly workflows: ReadonlyMap<string, WorkflowRules>;
+  readonly requiresMetrics: boolean;
+}
+
+/** Apply a policy to a comparison report without modifying it or reading recordings again. */
+export function evaluateRecordingPolicy(
+  report: RecordingComparisonReport,
+  policy: RecordingComparisonPolicy,
+): RecordingPolicyDecision {
+  return evaluateCompiledRecordingPolicy(report, compileRecordingPolicy(policy));
+}
+
+export function recordingComparisonEvidence({
+  baseline,
+  candidate,
+  steps,
+}: RecordingComparisonReport):
+  | { steps: RecordingStepComparison }
+  | { reason: RecordingEvidenceIssue } {
+  if (!baseline.hasFinalSummary || !candidate.hasFinalSummary)
+    return { reason: "missing-final-summary" };
+  if (steps === undefined) return { reason: "missing-step-comparison" };
+  if (steps.baselineTruncated || steps.candidateTruncated) return { reason: "truncated-steps" };
+  return { steps };
+}
+
+export function isNewStepFailure(step: MatchedStep): boolean {
+  return step.baselineStatus !== "failed" && step.candidateStatus === "failed";
+}
+
+export function evaluateCompiledRecordingPolicy(
+  report: RecordingComparisonReport,
+  policy: CompiledPolicy,
+): RecordingPolicyDecision {
+  const evidence = recordingComparisonEvidence(report);
+  const issues: RecordingPolicyIssue[] = [];
+  const violations: RecordingPolicyViolation[] = [];
+  if ("reason" in evidence) issues.push(evidence);
+  else {
+    const seenRules = new Set<number>();
+    const { matched, unresolved } = evidence.steps;
+    function ruleFor({ workflowKey, stepId }: LaquWorkflowStepIdentity): CompiledRule | undefined {
+      const workflow = policy.workflows.get(workflowKey);
+      if (workflow === undefined) return undefined;
+      if (workflow.defaultRule !== undefined) seenRules.add(workflow.defaultRule.number);
+      const rule = workflow.steps.get(stepId) ?? workflow.defaultRule;
+      if (rule !== undefined) seenRules.add(rule.number);
+      return rule;
+    }
+
+    for (const step of matched) {
+      const rule = ruleFor(step);
+      if (rule !== undefined) checkMatchedStep(step, rule, issues, violations);
+    }
+    for (const step of unresolved) {
+      const rule = ruleFor(step);
+      if (rule !== undefined)
+        issues.push({
+          rule: rule.number,
+          workflowKey: step.workflowKey,
+          stepId: step.stepId,
+          reason: "unresolved-step",
+        });
+    }
+    for (const { number, workflowKey, stepId } of policy.rules) {
+      if (!seenRules.has(number))
+        issues.push({
+          rule: number,
+          workflowKey,
+          ...(stepId === undefined ? {} : { stepId }),
+          reason: "missing-scope",
+        });
+    }
+  }
+
+  return {
+    schema: "laqu.compare-decision",
+    version: 1,
+    status: issues.length > 0 ? "indeterminate" : violations.length > 0 ? "regression" : "pass",
+    issues,
+    violations,
+  };
+}
+
+function checkMatchedStep(
+  step: MatchedStep,
+  rule: CompiledRule,
+  issues: RecordingPolicyIssue[],
+  violations: RecordingPolicyViolation[],
+): void {
+  const scope = { rule: rule.number, workflowKey: step.workflowKey, stepId: step.stepId };
+  if (rule.failOnNewFailure && isNewStepFailure(step))
+    violations.push({
+      ...scope,
+      check: "new-failure",
+      baseline: step.baselineStatus,
+      candidate: "failed",
+    });
+
+  const { maxAdditionalAttempts, executionTime } = rule;
+  if (maxAdditionalAttempts === undefined && executionTime === undefined) return;
+  const metrics = step.metrics;
+  if (metrics === undefined || metrics.baseline === null || metrics.candidate === null) {
+    issues.push({ ...scope, reason: "missing-metrics" });
+    return;
+  }
+
+  const { baseline, candidate } = metrics;
+  if (
+    maxAdditionalAttempts !== undefined &&
+    candidate.attempts - baseline.attempts > maxAdditionalAttempts
+  )
+    violations.push({
+      ...scope,
+      check: "additional-attempts",
+      baseline: baseline.attempts,
+      candidate: candidate.attempts,
+    });
+  const increaseMs = candidate.executionMs - baseline.executionMs;
+  if (
+    executionTime !== undefined &&
+    increaseMs > executionTime.maxIncreaseMs &&
+    (baseline.executionMs === 0 ||
+      increaseMs / baseline.executionMs > executionTime.maxIncreasePercent / 100)
+  )
+    violations.push({
+      ...scope,
+      check: "execution-time",
+      baseline: baseline.executionMs,
+      candidate: candidate.executionMs,
+    });
+}
+
+export function compileRecordingPolicy(value: unknown): CompiledPolicy {
+  const input = policyObject(value, "policy", ["version", "rules"]);
+  if (input["version"] !== 1) throw new Error("policy.version must be 1");
+  const source = input["rules"];
+  if (!Array.isArray(source) || source.length === 0)
+    throw new Error("policy.rules must be a non-empty array");
+  const workflows = new Map<string, WorkflowRules>();
+  const rules: CompiledRule[] = [];
+  let requiresMetrics = false;
+  for (const [index, value] of source.entries()) {
+    const path = `policy.rules[${index}]`;
+    const item = policyObject(value, path, [
+      "workflowKey",
+      "stepId",
+      "failOnNewFailure",
+      "maxAdditionalAttempts",
+      "executionTime",
+    ]);
+    const workflowKey = policyIdentity(item["workflowKey"], `${path}.workflowKey`);
+    const stepId =
+      item["stepId"] === undefined ? undefined : policyIdentity(item["stepId"], `${path}.stepId`);
+    const failOnNewFailure = item["failOnNewFailure"];
+    if (failOnNewFailure !== undefined && typeof failOnNewFailure !== "boolean")
+      throw new Error(`${path}.failOnNewFailure must be a boolean`);
+    const attempts = item["maxAdditionalAttempts"];
+    const maxAdditionalAttempts =
+      attempts === undefined
+        ? undefined
+        : policyThreshold(attempts, `${path}.maxAdditionalAttempts`, true);
+    let executionTime: RecordingPolicyRule["executionTime"];
+    if (item["executionTime"] !== undefined) {
+      const timePath = `${path}.executionTime`;
+      const time = policyObject(item["executionTime"], timePath, [
+        "maxIncreaseMs",
+        "maxIncreasePercent",
+      ]);
+      executionTime = {
+        maxIncreaseMs: policyThreshold(time["maxIncreaseMs"], `${timePath}.maxIncreaseMs`),
+        maxIncreasePercent: policyThreshold(
+          time["maxIncreasePercent"],
+          `${timePath}.maxIncreasePercent`,
+        ),
+      };
+    }
+    if (
+      failOnNewFailure !== true &&
+      maxAdditionalAttempts === undefined &&
+      executionTime === undefined
+    )
+      throw new Error(`${path} must enable at least one check`);
+
+    const rule: CompiledRule = {
+      number: index + 1,
+      workflowKey,
+      ...(stepId === undefined ? {} : { stepId }),
+      ...(failOnNewFailure === undefined ? {} : { failOnNewFailure }),
+      ...(maxAdditionalAttempts === undefined ? {} : { maxAdditionalAttempts }),
+      ...(executionTime === undefined ? {} : { executionTime }),
+    };
+    let workflow = workflows.get(workflowKey);
+    if (workflow === undefined) {
+      workflow = { steps: new Map() };
+      workflows.set(workflowKey, workflow);
+    }
+    if (stepId === undefined) {
+      if (workflow.defaultRule !== undefined) throw new Error(`${path} duplicates a workflow rule`);
+      workflow.defaultRule = rule;
+    } else {
+      if (workflow.steps.has(stepId)) throw new Error(`${path} duplicates a step rule`);
+      workflow.steps.set(stepId, rule);
+    }
+    rules.push(rule);
+    requiresMetrics ||= maxAdditionalAttempts !== undefined || executionTime !== undefined;
+  }
+  return { rules, workflows, requiresMetrics };
+}
+
+function policyObject(
+  value: unknown,
+  field: string,
+  keys: readonly string[],
+): Record<string, unknown> {
+  if (value === null || typeof value !== "object" || Array.isArray(value))
+    throw new Error(`${field} must be an object`);
+  for (const key of Object.keys(value))
+    if (!keys.includes(key)) throw new Error(`${field} has an unknown property`);
+  return value as Record<string, unknown>;
+}
+
+function policyIdentity(value: unknown, field: string): string {
+  if (typeof value !== "string" || value.trim() === "")
+    throw new Error(`${field} must be a non-empty string`);
+  return value;
+}
+
+function policyThreshold(value: unknown, field: string, integer = false): number {
+  if (
+    typeof value !== "number" ||
+    !Number.isFinite(value) ||
+    value < 0 ||
+    (integer && !Number.isSafeInteger(value))
+  )
+    throw new Error(
+      `${field} must be a non-negative ${integer ? "safe integer" : "finite number"}`,
+    );
+  return value;
+}

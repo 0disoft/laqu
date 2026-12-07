@@ -1,4 +1,5 @@
 import { readEventRecords } from "./event-decoder.js";
+import { isNewStepFailure, recordingComparisonEvidence } from "./recording-policy.js";
 import {
   defaultMaxRecordingTasks,
   defaultMaxRetainedBytes,
@@ -57,25 +58,17 @@ export type RecordingComparisonDecision =
     };
 
 /** Evaluate newly failed workflow steps in a comparison report produced with step matching. */
-export function evaluateRecordingComparison({
-  baseline,
-  candidate,
-  steps,
-}: RecordingComparisonReport): RecordingComparisonDecision {
-  if (!baseline.hasFinalSummary || !candidate.hasFinalSummary)
-    return { status: "indeterminate", reason: "missing-final-summary" };
-  if (steps === undefined) return { status: "indeterminate", reason: "missing-step-comparison" };
-  if (steps.baselineTruncated || steps.candidateTruncated)
-    return { status: "indeterminate", reason: "truncated-steps" };
+export function evaluateRecordingComparison(
+  report: RecordingComparisonReport,
+): RecordingComparisonDecision {
+  const evidence = recordingComparisonEvidence(report);
+  if ("reason" in evidence) return { status: "indeterminate", reason: evidence.reason };
+  const { steps } = evidence;
   if (steps.unresolved.length > 0) return { status: "indeterminate", reason: "unresolved-steps" };
   if (steps.matched.length === 0) return { status: "indeterminate", reason: "no-step-matches" };
 
   return {
-    status: steps.matched.some(
-      (step) => step.baselineStatus !== "failed" && step.candidateStatus === "failed",
-    )
-      ? "regression"
-      : "pass",
+    status: steps.matched.some(isNewStepFailure) ? "regression" : "pass",
   };
 }
 

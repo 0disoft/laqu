@@ -9,6 +9,7 @@ import { createLaqu, formatBytes, LaquOutputError, LaquProcessError } from "@0di
 import {
   compareRecordings,
   evaluateRecordingComparison,
+  evaluateRecordingPolicy,
   inspectRecording,
   LAQU_EVENT_SCHEMA_VERSION,
   readEventRecords,
@@ -65,6 +66,13 @@ const compareRecordedWorkflow = await compareRecordings(
   { retainSteps: true },
 );
 assert.deepEqual(evaluateRecordingComparison(compareRecordedWorkflow), { status: "pass" });
+assert.deepEqual(
+  evaluateRecordingPolicy(compareRecordedWorkflow, {
+    version: 1,
+    rules: [{ workflowKey: "installed workflow", stepId: "compile", failOnNewFailure: true }],
+  }),
+  { schema: "laqu.compare-decision", version: 1, status: "pass", issues: [], violations: [] },
+);
 assert.deepEqual(
   assertTaskEvent(recordedWorkflow.events(), { title: "keyed step", status: "succeeded" }).task
     .workflowStep,

@@ -412,6 +412,38 @@ try {
   assert.match(gateIndeterminate.stderr, /complete, unambiguous workflow step matches/u);
   assert.equal(JSON.parse(gateIndeterminate.stdout).steps.unresolved[0].candidate.state, "missing");
 
+  const policyFile = join(consumerDirectory, "comparison policy.json");
+  writeFileSync(
+    policyFile,
+    JSON.stringify({
+      version: 1,
+      rules: [{ ...key, failOnNewFailure: true }],
+    }),
+  );
+  const policyArgs = [cli, "compare", "--policy", policyFile, "--decision-json", keyedFile];
+  const policyPass = spawnSync(process.execPath, [...policyArgs, keyedFile], { encoding: "utf8" });
+  const policyRegression = spawnSync(process.execPath, [...policyArgs, "-"], {
+    encoding: "utf8",
+    input: regression,
+  });
+  const policyUnknown = spawnSync(process.execPath, [...policyArgs, recording], {
+    encoding: "utf8",
+  });
+  assert.equal(policyPass.status, 0, policyPass.stderr);
+  assert.deepEqual(JSON.parse(policyPass.stdout), {
+    schema: "laqu.compare-decision",
+    version: 1,
+    status: "pass",
+    issues: [],
+    violations: [],
+  });
+  assert.equal(policyRegression.status, 1, policyRegression.stderr);
+  assert.equal(policyRegression.stderr, "");
+  assert.equal(JSON.parse(policyRegression.stdout).violations[0].check, "new-failure");
+  assert.equal(policyUnknown.status, 2, policyUnknown.stderr);
+  assert.match(policyUnknown.stderr, /unresolved-step/u);
+  assert.equal(JSON.parse(policyUnknown.stdout).status, "indeterminate");
+
   process.stdout.write(
     `${JSON.stringify({
       id: packageRecord.id,
@@ -423,6 +455,7 @@ try {
       viewerCli: true,
       inspectCli: true,
       compareCli: true,
+      policyCli: true,
     })}\n`,
   );
 } finally {

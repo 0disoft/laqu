@@ -36,6 +36,7 @@ import {
   LAQU_EVENT_SCHEMA_VERSION,
   compareRecordings,
   evaluateRecordingComparison,
+  evaluateRecordingPolicy,
   inspectRecording,
   readEventRecords,
   type EventReaderOptions,
@@ -45,10 +46,12 @@ import {
   type LaquWorkflowStepMetrics,
   type RecordingComparisonOptions,
   type RecordingComparisonDecision,
+  type RecordingComparisonPolicy,
   type RecordingComparisonReport,
   type RecordingFailedTask,
   type RecordingInspectionOptions,
   type RecordingInspectionReport,
+  type RecordingPolicyDecision,
   type RecordingStepComparison,
   type RecordingStepRetentionOptions,
 } from "@0disoft/laqu/events";
@@ -118,10 +121,17 @@ const comparisonVersion: 1 = comparisonReport.version;
 const stepComparison: RecordingStepComparison | undefined = comparisonReport.steps;
 const matchedStep: LaquWorkflowStepIdentity | undefined = stepComparison?.matched[0];
 const decision: RecordingComparisonDecision = evaluateRecordingComparison(comparisonReport);
+const policy: RecordingComparisonPolicy = {
+  version: 1,
+  rules: [{ workflowKey: "build", stepId: "compile", maxAdditionalAttempts: 0 }],
+};
+const policyDecision: RecordingPolicyDecision = evaluateRecordingPolicy(comparisonReport, policy);
+const policySchema: "laqu.compare-decision" = policyDecision.schema;
 const recordedMetrics: LaquWorkflowStepMetrics | null | undefined =
   comparisonReport.steps?.matched[0]?.metrics?.baseline;
 void comparisonVersion;
 void (decision.status === "indeterminate" ? decision.reason : decision.status);
+void policySchema;
 void matchedStep;
 void recordedMetrics;
 const streamOptions: TestStreamOptions = { isTTY: true, maxBytes: 1024 };

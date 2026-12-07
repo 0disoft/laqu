@@ -783,7 +783,7 @@ exceeded evidence limit or a keyed ID reappearing after eviction makes that side
 `--step-metrics` implies `--by-step` and adds `metrics` to each matched step. It shows each
 side's recorded attempts and times, plus a `delta` computed as candidate minus baseline.
 Missing measurements are `null`, and calculating the delta requires measurements on both sides.
-The metrics are diagnostic and leave the exit status rules in place.
+The `--step-metrics` flag alone leaves the exit status rules in place.
 
 `--fail-on-new-failure` implies `--by-step` and uses matched workflow steps for the exit status.
 
@@ -794,6 +794,43 @@ The metrics are diagnostic and leave the exit status rules in place.
 
 Unkeyed tasks do not affect the verdict. Valid recordings still produce a JSON report even when
 the verdict is unavailable. In that case stderr explains why.
+
+### Gate CI on step regressions
+
+Save a JSON policy using the workflow keys and step IDs recorded in both runs.
+
+```json
+{
+  "version": 1,
+  "rules": [
+    { "workflowKey": "build", "failOnNewFailure": true },
+    {
+      "workflowKey": "build",
+      "stepId": "compile",
+      "failOnNewFailure": true,
+      "maxAdditionalAttempts": 1,
+      "executionTime": { "maxIncreaseMs": 100, "maxIncreasePercent": 20 }
+    }
+  ]
+}
+```
+
+```sh
+laqu compare baseline.ndjson candidate.ndjson --policy laqu-policy.json
+laqu compare baseline.ndjson candidate.ndjson --policy laqu-policy.json --decision-json
+```
+
+A step-specific rule replaces its workflow rule for that step. The compile rule above flags an
+increase in execution time only when it exceeds both 100 ms and 20%. A zero-millisecond baseline
+uses the millisecond limit alone. Record both runs with `recordStepMetrics: true` for the timing and
+attempt checks. Missing metrics, missing scopes, or incomplete evidence produce an indeterminate
+decision. Use `--retain-steps` alongside `--policy` to keep step evidence after task-row eviction.
+
+Policy mode exits `0` on pass, `1` on regression or `2` on an indeterminate decision or invalid input.
+It normally writes the `laqu.compare` report. `--decision-json` writes a single `laqu.compare-decision`
+v1 object with `status`, `issues` and `violations`. Keep the report output for the full comparison.
+For the same policy evaluation in JavaScript or TypeScript, pass an existing `compareRecordings()`
+report and the policy object to `evaluateRecordingPolicy()` from `@0disoft/laqu/events`.
 
 ## Decode Event Streams in JavaScript or TypeScript
 
