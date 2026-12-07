@@ -214,26 +214,30 @@ export class RecordingState {
         previous.task.workflowStep?.stepId !== source.workflowStep?.stepId)
     )
       throw new Error("workflow step identity changed within one run");
-    let parentId = source.parentId;
-    if (parentId !== undefined) {
-      const visited = new Set([source.id]);
-      while (parentId !== undefined) {
-        if (visited.has(parentId)) throw new Error("cyclic task hierarchy");
-        visited.add(parentId);
-        parentId = this.#tasks.get(parentId)?.task.parentId;
-      }
-    }
-    const parent = source.parentId === undefined ? undefined : this.#tasks.get(source.parentId);
-    if (parent !== undefined && source.depth !== parent.task.depth + 1)
-      throw new Error("task depth does not match parent");
     let hasChildren = previous?.hasChildren ?? false;
-    for (const childId of this.#children.get(source.id) ?? []) {
-      const node = this.#tasks.get(childId);
-      if (node !== undefined) {
-        if (node.task.depth !== source.depth + 1)
-          throw new Error("task depth does not match children");
-        hasChildren = true;
+    // Updates keep the validated links. New and reinserted tasks can connect retained nodes.
+    if (previous === undefined) {
+      let parentId = source.parentId;
+      if (parentId !== undefined) {
+        const visited = new Set([source.id]);
+        while (parentId !== undefined) {
+          if (visited.has(parentId)) throw new Error("cyclic task hierarchy");
+          visited.add(parentId);
+          parentId = this.#tasks.get(parentId)?.task.parentId;
+        }
       }
+      const parent = source.parentId === undefined ? undefined : this.#tasks.get(source.parentId);
+      if (parent !== undefined && source.depth !== parent.task.depth + 1)
+        throw new Error("task depth does not match parent");
+      for (const childId of this.#children.get(source.id) ?? []) {
+        const node = this.#tasks.get(childId);
+        if (node !== undefined) {
+          if (node.task.depth !== source.depth + 1)
+            throw new Error("task depth does not match children");
+          hasChildren = true;
+        }
+      }
+      if (parent !== undefined) parent.hasChildren = true;
     }
 
     this.#bytes += bytes - (previous?.bytes ?? 0);
@@ -260,7 +264,6 @@ export class RecordingState {
         children.add(source.id);
       }
     }
-    if (parent !== undefined) parent.hasChildren = true;
     this.#terminal.add(node);
     return node;
   }

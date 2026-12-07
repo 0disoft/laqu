@@ -172,6 +172,34 @@ test("viewer rejects cyclic trees, changed parents, wrong depth and active reten
   throws(() => state.apply(task("third")), /retention limit/u);
 });
 
+test("viewer validates reinserted parents against children retained across eviction", () => {
+  const state = new ViewState({ maxTasks: 2 });
+  const child = { parentId: "parent", depth: 1 };
+  state.apply(task("parent", "succeeded"));
+  state.apply(task("child", "running", child));
+  state.apply(task("other", "succeeded"));
+  state.apply(task("child", "running", { ...child, message: "still running" }));
+  deepStrictEqual(
+    state.snapshot().tasks.map(({ id }) => id),
+    ["child", "other"],
+  );
+
+  throws(
+    () => state.apply(task("parent", "running", { depth: 1 })),
+    /task depth does not match children/u,
+  );
+  state.apply(task("parent"));
+  const [parent, ...otherRoots] = state.snapshot().tasks;
+  deepStrictEqual(otherRoots, []);
+  ok(parent);
+  strictEqual(parent.id, "parent");
+  strictEqual(parent.aggregateFromChildren, true);
+  deepStrictEqual(
+    parent.children.map(({ id, message }) => [id, message]),
+    [["child", "still running"]],
+  );
+});
+
 test("real producer records can be viewed with clean stdout, failure details and final summary", async () => {
   const chunks: string[] = [];
   const runtime = createLaqu({
