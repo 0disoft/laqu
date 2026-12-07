@@ -499,6 +499,59 @@ test("compare matches recorded workflow steps across renamed titles and changed 
   });
 });
 
+test("compare keeps identical step IDs distinct across recorded workflows", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "laqu-step-compare-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const path = join(directory, "baseline.ndjson");
+  const makeRecording = async (keys: readonly string[], failedKey: string) => {
+    const stream = createTestStream();
+    const runtime = createLaqu({ format: "ndjson", statusStream: stream, env: {} });
+    try {
+      for (const recordingKey of keys) {
+        await runtime.workflow(
+          [
+            {
+              title: "Compile",
+              id: "compile",
+              task: () => {
+                if (recordingKey === failedKey) throw new Error("build failed");
+              },
+            },
+          ],
+          { recordingKey, exitOnError: false },
+        );
+      }
+    } finally {
+      await runtime.close();
+    }
+    return stream.text();
+  };
+
+  await writeFile(path, await makeRecording(["client", "server"], "client"));
+  const target = io(Readable.from([await makeRecording(["server", "client"], "server")]));
+  strictEqual(await runCompareCommand(["compare", path, "-", "--by-step"], target), 0);
+  strictEqual(target.stderr.text(), "");
+  deepStrictEqual(JSON.parse(target.stdout.text()).steps, {
+    baselineTruncated: false,
+    candidateTruncated: false,
+    matched: [
+      {
+        workflowKey: "client",
+        stepId: "compile",
+        baselineStatus: "failed",
+        candidateStatus: "succeeded",
+      },
+      {
+        workflowKey: "server",
+        stepId: "compile",
+        baselineStatus: "succeeded",
+        candidateStatus: "failed",
+      },
+    ],
+    unresolved: [],
+  });
+});
+
 test("compare marks duplicate, absent, non-terminal and partial step observations unresolved", async (t) => {
   const directory = await mkdtemp(join(tmpdir(), "laqu-step-compare-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
