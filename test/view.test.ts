@@ -1,6 +1,6 @@
 import { deepStrictEqual, ok, rejects, strictEqual, throws } from "node:assert";
-import { spawnSync } from "node:child_process";
-import { EventEmitter } from "node:events";
+import { fork, spawnSync } from "node:child_process";
+import { EventEmitter, once } from "node:events";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -431,3 +431,57 @@ test("packaged CLI entry reads files/stdin, prints help and reports missing file
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+test(
+  "packaged CLI exits with distinct signal codes while reading stdin",
+  { timeout: 10_000 },
+  async (t) => {
+    const directory = await mkdtemp(join(tmpdir(), "laqu-cli-signal-"));
+    t.after(() => rm(directory, { recursive: true, force: true }));
+    const baseline = join(directory, "baseline.ndjson");
+    await writeFile(baseline, encoded(summary(0)));
+    const entry = fileURLToPath(new URL("../src/cli.js", import.meta.url));
+    // IPC delivers the process signal event after stdin is being read on every platform.
+    const preload = `data:text/javascript,${encodeURIComponent(`
+    const onListener = (event) => {
+      if (event !== "readable") return;
+      process.stdin.off("newListener", onListener);
+      process.send("reading");
+    };
+    process.stdin.on("newListener", onListener);
+    process.once("message", (signal) => {
+      process.disconnect();
+      process.emit(signal, signal);
+    });
+  `)}`;
+
+    for (const { args, signal, code } of [
+      { args: ["inspect", "-"], signal: "SIGINT", code: 130 },
+      { args: ["compare", baseline, "-"], signal: "SIGTERM", code: 143 },
+    ]) {
+      const subprocess = fork(entry, args, {
+        execArgv: ["--import", preload],
+        stdio: ["pipe", "pipe", "pipe", "ipc"],
+      });
+      const closed = once(subprocess, "close");
+      t.after(() => {
+        subprocess.stdin?.destroy();
+        if (subprocess.exitCode === null && subprocess.signalCode === null) subprocess.kill();
+      });
+      const stdout: Buffer[] = [];
+      const stderr: Buffer[] = [];
+      subprocess.stdout?.on("data", (chunk: Buffer) => stdout.push(chunk));
+      subprocess.stderr?.on("data", (chunk: Buffer) => stderr.push(chunk));
+
+      const ready = await Promise.race([
+        once(subprocess, "message").then(([message]) => message),
+        closed.then(() => undefined),
+      ]);
+      strictEqual(ready, "reading", Buffer.concat(stderr).toString());
+      subprocess.send(signal);
+      deepStrictEqual(await closed, [code, null]);
+      strictEqual(Buffer.concat(stdout).toString(), "");
+      strictEqual(Buffer.concat(stderr).toString(), "");
+    }
+  },
+);
