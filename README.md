@@ -680,6 +680,7 @@ laqu view events.ndjson
 laqu view - --plain
 laqu view events.ndjson --require-summary
 laqu view events.ndjson --max-rows 8 --max-tasks 2000
+laqu view events.ndjson --max-line-bytes 2097152 --max-retained-bytes 33554432
 ```
 
 `view` accepts one UTF-8 NDJSON file or reads stdin when the file is omitted or `-`. A TTY stdin
@@ -700,11 +701,12 @@ versions, numeric fields, cyclic/inconsistent trees and records after a final su
 line numbers. Input record contents are not echoed in parse errors. Terminal controls and workflow
 command markers in records are sanitized/neutralized when displayed.
 
-The default limit is 1000 retained tasks (`--max-tasks` adjusts it), 200 retained logs and 16 MiB
-of retained source payload. Older terminal task rows/logs may be removed; a final source summary
-still supplies lifetime counts. If active tasks exceed limits the viewer fails explicitly. Records
-are limited to 1 MiB and hierarchy depth to 256. Task text fields are limited to 65,536 UTF-16 code
-units. Without a final summary the output explicitly labels its retained counts as incomplete.
+The default limits are 1,000 retained tasks, 200 retained logs, 16 MiB of retained task/log source
+payload and 1 MiB per line. Set `--max-tasks` for the task count, `--max-retained-bytes` for the
+retained payload or `--max-line-bytes` for the UTF-8 line size. Older terminal task rows/logs may
+be removed; a final source summary still supplies lifetime counts. If active tasks exceed the
+retention limits the viewer exits `2`. Hierarchy depth is limited to 256 and task text fields to
+65,536 UTF-16 code units. Without a final summary the output labels retained counts as incomplete.
 Use `--require-summary` when a script expects a final summary. The viewer still displays a
 valid partial recording, then exits `2` if no summary arrived. Empty and log-only runs may
 legitimately omit a summary and remain valid without this option.
@@ -816,7 +818,7 @@ Use `compareRecordings()` for the same comparison report in code.
 
 ```ts
 import { createReadStream } from "node:fs";
-import { compareRecordings } from "@0disoft/laqu/events";
+import { compareRecordings, evaluateRecordingComparison } from "@0disoft/laqu/events";
 
 async function* readRecording(path: string) {
   yield* createReadStream(path);
@@ -827,8 +829,14 @@ const report = await compareRecordings(
   readRecording("candidate.ndjson"),
   { stepMetrics: true },
 );
-console.log(report.delta, report.steps?.matched);
+const decision = evaluateRecordingComparison(report);
+console.log(decision, report.delta, report.steps?.matched);
 ```
+
+`evaluateRecordingComparison()` implements the same new-failure check as
+`compare --fail-on-new-failure`. Use `byStep: true` or `stepMetrics: true` to include the matching
+data. The result has status `pass`, `regression`, or `indeterminate`. An indeterminate result
+includes a `reason` code. The evaluator accepts an existing report and leaves its contents intact.
 
 ## GitHub Actions Output
 

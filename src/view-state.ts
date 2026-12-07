@@ -8,7 +8,7 @@ export class ViewState {
   #records: OutputRecord[] = [];
   #snapshotRevision: number | undefined;
 
-  constructor(options: { maxTasks?: number } = {}) {
+  constructor(options: { maxTasks?: number; maxBytes?: number } = {}) {
     this.#recording = new RecordingState({
       ...options,
       onRecord: (change) => {

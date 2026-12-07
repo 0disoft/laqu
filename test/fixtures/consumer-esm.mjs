@@ -7,6 +7,8 @@ import { setImmediate as nextTurn } from "node:timers/promises";
 
 import { createLaqu, formatBytes, LaquOutputError, LaquProcessError } from "@0disoft/laqu";
 import {
+  compareRecordings,
+  evaluateRecordingComparison,
   inspectRecording,
   LAQU_EVENT_SCHEMA_VERSION,
   readEventRecords,
@@ -57,6 +59,12 @@ await recordedWorkflow.runtime.workflow([{ id: "compile", title: "keyed step", t
   cancelRunningOnError: true,
 });
 await recordedWorkflow.close();
+const compareRecordedWorkflow = await compareRecordings(
+  Readable.from([recordedWorkflow.stderr.text()]),
+  Readable.from([recordedWorkflow.stderr.text()]),
+  { byStep: true },
+);
+assert.deepEqual(evaluateRecordingComparison(compareRecordedWorkflow), { status: "pass" });
 assert.deepEqual(
   assertTaskEvent(recordedWorkflow.events(), { title: "keyed step", status: "succeeded" }).task
     .workflowStep,

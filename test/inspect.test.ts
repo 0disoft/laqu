@@ -8,7 +8,13 @@ import test from "node:test";
 
 import { createLaqu } from "../src/index.js";
 import { logEvent, summaryEvent, type LaquEvent, type LaquTaskEvent } from "../src/events.js";
-import { compareRecordings, inspectRecording, readEventRecords } from "../src/events-entry.js";
+import {
+  compareRecordings,
+  evaluateRecordingComparison,
+  inspectRecording,
+  readEventRecords,
+  type RecordingComparisonDecision,
+} from "../src/events-entry.js";
 import { runCompareCommand, runInspectCommand } from "../src/inspect-cli.js";
 import { createTestStream } from "../src/testing-stream.js";
 import { runViewCommand } from "../src/view-cli.js";
@@ -724,6 +730,11 @@ test("compare can fail on a new logical step failure even with unchanged failure
   strictEqual(await runCompareCommand(["compare", path, "-", "--fail-on-new-failure"], gated), 1);
   strictEqual(gated.stdout.text(), report.stdout.text());
   strictEqual(gated.stderr.text(), "");
+  const comparison = await compareRecordings(input(...baseline), input(...candidate), {
+    byStep: true,
+  });
+  deepStrictEqual(evaluateRecordingComparison(comparison), { status: "regression" });
+  deepStrictEqual(comparison, JSON.parse(report.stdout.text()));
 
   const unchanged = io(input(...baseline));
   strictEqual(
@@ -732,6 +743,10 @@ test("compare can fail on a new logical step failure even with unchanged failure
   );
   strictEqual(JSON.parse(unchanged.stdout.text()).steps.matched[1].candidateStatus, "failed");
   strictEqual(unchanged.stderr.text(), "");
+  const unchangedComparison = await compareRecordings(input(...baseline), input(...baseline), {
+    byStep: true,
+  });
+  deepStrictEqual(evaluateRecordingComparison(unchangedComparison), { status: "pass" });
 });
 
 test("the opt-in failure check reports when matching cannot establish a verdict", async (t) => {
@@ -747,43 +762,77 @@ test("the opt-in failure check reports when matching cannot establish a verdict"
   const twoSucceeded = summaryEvent({ ...final.tasks, total: 2, succeeded: 2 }, 4);
   const full = [task("baseline", "succeeded", compile), final];
   const unkeyed = [task("unkeyed", "succeeded"), final];
-  const cases = [
+  const cases: {
+    name: string;
+    baseline: LaquEvent[];
+    candidate: LaquEvent[];
+    reason: Extract<RecordingComparisonDecision, { status: "indeterminate" }>["reason"];
+    maxTasks?: number;
+  }[] = [
     {
       name: "partial",
       baseline: full,
       candidate: full.slice(0, 1),
-      error: /both final summaries/u,
+      reason: "missing-final-summary",
     },
-    { name: "empty match", baseline: unkeyed, candidate: unkeyed },
-    { name: "missing key", baseline: full, candidate: unkeyed },
+    { name: "empty match", baseline: unkeyed, candidate: unkeyed, reason: "no-step-matches" },
+    { name: "missing key", baseline: full, candidate: unkeyed, reason: "unresolved-steps" },
     {
       name: "non-terminal",
       baseline: full,
       candidate: [task("running", "running", compile), running],
+      reason: "unresolved-steps",
     },
     {
       name: "duplicate key",
       baseline: full,
       candidate: [full[0]!, task("other", "succeeded", compile), twoSucceeded],
+      reason: "unresolved-steps",
     },
     {
       name: "evicted key",
       baseline: full,
       candidate: [full[0]!, unkeyed[0]!, twoSucceeded],
-      options: ["--max-tasks", "1"],
+      reason: "truncated-steps",
+      maxTasks: 1,
     },
   ];
-  for (const { name, baseline, candidate, error, options = [] } of cases) {
+  for (const { name, baseline, candidate, reason, maxTasks } of cases) {
     await writeFile(path, baseline.map(ndjsonLine).join(""));
     const report = io(input(...candidate));
     const gated = io(input(...candidate));
-    const args = ["compare", path, "-", ...options];
+    const args = [
+      "compare",
+      path,
+      "-",
+      ...(maxTasks === undefined ? [] : ["--max-tasks", `${maxTasks}`]),
+    ];
     strictEqual(await runCompareCommand([...args, "--by-step"], report), 0, name);
     strictEqual(await runCompareCommand([...args, "--fail-on-new-failure"], gated), 2, name);
     strictEqual(gated.stdout.text(), report.stdout.text(), name);
     strictEqual(report.stderr.text(), "", name);
-    match(gated.stderr.text(), error ?? /complete, unambiguous workflow step matches/u, name);
+    strictEqual(
+      gated.stderr.text(),
+      reason === "missing-final-summary"
+        ? "laqu: cannot check for new failures without both final summaries\n"
+        : "laqu: cannot check for new failures without complete, unambiguous workflow step matches\n",
+      name,
+    );
+    const comparison = await compareRecordings(input(...baseline), input(...candidate), {
+      byStep: true,
+      ...(maxTasks === undefined ? {} : { maxTasks }),
+    });
+    deepStrictEqual(
+      evaluateRecordingComparison(comparison),
+      { status: "indeterminate", reason },
+      name,
+    );
   }
+  const withoutSteps = await compareRecordings(input(...full), input(...full));
+  deepStrictEqual(evaluateRecordingComparison(withoutSteps), {
+    status: "indeterminate",
+    reason: "missing-step-comparison",
+  });
 });
 
 test("compare keeps identical step IDs distinct across recorded workflows", async (t) => {

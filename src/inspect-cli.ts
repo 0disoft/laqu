@@ -3,6 +3,7 @@ import {
   message,
   parseCliLimit,
   recordingErrorMessage,
+  recordingLimitUsage,
   runRecordingCommand,
   withRecordingInput,
   writeLines,
@@ -11,12 +12,12 @@ import {
 import {
   analyzeRecording,
   compareRecordingInputs,
+  evaluateRecordingComparison,
   type RecordingComparisonOptions,
-  type RecordingComparisonReport,
   type RecordingInspectionOptions,
 } from "./recording-inspection.js";
 
-const reportFlags = "[--json] [--max-tasks N] [--max-line-bytes N] [--max-retained-bytes N]";
+const reportFlags = `[--json] ${recordingLimitUsage}`;
 export const inspectUsage = `laqu inspect [file|-] ${reportFlags} [--require-summary]`;
 export const compareUsage = `laqu compare <baseline|-> <candidate|-> ${reportFlags} [--by-step] [--step-metrics] [--fail-on-new-failure]`;
 
@@ -83,13 +84,13 @@ function runReportCommand(
           case "--max-line-bytes":
             options = {
               ...options,
-              maxLineBytes: parseCliLimit(arg, args[++index], Number.MAX_SAFE_INTEGER),
+              maxLineBytes: parseCliLimit(arg, args[++index]),
             };
             continue;
           case "--max-retained-bytes":
             options = {
               ...options,
-              maxRetainedBytes: parseCliLimit(arg, args[++index], Number.MAX_SAFE_INTEGER),
+              maxRetainedBytes: parseCliLimit(arg, args[++index]),
             };
             continue;
         }
@@ -118,7 +119,14 @@ function runReportCommand(
     await writeLines(io.stdout, [json]);
     if (failOnNewFailure && report.schema === "laqu.compare") {
       io.signal?.throwIfAborted();
-      return checkForNewFailures(report);
+      const decision = evaluateRecordingComparison(report);
+      if (decision.status === "regression") return 1;
+      if (decision.status === "indeterminate")
+        throw new Error(
+          decision.reason === "missing-final-summary"
+            ? "cannot check for new failures without both final summaries"
+            : "cannot check for new failures without complete, unambiguous workflow step matches",
+        );
     }
     return undefined;
   });
@@ -163,30 +171,4 @@ async function comparePaths(
       inspectInput(side === "baseline" ? baselinePath : candidatePath, io, options, side, byStep),
     options,
   );
-}
-
-function checkForNewFailures({
-  baseline,
-  candidate,
-  steps,
-}: RecordingComparisonReport): 1 | undefined {
-  if (!baseline.hasFinalSummary || !candidate.hasFinalSummary)
-    throw new Error("cannot check for new failures without both final summaries");
-  if (
-    steps === undefined ||
-    steps.baselineTruncated ||
-    steps.candidateTruncated ||
-    steps.unresolved.length > 0 ||
-    steps.matched.length === 0
-  )
-    throw new Error(
-      "cannot check for new failures without complete, unambiguous workflow step matches",
-    );
-  if (
-    steps.matched.some(
-      (step) => step.baselineStatus !== "failed" && step.candidateStatus === "failed",
-    )
-  )
-    return 1;
-  return undefined;
 }

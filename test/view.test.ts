@@ -69,6 +69,98 @@ function io(text: string) {
   };
 }
 
+test("viewer can raise its UTF-8 line limit while preserving display validation and output", async () => {
+  const completed = task("compile", "succeeded");
+  const original = io(encoded(completed, summary()));
+  strictEqual(await runViewCommand(["view", "--plain"], original), 0);
+
+  const longLine = JSON.stringify({ ...completed, extra: "한".repeat(350_000) });
+  const bytes = Buffer.byteLength(longLine);
+  const recording = `${longLine}\n${encoded(summary())}`;
+  const defaults = io(recording);
+  strictEqual(await runViewCommand(["view", "--plain"], defaults), 2);
+  strictEqual(defaults.stdout.text(), "");
+  ok(defaults.stderr.text().includes("1048576 bytes"));
+
+  const tooLow = io(recording);
+  strictEqual(
+    await runViewCommand(["view", "--plain", "--max-line-bytes", `${bytes - 1}`], tooLow),
+    2,
+  );
+  strictEqual(tooLow.stdout.text(), "");
+  ok(tooLow.stderr.text().includes("increase --max-line-bytes"));
+
+  const raised = io(recording);
+  strictEqual(await runViewCommand(["view", "--plain", "--max-line-bytes", `${bytes}`], raised), 0);
+  strictEqual(raised.stdout.text(), "");
+  strictEqual(raised.stderr.text(), original.stderr.text());
+
+  const invalid = io(encoded(task("compile", "succeeded", { title: "a".repeat(65_537) })));
+  strictEqual(
+    await runViewCommand(["view", "--plain", "--max-line-bytes", `${bytes}`], invalid),
+    2,
+  );
+  ok(invalid.stderr.text().includes("line 1: invalid title"));
+});
+
+test("viewer byte retention evicts old terminal tasks and rejects an oversized active set", async () => {
+  const first = task("작업1", "succeeded");
+  const second = task("작업2", "succeeded");
+  const recorded = encoded(first, second, summary(2));
+  const baseline = io(recorded);
+  strictEqual(await runViewCommand(["view", "--plain"], baseline), 0);
+  ok(!baseline.stderr.text().includes("Older completed rows"));
+
+  const restricted = io(recorded);
+  const terminalBytes = Buffer.byteLength(encoded(first));
+  strictEqual(
+    await runViewCommand(
+      ["view", "--plain", "--max-retained-bytes", `${terminalBytes}`],
+      restricted,
+    ),
+    0,
+  );
+  strictEqual(restricted.stdout.text(), "");
+  ok(restricted.stderr.text().includes("Older completed rows were omitted"));
+  ok(restricted.stderr.text().includes("Recorded summary: 2 total"));
+
+  const activeLine = encoded(task("작업1"));
+  const activeBytes = Buffer.byteLength(activeLine);
+  const tooLow = io(activeLine);
+  strictEqual(
+    await runViewCommand(["view", "--plain", "--max-retained-bytes", `${activeBytes - 1}`], tooLow),
+    2,
+  );
+  strictEqual(tooLow.stdout.text(), "");
+  ok(
+    tooLow.stderr
+      .text()
+      .includes(`retained bytes exceed ${activeBytes - 1}, increase --max-retained-bytes`),
+  );
+
+  const fits = io(activeLine);
+  strictEqual(
+    await runViewCommand(["view", "--plain", "--max-retained-bytes", `${activeBytes}`], fits),
+    0,
+  );
+  strictEqual(fits.stdout.text(), "");
+  ok(fits.stderr.text().includes("No final summary; retained task counts: 1 total"));
+});
+
+test("viewer byte options reject invalid values before emitting a frame", async () => {
+  for (const flag of ["--max-line-bytes", "--max-retained-bytes"]) {
+    for (const value of [[], ["0"], ["-1"], ["1.5"], ["9007199254740992"]]) {
+      const target = io(encoded(summary(0)));
+      strictEqual(await runViewCommand(["view", flag, ...value], target), 2);
+      strictEqual(target.stdout.text(), "");
+      strictEqual(
+        target.stderr.text(),
+        `laqu: ${flag} requires an integer between 1 and 9007199254740991\n`,
+      );
+    }
+  }
+});
+
 test("plain replay matches full snapshots across updates, late links, eviction and reinsertion", () => {
   const full = new ViewState({ maxTasks: 4 });
   const replay = new ViewState({ maxTasks: 4 });
@@ -507,7 +599,10 @@ test("packaged CLI entry reads files/stdin, prints help and reports missing file
     }
     const help = spawnSync(process.execPath, [entry, "--help"], { encoding: "utf8" });
     strictEqual(help.status, 0);
-    ok(help.stdout.includes("Usage: laqu view"));
+    const [viewUsage = ""] = help.stdout.split("\n");
+    ok(viewUsage.includes("Usage: laqu view"));
+    ok(viewUsage.includes("--max-line-bytes N"));
+    ok(viewUsage.includes("--max-retained-bytes N"));
     const missing = spawnSync(
       process.execPath,
       [entry, "view", join(directory, "missing.ndjson")],
@@ -544,6 +639,8 @@ test(
   `)}`;
 
     for (const { args, signal, code } of [
+      { args: ["view", "-", "--max-line-bytes", "1024"], signal: "SIGINT", code: 130 },
+      { args: ["view", "-", "--max-retained-bytes", "1024"], signal: "SIGTERM", code: 143 },
       { args: ["inspect", "-"], signal: "SIGINT", code: 130 },
       { args: ["compare", baseline, "-"], signal: "SIGTERM", code: 143 },
     ]) {
@@ -569,7 +666,12 @@ test(
       subprocess.send(signal);
       deepStrictEqual(await closed, [code, null]);
       strictEqual(Buffer.concat(stdout).toString(), "");
-      strictEqual(Buffer.concat(stderr).toString(), "");
+      strictEqual(
+        Buffer.concat(stderr).toString(),
+        args[0] === "view"
+          ? "No final summary; retained task counts: 0 total · 0 running · 0 succeeded · 0 failed · 0 cancelled · 0 skipped\n"
+          : "",
+      );
     }
   },
 );

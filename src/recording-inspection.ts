@@ -8,6 +8,7 @@ import {
 import {
   collectWorkflowSteps,
   compareWorkflowSteps,
+  type RecordingStepComparison,
   type WorkflowSteps,
 } from "./workflow-comparison.js";
 
@@ -35,7 +36,43 @@ export interface RecordingComparisonReport {
   readonly baseline: RecordingInspectionReport;
   readonly candidate: RecordingInspectionReport;
   readonly delta: RecordingInspectionReport["tasks"] | null;
-  readonly steps?: ReturnType<typeof compareWorkflowSteps>;
+  readonly steps?: RecordingStepComparison;
+}
+
+export type RecordingComparisonDecision =
+  | { readonly status: "pass" }
+  | { readonly status: "regression" }
+  | {
+      readonly status: "indeterminate";
+      readonly reason:
+        | "missing-final-summary"
+        | "missing-step-comparison"
+        | "truncated-steps"
+        | "unresolved-steps"
+        | "no-step-matches";
+    };
+
+/** Evaluate newly failed workflow steps in a comparison report produced with step matching. */
+export function evaluateRecordingComparison({
+  baseline,
+  candidate,
+  steps,
+}: RecordingComparisonReport): RecordingComparisonDecision {
+  if (!baseline.hasFinalSummary || !candidate.hasFinalSummary)
+    return { status: "indeterminate", reason: "missing-final-summary" };
+  if (steps === undefined) return { status: "indeterminate", reason: "missing-step-comparison" };
+  if (steps.baselineTruncated || steps.candidateTruncated)
+    return { status: "indeterminate", reason: "truncated-steps" };
+  if (steps.unresolved.length > 0) return { status: "indeterminate", reason: "unresolved-steps" };
+  if (steps.matched.length === 0) return { status: "indeterminate", reason: "no-step-matches" };
+
+  return {
+    status: steps.matched.some(
+      (step) => step.baselineStatus !== "failed" && step.candidateStatus === "failed",
+    )
+      ? "regression"
+      : "pass",
+  };
 }
 
 export async function inspectRecording(

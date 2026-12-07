@@ -212,7 +212,17 @@ try {
   writeFileSync(recording, ndjson.stderr, "utf8");
   const viewerFile = spawnSync(
     process.execPath,
-    [cli, "view", recording, "--plain", "--require-summary"],
+    [
+      cli,
+      "view",
+      recording,
+      "--plain",
+      "--require-summary",
+      "--max-line-bytes",
+      "1048576",
+      "--max-retained-bytes",
+      "16777216",
+    ],
     {
       encoding: "utf8",
     },

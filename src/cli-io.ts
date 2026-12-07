@@ -7,6 +7,8 @@ import { NullRenderer } from "./renderer.js";
 import type { RuntimeEnvironment, StreamTarget } from "./types.js";
 import { sanitizeText } from "./width.js";
 
+export const recordingLimitUsage = "[--max-tasks N] [--max-line-bytes N] [--max-retained-bytes N]";
+
 export interface CliIO {
   stdin: Readable & { isTTY?: boolean };
   stdout: StreamTarget;
@@ -63,7 +65,11 @@ export function recordingErrorMessage(error: Error, byteOptions = false): string
   return error.message;
 }
 
-export function parseCliLimit(flag: string, value: string | undefined, max = 100_000): number {
+export function parseCliLimit(flag: string, value: string | undefined): number {
+  const max =
+    flag === "--max-line-bytes" || flag === "--max-retained-bytes"
+      ? Number.MAX_SAFE_INTEGER
+      : 100_000;
   const limit = Number(value);
   if (
     value === undefined ||

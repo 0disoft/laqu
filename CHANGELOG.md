@@ -5,6 +5,12 @@ Notable user-facing changes to `@0disoft/laqu` are recorded here. The project fo
 
 ## [Unreleased]
 
+### Added
+
+- `evaluateRecordingComparison()` in `@0disoft/laqu/events` exposes the new-failure check with a
+  typed verdict and reason codes for incomplete comparisons.
+- `laqu view` accepts `--max-line-bytes` and `--max-retained-bytes` to adjust its byte limits.
+
 ## [2.12.0] - 2026-12-07
 
 ### Added

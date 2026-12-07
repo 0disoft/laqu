@@ -231,10 +231,27 @@ failure names the affected side and retains the original error as its cause. Can
 rejects with the signal's reason. The API writes to no output stream and returns a report for
 valid partial recordings.
 
+`evaluateRecordingComparison(report)` returns a `RecordingComparisonDecision` using the same
+new-failure check as `compare --fail-on-new-failure`. It consumes the existing report without
+mutating it or performing I/O. `pass` means no matched step newly failed. `regression` means a
+matched step newly failed. For `indeterminate`, `reason` is the first applicable code in this order:
+
+- `missing-final-summary` when either side lacks a final summary.
+- `missing-step-comparison` when the report has no `steps`. Set `byStep` or `stepMetrics`.
+- `truncated-steps` when either side evicted a keyed task.
+- `unresolved-steps` when a keyed step cannot be matched unambiguously as terminal on both sides.
+  `report.steps.unresolved` contains the observations for each side.
+- `no-step-matches` when the reports have no matched steps.
+
+`RecordingStepComparison` names the type of the existing `report.steps` field.
+
 ## NDJSON Viewer CLI
 
 The additive package bin `laqu` points to `dist/cli.js`. `laqu view [file|-]` displays one recorded
-v1 NDJSON run; `--plain`, `--max-rows N` and `--max-tasks N` control presentation and retention.
+v1 NDJSON run. `--plain`, `--max-rows N` and `--max-tasks N` control presentation and retention.
+`--max-line-bytes N` and `--max-retained-bytes N` accept positive safe integers in bytes and
+default to 1 MiB per UTF-8 line and 16 MiB of retained task/log source payload, respectively.
+The viewer's field, depth and task-count limits still apply when setting either byte limit.
 `--help` writes usage to stdout, while viewing uses stderr. Valid input returns 0 even if recorded
 tasks failed; malformed input/arguments/output failures return 2. The executable owns its signal
 cleanup and returns 130/143 for SIGINT/SIGTERM. Importing the library installs no new handlers.

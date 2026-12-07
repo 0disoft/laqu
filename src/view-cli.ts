@@ -2,6 +2,8 @@ import type { Readable } from "node:stream";
 import {
   message,
   parseCliLimit,
+  recordingErrorMessage,
+  recordingLimitUsage,
   runRecordingCommand,
   withRecordingInput,
   type CliIO,
@@ -12,10 +14,10 @@ import { AnsiLiveRenderer, PlainLogRenderer, type Frame, type Renderer } from ".
 import { compileTheme } from "./theme.js";
 import { wrapToColumns } from "./width.js";
 import { readViewEventRecords } from "./view-parse.js";
-import { defaultMaxRecordingTasks } from "./recording-state.js";
+import { defaultMaxRecordingTasks, defaultMaxRetainedBytes } from "./recording-state.js";
 import { ViewState } from "./view-state.js";
 
-const usage = `Usage: laqu view [file|-] [--plain] [--max-rows N] [--max-tasks N] [--require-summary]\n       ${inspectUsage}\n       ${compareUsage}\n       laqu --help\n\nRead schema-v1 NDJSON from a file or stdin. View status stays on stderr.\nUse --require-summary with view or inspect to fail if the recording ends without a final summary.\nExit 0: valid input read (including recorded task failures). Exit 2: argument/input/output error.\n`;
+const usage = `Usage: laqu view [file|-] [--plain] [--max-rows N] ${recordingLimitUsage} [--require-summary]\n       ${inspectUsage}\n       ${compareUsage}\n       laqu --help\n\nRead schema-v1 NDJSON from a file or stdin. View status stays on stderr.\nUse --require-summary with view or inspect to fail if the recording ends without a final summary.\nExit 0: valid input read (including recorded task failures). Exit 2: argument/input/output error.\n`;
 
 export function runViewCommand(args: readonly string[], io: CliIO): Promise<number> {
   return runRecordingCommand(io, "viewer failed", async () => {
@@ -29,6 +31,8 @@ export function runViewCommand(args: readonly string[], io: CliIO): Promise<numb
     let requireSummary = false;
     let maxRows = 12;
     let maxTasks = defaultMaxRecordingTasks;
+    let maxLineBytes: number | undefined;
+    let maxRetainedBytes: number | undefined;
     let literal = false;
     for (let index = 1; index < args.length; index++) {
       const arg = args[index]!;
@@ -48,10 +52,18 @@ export function runViewCommand(args: readonly string[], io: CliIO): Promise<numb
         requireSummary = true;
         continue;
       }
-      if (!literal && (arg === "--max-rows" || arg === "--max-tasks")) {
+      if (
+        !literal &&
+        (arg === "--max-rows" ||
+          arg === "--max-tasks" ||
+          arg === "--max-line-bytes" ||
+          arg === "--max-retained-bytes")
+      ) {
         const limit = parseCliLimit(arg, args[++index]);
         if (arg === "--max-rows") maxRows = limit;
-        else maxTasks = limit;
+        else if (arg === "--max-tasks") maxTasks = limit;
+        else if (arg === "--max-line-bytes") maxLineBytes = limit;
+        else maxRetainedBytes = limit;
         continue;
       }
       if (!literal && arg.startsWith("-") && arg !== "-") throw new Error(`unknown option ${arg}`);
@@ -59,7 +71,7 @@ export function runViewCommand(args: readonly string[], io: CliIO): Promise<numb
       path = arg;
     }
     await withRecordingInput(path, io, (input) =>
-      view(input, io, { plain, maxRows, maxTasks, requireSummary }),
+      view(input, io, { plain, maxRows, maxTasks, maxLineBytes, maxRetainedBytes, requireSummary }),
     );
   });
 }
@@ -71,11 +83,15 @@ async function view(
     plain,
     maxRows,
     maxTasks,
+    maxLineBytes,
+    maxRetainedBytes,
     requireSummary,
   }: {
     plain: boolean;
     maxRows: number;
     maxTasks: number;
+    maxLineBytes: number | undefined;
+    maxRetainedBytes: number | undefined;
     requireSummary: boolean;
   },
 ): Promise<void> {
@@ -83,7 +99,7 @@ async function view(
     !plain && io.stderr.isTTY === true && io.env["CI"] === undefined && io.env["TERM"] !== "dumb";
   const columns = () => Math.max(1, Math.min(1000, io.stderr.columns ?? 80));
   const rows = () => Math.max(1, Math.min(io.stderr.rows ?? maxRows, maxRows));
-  const state = new ViewState({ maxTasks });
+  const state = new ViewState({ maxTasks, maxBytes: maxRetainedBytes ?? defaultMaxRetainedBytes });
   const theme = compileTheme({ useColor: live && io.env["NO_COLOR"] === undefined });
   const base = live
     ? new AnsiLiveRenderer(theme, columns, rows, ["eta", "rate", "elapsed"])
@@ -166,7 +182,7 @@ async function view(
     if (outputSignal.aborted) throw outputSignal.reason;
     if (live && target.on !== undefined && target.off !== undefined) target.on("resize", onResize);
     let count = 0;
-    for await (const record of readViewEventRecords(input)) {
+    for await (const record of readViewEventRecords(input, maxLineBytes)) {
       io.signal?.throwIfAborted();
       state.applyRecord(record);
       dirty = true;
@@ -191,7 +207,14 @@ async function view(
     }
   }
   if (deliveryFailure !== undefined) throw deliveryFailure.error;
-  if (original !== undefined) throw original.error;
+  if (original !== undefined) {
+    const { error } = original;
+    if ((maxLineBytes !== undefined || maxRetainedBytes !== undefined) && error instanceof Error) {
+      const description = recordingErrorMessage(error, true);
+      if (description !== error.message) throw new Error(description, { cause: error });
+    }
+    throw error;
+  }
   if (requireSummary && !state.hasFinalSummary)
     throw new Error("recording is missing a final summary");
 }

@@ -21,6 +21,30 @@ type StepObservation =
   | { state: "known"; status: TerminalTaskStatus }
   | { state: "missing" | "ambiguous" | "partial" | "truncated" | "non-terminal" };
 
+interface StepMetricsComparison {
+  baseline: LaquWorkflowStepMetrics | null;
+  candidate: LaquWorkflowStepMetrics | null;
+  delta: { attempts: number; executionMs: number; retryWaitMs: number } | null;
+}
+
+export interface RecordingStepComparison {
+  baselineTruncated: boolean;
+  candidateTruncated: boolean;
+  matched: {
+    workflowKey: string;
+    stepId: string;
+    baselineStatus: TerminalTaskStatus;
+    candidateStatus: TerminalTaskStatus;
+    metrics?: StepMetricsComparison;
+  }[];
+  unresolved: {
+    workflowKey: string;
+    stepId: string;
+    baseline: StepObservation;
+    candidate: StepObservation;
+  }[];
+}
+
 export function collectWorkflowSteps(recording: RecordingState): WorkflowSteps {
   const entries = new Map<string, ObservedStep>();
   for (const { task } of recording.tasks()) {
@@ -48,10 +72,10 @@ export function compareWorkflowSteps(
   baseline: WorkflowSteps,
   candidate: WorkflowSteps,
   stepMetrics: boolean,
-) {
+): RecordingStepComparison {
   const keys = new Set([...baseline.entries.keys(), ...candidate.entries.keys()]);
-  const matched = [];
-  const unresolved = [];
+  const matched: RecordingStepComparison["matched"] = [];
+  const unresolved: RecordingStepComparison["unresolved"] = [];
   for (const key of [...keys].sort()) {
     const left = baseline.entries.get(key);
     const right = candidate.entries.get(key);
@@ -80,7 +104,7 @@ export function compareWorkflowSteps(
 function compareStepMetrics(
   baseline: LaquWorkflowStepMetrics | undefined,
   candidate: LaquWorkflowStepMetrics | undefined,
-) {
+): StepMetricsComparison {
   return {
     baseline: baseline ?? null,
     candidate: candidate ?? null,

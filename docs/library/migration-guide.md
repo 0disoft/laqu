@@ -3,6 +3,13 @@
 - Status: Active
 - Owner: Maintainers
 
+## Upgrading to 2.13.0
+
+To apply the CLI's new-failure check in your own program, call `evaluateRecordingComparison()`
+from `@0disoft/laqu/events` on a report produced with `byStep: true` or `stepMetrics: true`.
+For larger recordings, set `view --max-line-bytes` or `--max-retained-bytes` as needed. Existing
+imports, recording/report formats, viewer defaults and exit codes need no migration.
+
 ## Upgrading to 2.12.0
 
 Existing recordings and CLI invocations keep their defaults. Use `laqu inspect --require-summary`

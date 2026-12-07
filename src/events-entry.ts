@@ -1,12 +1,15 @@
 export { readEventRecords, type EventRecord, type EventReaderOptions } from "./event-decoder.js";
 export {
   compareRecordings,
+  evaluateRecordingComparison,
   inspectRecording,
+  type RecordingComparisonDecision,
   type RecordingComparisonOptions,
   type RecordingComparisonReport,
   type RecordingInspectionOptions,
 } from "./recording-inspection.js";
 export type { RecordingFailedTask, RecordingInspectionReport } from "./recording-state.js";
+export type { RecordingStepComparison } from "./workflow-comparison.js";
 export {
   LAQU_EVENT_SCHEMA,
   LAQU_EVENT_SCHEMA_VERSION,
