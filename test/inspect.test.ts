@@ -633,7 +633,11 @@ test("compare step metrics report signed deltas and preserve missing versus meas
     ...result,
     steps: {
       ...result.steps,
-      matched: result.steps?.matched.map(({ metrics: _, ...match }) => match),
+      matched: result.steps?.matched.map((match) => {
+        const legacyMatch = { ...match };
+        delete legacyMatch.metrics;
+        return legacyMatch;
+      }),
     },
   });
 

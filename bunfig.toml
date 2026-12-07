@@ -6,4 +6,3 @@ saveTextLockfile = true
 [test]
 coverage = false
 coverageSkipTestFiles = true
-
