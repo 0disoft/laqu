@@ -58,6 +58,7 @@ export class RecordingState {
   #bytes = 0;
   #sequence = 0;
   #insertionOrder = 0;
+  #taskTreeRevision = 0;
   #createdAt = 0;
   #pruned = false;
   #prunedFailure = false;
@@ -90,6 +91,10 @@ export class RecordingState {
 
   get createdAt(): number {
     return this.#createdAt;
+  }
+
+  get taskTreeRevision(): number {
+    return this.#taskTreeRevision;
   }
 
   tasks(): IterableIterator<RecordedTask> {
@@ -160,6 +165,7 @@ export class RecordingState {
         );
       const { id, parentId, status, workflowStep } = candidate.task;
       this.#tasks.delete(id);
+      this.#taskTreeRevision++;
       if (parentId !== undefined) {
         const children = this.#children.get(parentId);
         children?.delete(id);
@@ -256,6 +262,7 @@ export class RecordingState {
     node.hasChildren = hasChildren;
     if (previous === undefined) {
       this.#tasks.set(source.id, node);
+      this.#taskTreeRevision++;
       if (source.parentId !== undefined) {
         let children = this.#children.get(source.parentId);
         if (children === undefined) {

@@ -3,6 +3,17 @@
 - Status: Active
 - Owner: Maintainers
 
+## Upgrading to 2.12.0
+
+Existing recordings and CLI invocations keep their defaults. Use `laqu inspect --require-summary`
+when a final summary is required, or `laqu compare --fail-on-new-failure` to fail a CI check
+when a matched workflow step newly fails. The comparison check requires complete summaries
+and unambiguous matches. Use `compareRecordings()` from `@0disoft/laqu/events` for a typed report.
+
+To compare attempts, execution time, and retry wait, opt into `recordStepMetrics` with a stable
+workflow recording key and step IDs, then use `laqu compare --step-metrics` or
+`compareRecordings(..., { stepMetrics: true })`. Older recordings can still be compared.
+
 ## Upgrading to 2.9.0
 
 Existing 2.x consumers can keep their imports, workflow definitions and output defaults. To

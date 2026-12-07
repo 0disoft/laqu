@@ -8,7 +8,7 @@ import test from "node:test";
 
 import { createLaqu } from "../src/index.js";
 import { logEvent, summaryEvent, type LaquEvent, type LaquTaskEvent } from "../src/events.js";
-import { inspectRecording, readEventRecords } from "../src/events-entry.js";
+import { compareRecordings, inspectRecording, readEventRecords } from "../src/events-entry.js";
 import { runCompareCommand, runInspectCommand } from "../src/inspect-cli.js";
 import { createTestStream } from "../src/testing-stream.js";
 import { runViewCommand } from "../src/view-cli.js";
@@ -114,6 +114,45 @@ test("the public inspector streams records and returns the same report as the CL
   const target = io(input(old, record, final));
   strictEqual(await runInspectCommand(["inspect", "--max-tasks", "1"], target), 0);
   deepStrictEqual(JSON.parse(target.stdout.text()), report);
+});
+
+test("inspect only requires a final summary when requested", async () => {
+  const empty = summaryEvent(
+    { total: 0, running: 0, succeeded: 0, failed: 0, cancelled: 0, skipped: 0 },
+    2,
+  );
+  const failed = summaryEvent(
+    { total: 1, running: 0, succeeded: 0, failed: 1, cancelled: 0, skipped: 0 },
+    2,
+  );
+  for (const events of [[empty], [task("failed", "failed"), failed]]) {
+    const normal = io(input(...events));
+    const strict = io(input(...events));
+    strictEqual(await runInspectCommand(["inspect"], normal), 0);
+    strictEqual(await runInspectCommand(["inspect", "--require-summary", "-"], strict), 0);
+    strictEqual(strict.stdout.text(), normal.stdout.text());
+    strictEqual(strict.stderr.text(), "");
+  }
+
+  for (const events of [[], [logEvent("log only", 0)], [task("unfinished", "running")]]) {
+    const normal = io(input(...events));
+    const strict = io(input(...events));
+    strictEqual(await runInspectCommand(["inspect"], normal), 0);
+    strictEqual(JSON.parse(normal.stdout.text()).countsSource, "retained-tasks");
+    strictEqual(await runInspectCommand(["inspect", "--require-summary"], strict), 2);
+    strictEqual(strict.stdout.text(), "");
+    strictEqual(strict.stderr.text(), "laqu: recording is missing a final summary\n");
+    strictEqual(strict.stdin.destroyed, true);
+  }
+
+  const trailing = io(input(empty, logEvent("late", 3)));
+  strictEqual(await runInspectCommand(["inspect", "--require-summary"], trailing), 2);
+  strictEqual(trailing.stdout.text(), "");
+  match(trailing.stderr.text(), /^laqu: line 2: events after the final summary/u);
+
+  const compare = io();
+  strictEqual(await runCompareCommand(["compare", "--require-summary"], compare), 2);
+  strictEqual(compare.stderr.text(), "laqu: unknown option --require-summary\n");
 });
 
 test("the public inspector validates aggregate state, closes iteration on errors, and observes abort", async () => {
@@ -484,6 +523,12 @@ test("compare matches recorded workflow steps across renamed titles and changed 
   strictEqual(await runCompareCommand(["compare", path, "-", "--by-step"], extended), 0);
   const { steps, ...comparison } = JSON.parse(extended.stdout.text());
   deepStrictEqual(comparison, JSON.parse(normal.stdout.text()));
+  deepStrictEqual(
+    await compareRecordings(Readable.from([baseline]), Readable.from([candidate]), {
+      byStep: true,
+    }),
+    JSON.parse(extended.stdout.text()),
+  );
   deepStrictEqual(steps, {
     baselineTruncated: false,
     candidateTruncated: false,
@@ -497,6 +542,244 @@ test("compare matches recorded workflow steps across renamed titles and changed 
     ],
     unresolved: [],
   });
+});
+
+test("the public comparison streams baseline first and reports a null delta for a partial input", async () => {
+  const reads: string[] = [];
+  async function* baseline() {
+    reads.push("baseline start");
+    yield Buffer.from(ndjsonLine(task("active", "running")));
+    reads.push("baseline end");
+  }
+  async function* candidate() {
+    reads.push("candidate start");
+    yield ndjsonLine(
+      summaryEvent({ total: 0, running: 0, succeeded: 0, failed: 0, cancelled: 0, skipped: 0 }, 2),
+    );
+  }
+  const report = await compareRecordings(baseline(), candidate());
+  deepStrictEqual(reads, ["baseline start", "baseline end", "candidate start"]);
+  strictEqual(report.schema, "laqu.compare");
+  strictEqual(report.version, 1);
+  strictEqual(report.baseline.tasks.running, 1);
+  strictEqual(report.candidate.hasFinalSummary, true);
+  strictEqual(report.delta, null);
+  strictEqual("steps" in report, false);
+});
+
+test("compare step metrics report signed deltas and preserve missing versus measured zero", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "laqu-compare-metrics-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const path = join(directory, "baseline.ndjson");
+  const key = (stepId: string) => ({ workflowStep: { workflowKey: "build", stepId } });
+  const measured = { attempts: 2, executionMs: 12.5, retryWaitMs: 7 };
+  const newer = { attempts: 1, executionMs: 16, retryWaitMs: 0 };
+  const zero = { attempts: 0, executionMs: 0, retryWaitMs: 0 };
+  const final = summaryEvent(
+    { total: 4, running: 0, succeeded: 2, failed: 0, cancelled: 0, skipped: 2 },
+    5,
+  );
+  const failed = summaryEvent({ ...final.tasks, succeeded: 1, failed: 1 }, 5);
+  const baseline = [
+    task("a", "succeeded", { ...key("compile"), workflowStepMetrics: measured }),
+    task("b", "skipped", key("legacy")),
+    task("c", "skipped", key("unmeasured")),
+    task("d", "succeeded", { ...key("same"), workflowStepMetrics: measured }),
+    final,
+  ];
+  const candidate = [
+    task("new-a", "failed", { ...key("compile"), workflowStepMetrics: newer }),
+    task("new-b", "skipped", { ...key("legacy"), workflowStepMetrics: zero }),
+    task("new-c", "skipped", key("unmeasured")),
+    task("new-d", "succeeded", { ...key("same"), workflowStepMetrics: measured }),
+    failed,
+  ];
+  await writeFile(path, baseline.map(ndjsonLine).join(""));
+  const result = await compareRecordings(input(...baseline), input(...candidate), {
+    stepMetrics: true,
+  });
+  deepStrictEqual(
+    result.steps?.matched.map(({ stepId, metrics }) => [stepId, metrics]),
+    [
+      [
+        "compile",
+        {
+          baseline: measured,
+          candidate: newer,
+          delta: { attempts: -1, executionMs: 3.5, retryWaitMs: -7 },
+        },
+      ],
+      ["legacy", { baseline: null, candidate: zero, delta: null }],
+      ["same", { baseline: measured, candidate: measured, delta: zero }],
+      ["unmeasured", { baseline: null, candidate: null, delta: null }],
+    ],
+  );
+  const plain = io(input(...candidate));
+  const metrics = io(input(...candidate));
+  const gated = io(input(...candidate));
+  strictEqual(await runCompareCommand(["compare", path, "-", "--by-step"], plain), 0);
+  strictEqual(await runCompareCommand(["compare", path, "-", "--step-metrics"], metrics), 0);
+  strictEqual(
+    await runCompareCommand(
+      ["compare", path, "-", "--step-metrics", "--fail-on-new-failure"],
+      gated,
+    ),
+    1,
+  );
+  deepStrictEqual(JSON.parse(metrics.stdout.text()), result);
+  strictEqual(gated.stdout.text(), metrics.stdout.text());
+  strictEqual(gated.stderr.text(), "");
+  deepStrictEqual(JSON.parse(plain.stdout.text()), {
+    ...result,
+    steps: {
+      ...result.steps,
+      matched: result.steps?.matched.map(({ metrics: _, ...match }) => match),
+    },
+  });
+
+  const partial = await compareRecordings(input(...baseline), input(...candidate.slice(0, -1)), {
+    stepMetrics: true,
+  });
+  strictEqual(partial.delta, null);
+  deepStrictEqual(partial.steps?.matched, []);
+  strictEqual(partial.steps?.unresolved.length, 4);
+  strictEqual(
+    partial.steps?.unresolved.some((step) => "metrics" in step),
+    false,
+  );
+});
+
+test("the public comparison identifies invalid inputs and preserves the underlying error", async () => {
+  let candidateRead = false;
+  async function* candidate() {
+    candidateRead = true;
+    yield ndjsonLine(logEvent("candidate", 1));
+  }
+  await rejects(
+    compareRecordings(input(logEvent("too long", 1)), candidate(), { maxLineBytes: 1 }),
+    { message: /baseline: line 1: record exceeds 1 bytes/u },
+  );
+  strictEqual(candidateRead, false);
+
+  const failure = new Error("input unavailable");
+  async function* brokenCandidate() {
+    yield ndjsonLine(logEvent("started candidate", 1));
+    throw failure;
+  }
+  await rejects(compareRecordings(input(), brokenCandidate()), {
+    message: "candidate: input unavailable",
+    cause: failure,
+  });
+});
+
+test("the public comparison preserves cancellation and closes the current iterator", async () => {
+  const controller = new AbortController();
+  const reason = new Error("stop comparison");
+  let closed = false;
+  async function* candidate() {
+    try {
+      yield ndjsonLine(logEvent("started candidate", 1));
+      controller.abort(reason);
+      yield ndjsonLine(logEvent("aborted candidate", 2));
+    } finally {
+      closed = true;
+    }
+  }
+  await rejects(
+    compareRecordings(input(), candidate(), { signal: controller.signal }),
+    (error) => error === reason,
+  );
+  strictEqual(closed, true);
+});
+
+test("compare can fail on a new logical step failure even with unchanged failure totals", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "laqu-compare-gate-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const path = join(directory, "baseline.ndjson");
+  const key = (stepId: string) => ({ workflowStep: { workflowKey: "build", stepId } });
+  const final = summaryEvent(
+    { total: 2, running: 0, succeeded: 1, failed: 1, cancelled: 0, skipped: 0 },
+    4,
+  );
+  const baseline = [
+    task("old-1", "failed", key("lint")),
+    task("old-2", "succeeded", key("compile")),
+    final,
+  ];
+  const candidate = [
+    task("new-1", "succeeded", key("lint")),
+    task("new-2", "failed", key("compile")),
+    final,
+  ];
+  await writeFile(path, baseline.map(ndjsonLine).join(""));
+  const report = io(input(...candidate));
+  strictEqual(await runCompareCommand(["compare", path, "-", "--by-step"], report), 0);
+  strictEqual(JSON.parse(report.stdout.text()).delta.failed, 0);
+
+  const gated = io(input(...candidate));
+  strictEqual(await runCompareCommand(["compare", path, "-", "--fail-on-new-failure"], gated), 1);
+  strictEqual(gated.stdout.text(), report.stdout.text());
+  strictEqual(gated.stderr.text(), "");
+
+  const unchanged = io(input(...baseline));
+  strictEqual(
+    await runCompareCommand(["compare", path, "-", "--fail-on-new-failure"], unchanged),
+    0,
+  );
+  strictEqual(JSON.parse(unchanged.stdout.text()).steps.matched[1].candidateStatus, "failed");
+  strictEqual(unchanged.stderr.text(), "");
+});
+
+test("the opt-in failure check reports when matching cannot establish a verdict", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "laqu-compare-gate-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const path = join(directory, "baseline.ndjson");
+  const compile = { workflowStep: { workflowKey: "build", stepId: "compile" } };
+  const final = summaryEvent(
+    { total: 1, running: 0, succeeded: 1, failed: 0, cancelled: 0, skipped: 0 },
+    4,
+  );
+  const running = summaryEvent({ ...final.tasks, running: 1, succeeded: 0 }, 4);
+  const twoSucceeded = summaryEvent({ ...final.tasks, total: 2, succeeded: 2 }, 4);
+  const full = [task("baseline", "succeeded", compile), final];
+  const unkeyed = [task("unkeyed", "succeeded"), final];
+  const cases = [
+    {
+      name: "partial",
+      baseline: full,
+      candidate: full.slice(0, 1),
+      error: /both final summaries/u,
+    },
+    { name: "empty match", baseline: unkeyed, candidate: unkeyed },
+    { name: "missing key", baseline: full, candidate: unkeyed },
+    {
+      name: "non-terminal",
+      baseline: full,
+      candidate: [task("running", "running", compile), running],
+    },
+    {
+      name: "duplicate key",
+      baseline: full,
+      candidate: [full[0]!, task("other", "succeeded", compile), twoSucceeded],
+    },
+    {
+      name: "evicted key",
+      baseline: full,
+      candidate: [full[0]!, unkeyed[0]!, twoSucceeded],
+      options: ["--max-tasks", "1"],
+    },
+  ];
+  for (const { name, baseline, candidate, error, options = [] } of cases) {
+    await writeFile(path, baseline.map(ndjsonLine).join(""));
+    const report = io(input(...candidate));
+    const gated = io(input(...candidate));
+    const args = ["compare", path, "-", ...options];
+    strictEqual(await runCompareCommand([...args, "--by-step"], report), 0, name);
+    strictEqual(await runCompareCommand([...args, "--fail-on-new-failure"], gated), 2, name);
+    strictEqual(gated.stdout.text(), report.stdout.text(), name);
+    strictEqual(report.stderr.text(), "", name);
+    match(gated.stderr.text(), error ?? /complete, unambiguous workflow step matches/u, name);
+  }
 });
 
 test("compare keeps identical step IDs distinct across recorded workflows", async (t) => {
@@ -667,6 +950,11 @@ test("compare emits only diagnostics when arguments or either recording are inva
     },
     {
       args: [path, "-"],
+      stdin: Readable.from(["{bad JSON}\n"]),
+      error: /candidate: line 1: invalid JSON/u,
+    },
+    {
+      args: [path, "-", "--fail-on-new-failure"],
       stdin: Readable.from(["{bad JSON}\n"]),
       error: /candidate: line 1: invalid JSON/u,
     },

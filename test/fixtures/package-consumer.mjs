@@ -248,6 +248,7 @@ try {
       cli,
       "inspect",
       "--json",
+      "--require-summary",
       "--max-line-bytes",
       "2097152",
       "--max-retained-bytes",
@@ -262,10 +263,17 @@ try {
     input: partialRecording,
     encoding: "utf8",
   });
+  const strictInspection = spawnSync(process.execPath, [cli, "inspect", "-", "--require-summary"], {
+    input: partialRecording,
+    encoding: "utf8",
+  });
   assert.equal(inspectedFile.status, 0, inspectedFile.stderr);
   assert.equal(inspectedFile.stderr, "");
   assert.equal(inspectedStdin.status, 0, inspectedStdin.stderr);
   assert.equal(inspectedStdin.stderr, "");
+  assert.equal(strictInspection.status, 2, strictInspection.stderr);
+  assert.equal(strictInspection.stdout, "");
+  assert.match(strictInspection.stderr, /recording is missing a final summary/u);
   const completeInspection = JSON.parse(inspectedFile.stdout);
   const partialInspection = JSON.parse(inspectedStdin.stdout);
   assert.equal(completeInspection.schema, "laqu.inspect");
@@ -333,6 +341,60 @@ try {
     matched: [{ ...key, baselineStatus: matchedStatus, candidateStatus: matchedStatus }],
     unresolved: [],
   });
+  const gateArgs = [cli, "compare", "--fail-on-new-failure", keyedFile];
+  const gatePassed = spawnSync(process.execPath, [...gateArgs, keyedFile], { encoding: "utf8" });
+  assert.equal(gatePassed.status, 0, gatePassed.stderr);
+  assert.equal(gatePassed.stderr, "");
+  assert.equal(gatePassed.stdout, comparedSteps.stdout);
+
+  const regression = events
+    .map((event) => {
+      if (event.type === "summary")
+        return { ...event, tasks: { ...event.tasks, succeeded: 0, failed: 1 } };
+      if (event.type === "task" && event.task.id === sampleTask) {
+        const status = event.task.status === "succeeded" ? "failed" : event.task.status;
+        return { ...event, task: { ...event.task, status, workflowStep: key } };
+      }
+      return event;
+    })
+    .map((event) => JSON.stringify(event))
+    .join("\n");
+  const gateRegression = spawnSync(process.execPath, [...gateArgs, "-"], {
+    encoding: "utf8",
+    input: regression,
+  });
+  assert.equal(gateRegression.status, 1, gateRegression.stderr);
+  assert.equal(gateRegression.stderr, "");
+  assert.equal(JSON.parse(gateRegression.stdout).steps.matched[0].candidateStatus, "failed");
+
+  const candidateMetrics = { attempts: 2, executionMs: 12.5, retryWaitMs: 4 };
+  const measuredRegression = regression
+    .split("\n")
+    .map((line) => {
+      const event = JSON.parse(line);
+      if (event.type === "task" && event.task.id === sampleTask && event.task.status === "failed")
+        event.task.workflowStepMetrics = candidateMetrics;
+      return JSON.stringify(event);
+    })
+    .join("\n");
+  const comparedMetrics = spawnSync(process.execPath, [...gateArgs, "--step-metrics", "-"], {
+    encoding: "utf8",
+    input: measuredRegression,
+  });
+  assert.equal(comparedMetrics.status, 1, comparedMetrics.stderr);
+  assert.equal(comparedMetrics.stderr, "");
+  assert.deepEqual(JSON.parse(comparedMetrics.stdout).steps.matched[0].metrics, {
+    baseline: null,
+    candidate: candidateMetrics,
+    delta: null,
+  });
+
+  const gateIndeterminate = spawnSync(process.execPath, [...gateArgs, recording], {
+    encoding: "utf8",
+  });
+  assert.equal(gateIndeterminate.status, 2, gateIndeterminate.stderr);
+  assert.match(gateIndeterminate.stderr, /complete, unambiguous workflow step matches/u);
+  assert.equal(JSON.parse(gateIndeterminate.stdout).steps.unresolved[0].candidate.state, "missing");
 
   process.stdout.write(
     `${JSON.stringify({

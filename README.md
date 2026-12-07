@@ -21,7 +21,7 @@ your terminal width; colors follow your terminal theme. Regenerate it with
 `bun run build && node tools/generate-terminal-preview.mjs`.
 
 ```text
-laqu 2.9.0  ────────────────────────────────────────────────────────────────────
+laqu 2.12.0  ───────────────────────────────────────────────────────────────────
 TASK                    PROGRESS                 COUNT      %  STATE
 ────────────────────────────────────────────────────────────────────────────────
 › install packages      [███████████████░░░░░]  76/100    76%  downloading
@@ -46,7 +46,7 @@ later screen redraws or task retention do not erase already-written scrollback.
 Standalone indeterminate tasks use the theme's indeterminate symbol at every terminal width;
 `mixed` describes an aggregate containing children with unknown progress.
 
-The live header displays the package version, for example `laqu 2.9.0`. Builds embed the version from
+The live header displays the package version, for example `laqu 2.12.0`. Builds embed the version from
 `package.json`, so bundled CLIs do not need Laqu's package files at runtime to display it.
 Interactive human output on the default stderr checks npm's public registry for a newer stable
 version in the background. A successful check is cached for 24 hours in the user's cache directory
@@ -56,7 +56,7 @@ Checks use a 1.5-second network timeout, accept at most 8 KiB, and never wait du
 At most one notice is displayed per process, through live scrollback on the status stream:
 
 ```text
-Update available: laqu 2.2.1 → 2.9.0. Run npm install @0disoft/laqu@latest
+Update available: laqu 2.9.0 → 2.12.0. Run npm install @0disoft/laqu@latest
 ```
 
 CI, dumb terminals,
@@ -253,6 +253,12 @@ caller's workflow signal aborts.
 
 Set a stable `recordingKey` in the workflow options and use stable step `id` values to compare
 steps across NDJSON recordings.
+
+To diagnose retries and timing, use `workflow(steps, { recordingKey: "build", recordStepMetrics: true })`
+with `format: "ndjson"` or `progressPolicy: "jsonl"`. Each terminal step event includes
+`workflowStepMetrics` with `attempts`, `executionMs`, and `retryWaitMs`. Execution time sums
+callback attempts, and retry wait counts time spent in the retry delays. On cancellation both
+measurements stop at the cancellation event.
 
 ## Manual Tasks
 
@@ -714,6 +720,7 @@ or add a public replay API to the library root.
 ```sh
 laqu inspect --json events.ndjson
 laqu inspect --json - < events.ndjson
+laqu inspect --require-summary events.ndjson
 laqu inspect --json --max-line-bytes 2097152 --max-retained-bytes 33554432 events.ndjson
 ```
 
@@ -730,9 +737,11 @@ latest status is failed, including its recorded diagnostic and source location w
 
 The inspector retains up to 1,000 tasks by default (`--max-tasks` adjusts this) and 16 MiB of task
 record payload. It discards log records after validation. An active-task retention overflow, malformed input,
-or delivery error exits `2` with a diagnostic on stderr. A valid report exits `0` even if the
-recording has failed tasks or lacks a final summary. `inspect` produces JSON with or without
-`--json`.
+or delivery error exits `2` with a diagnostic on stderr. By default, valid recordings exit `0`
+even if they contain failed tasks or lack a final summary. `--require-summary` makes a missing
+final summary an error. The command then exits `2`, writes a diagnostic to stderr, and leaves
+stdout empty. A complete recording still exits `0` when it contains failed tasks. `inspect`
+produces JSON with or without `--json`.
 
 ## Compare Two NDJSON Runs
 
@@ -740,6 +749,8 @@ recording has failed tasks or lacks a final summary. `inspect` produces JSON wit
 laqu compare --json baseline.ndjson candidate.ndjson
 laqu compare --json baseline.ndjson - < candidate.ndjson
 laqu compare --json --by-step baseline.ndjson candidate.ndjson
+laqu compare --step-metrics baseline.ndjson candidate.ndjson
+laqu compare --fail-on-new-failure baseline.ndjson candidate.ndjson
 ```
 
 `compare` writes one `laqu.compare` v1 JSON report to stdout after reading both recordings.
@@ -748,7 +759,7 @@ counts and any truncation of their failure lists. `delta` contains candidate cou
 counts when both runs have a final summary. If either run is partial, `delta` is `null`.
 
 One input may be stdin. The same inspection limits apply to each input independently.
-Exit `0` means both inputs were valid, including recordings with failures or missing summaries.
+By default, exit `0` means both inputs were valid, including recordings with failures or missing summaries.
 Invalid input exits `2` with diagnostics on stderr. Input diagnostics identify the baseline or
 candidate.
 
@@ -758,6 +769,21 @@ runs. Matching uses these two values even if titles and generated task IDs diffe
 recordings need final summaries and each matched key needs a unique terminal task on each
 side. If retention evicts a keyed task, the report marks that side as truncated and withholds
 matches involving it.
+
+`--step-metrics` implies `--by-step` and adds `metrics` to each matched step. It shows each
+side's recorded attempts and times, plus a `delta` computed as candidate minus baseline.
+Missing measurements are `null`, and calculating the delta requires measurements on both sides.
+The metrics are diagnostic and leave the exit status rules in place.
+
+`--fail-on-new-failure` implies `--by-step` and uses matched workflow steps for the exit status.
+
+- `0` when no matched step newly failed. An existing failure that stays failed passes.
+- `1` when a matched step changed from succeeded, skipped, or cancelled to failed.
+- `2` when the inputs are invalid or a verdict is unavailable. A verdict requires both final
+  summaries, at least one match, no unresolved keyed steps, and no keyed task eviction.
+
+Unkeyed tasks do not affect the verdict. Valid recordings still produce a JSON report even when
+the verdict is unavailable. In that case stderr explains why.
 
 ## Decode Event Streams in JavaScript or TypeScript
 
@@ -784,6 +810,24 @@ import { inspectRecording } from "@0disoft/laqu/events";
 
 const report = await inspectRecording(createReadStream("events.ndjson"));
 console.log(report.countsSource, report.tasks.failed);
+```
+
+Use `compareRecordings()` for the same comparison report in code.
+
+```ts
+import { createReadStream } from "node:fs";
+import { compareRecordings } from "@0disoft/laqu/events";
+
+async function* readRecording(path: string) {
+  yield* createReadStream(path);
+}
+
+const report = await compareRecordings(
+  readRecording("baseline.ndjson"),
+  readRecording("candidate.ndjson"),
+  { stepMetrics: true },
+);
+console.log(report.delta, report.steps?.matched);
 ```
 
 ## GitHub Actions Output
@@ -909,11 +953,15 @@ supported runtime, Node.js 22. The three-platform matrix runs on Node.js 24.
 
 ## Release
 
-GitHub Actions publishes npm releases from maintainer-created version tags. The tag must match `package.json` exactly, for example `v2.9.0` for version `2.9.0`.
+GitHub Actions publishes npm releases from maintainer-created version tags. The tag must match
+`package.json` exactly, for example `v2.12.0` for version `2.12.0`. Push the release commit to
+`main` and wait for its CI checks before creating the tag.
 
 ```sh
-git tag -a v2.9.0 -m "v2.9.0"
-git push origin main v2.9.0
+git push origin main
+# After main-branch CI passes
+git tag -a v2.12.0 -m "v2.12.0"
+git push origin v2.12.0
 ```
 
 The npm package must define a Trusted Publisher connection for GitHub Actions with organization/user

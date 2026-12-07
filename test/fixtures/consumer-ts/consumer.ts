@@ -34,12 +34,16 @@ import {
 import {
   LAQU_EVENT_SCHEMA,
   LAQU_EVENT_SCHEMA_VERSION,
+  compareRecordings,
   inspectRecording,
   readEventRecords,
   type EventReaderOptions,
   type EventRecord,
   type LaquEvent,
   type LaquWorkflowStepIdentity,
+  type LaquWorkflowStepMetrics,
+  type RecordingComparisonOptions,
+  type RecordingComparisonReport,
   type RecordingFailedTask,
   type RecordingInspectionOptions,
   type RecordingInspectionReport,
@@ -95,6 +99,19 @@ const inspectionReport: RecordingInspectionReport = await inspectRecording(
 );
 const recordedFailures: readonly RecordingFailedTask[] = inspectionReport.failedTasks;
 void recordedFailures;
+const comparisonOptions: RecordingComparisonOptions = { ...inspectionOptions, stepMetrics: true };
+const comparisonReport: RecordingComparisonReport = await compareRecordings(
+  Readable.from([harness.stderr.text()]),
+  Readable.from([harness.stderr.text()]),
+  comparisonOptions,
+);
+const comparisonVersion: 1 = comparisonReport.version;
+const matchedStep: LaquWorkflowStepIdentity | undefined = comparisonReport.steps?.matched[0];
+const recordedMetrics: LaquWorkflowStepMetrics | null | undefined =
+  comparisonReport.steps?.matched[0]?.metrics?.baseline;
+void comparisonVersion;
+void matchedStep;
+void recordedMetrics;
 const streamOptions: TestStreamOptions = { isTTY: true, maxBytes: 1024 };
 const testStream: TestStream = createTestStream(streamOptions);
 testStream.resize(120, 30);
@@ -118,6 +135,7 @@ const workflowOptions: WorkflowOptions<{ count: number }> = {
   context: { count: 0 },
   concurrency: 2,
   recordingKey: "typed workflow",
+  recordStepMetrics: true,
   cancelRunningOnError: true,
 };
 const identity: LaquWorkflowStepIdentity = { workflowKey: "typed workflow", stepId: "prepare" };

@@ -3,7 +3,9 @@ import type {
   LaquEvent,
   LaquEventOwnProgress,
   LaquEventProgress,
+  LaquTaskEvent,
   LaquWorkflowStepIdentity,
+  LaquWorkflowStepMetrics,
 } from "./events.js";
 import { LAQU_EVENT_SCHEMA, LAQU_EVENT_SCHEMA_VERSION } from "./events.js";
 import { assertTaskLocation } from "./task-location.js";
@@ -231,6 +233,9 @@ export function parseEvent(text: string, limits: EventFieldLimits = {}): LaquEve
       ...(task["workflowStep"] === undefined
         ? {}
         : { workflowStep: workflowStep(task["workflowStep"], textLimit) }),
+      ...(task["workflowStepMetrics"] === undefined
+        ? {}
+        : { workflowStepMetrics: workflowStepMetrics(task["workflowStepMetrics"], status) }),
     },
   };
 }
@@ -259,6 +264,20 @@ function workflowStep(value: unknown, limit: number): LaquWorkflowStepIdentity {
   if (workflowKey.trim() === "" || stepId.trim() === "")
     throw new Error("invalid workflowStep identity");
   return { workflowKey, stepId };
+}
+
+function workflowStepMetrics(
+  value: unknown,
+  status: LaquTaskEvent["task"]["status"],
+): LaquWorkflowStepMetrics {
+  if (status === "pending" || status === "running")
+    throw new Error("workflowStepMetrics require a terminal task status");
+  const source = object(value);
+  return {
+    attempts: integer(source["attempts"], "workflowStepMetrics.attempts"),
+    executionMs: number(source["executionMs"], "workflowStepMetrics.executionMs"),
+    retryWaitMs: number(source["retryWaitMs"], "workflowStepMetrics.retryWaitMs"),
+  };
 }
 
 function number(value: unknown, field: string): number {

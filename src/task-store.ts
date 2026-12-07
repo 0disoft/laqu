@@ -7,7 +7,7 @@ import {
   type PrunedProgress,
 } from "./progress.js";
 import { ProgressTiming } from "./timing.js";
-import type { LaquWorkflowStepIdentity } from "./events.js";
+import type { LaquWorkflowStepIdentity, LaquWorkflowStepMetrics } from "./events.js";
 import { assertTaskLocation } from "./task-location.js";
 import { isTerminalStatus, type TaskStatus } from "./task-status.js";
 import { assertTaskFormatting } from "./format.js";
@@ -16,6 +16,7 @@ import type { ByteBase, TaskFormatters, TaskLocation, TaskOptions, TaskTiming } 
 
 export interface TaskSnapshot {
   readonly workflowStep?: LaquWorkflowStepIdentity;
+  readonly workflowStepMetrics?: LaquWorkflowStepMetrics;
   readonly location?: TaskLocation;
   readonly unit?: string;
   readonly byteBase?: ByteBase;
@@ -74,6 +75,8 @@ export interface LogRecord {
 
 interface TaskNode {
   readonly workflowStep?: LaquWorkflowStepIdentity;
+  readStepMetrics?: () => LaquWorkflowStepMetrics;
+  workflowStepMetrics?: LaquWorkflowStepMetrics;
   location: TaskLocation | undefined;
   unit: string | undefined;
   byteBase: ByteBase | undefined;
@@ -166,6 +169,7 @@ export class TaskStore {
     options: TaskOptions = {},
     parentId?: string,
     workflowStep?: LaquWorkflowStepIdentity,
+    readStepMetrics?: () => LaquWorkflowStepMetrics,
   ): string {
     assertString(title, "title");
     assertTaskOptions(options);
@@ -177,6 +181,7 @@ export class TaskStore {
     const now = this.#wallNow();
     const node: TaskNode = {
       ...(workflowStep === undefined ? {} : { workflowStep }),
+      ...(readStepMetrics === undefined ? {} : { readStepMetrics }),
       location: options.location === undefined ? undefined : { ...options.location },
       unit: options.unit,
       byteBase: options.unit === "bytes" ? (options.byteBase ?? 1000) : options.byteBase,
@@ -384,6 +389,9 @@ export class TaskStore {
       const aggregateFromChildren = children.length > 0 || node.prunedChildren !== undefined;
       snapshots.set(node.id, {
         ...(node.workflowStep === undefined ? {} : { workflowStep: node.workflowStep }),
+        ...(node.workflowStepMetrics === undefined
+          ? {}
+          : { workflowStepMetrics: node.workflowStepMetrics }),
         ...(node.location === undefined ? {} : { location: node.location }),
         ...(node.unit === undefined ? {} : { unit: node.unit }),
         ...(node.byteBase === undefined ? {} : { byteBase: node.byteBase }),
@@ -447,20 +455,26 @@ export class TaskStore {
     applyUpdate(node, update, this.#wallNow());
     node.timing?.update(node.progress, isTerminalStatus(node.status));
     this.#markChanged(node);
-    this.#recordStatusTransition(node.id, previousStatus, node.status);
+    this.#recordStatusTransition(node, previousStatus);
   }
 
-  #recordStatusTransition(id: string, previousStatus: TaskStatus, nextStatus: TaskStatus): void {
+  #recordStatusTransition(node: TaskNode, previousStatus: TaskStatus): void {
+    const { id, status: nextStatus } = node;
     if (previousStatus === nextStatus) {
       return;
     }
     adjustSummaryStatus(this.#summaryCounts, previousStatus, -1);
     adjustSummaryStatus(this.#summaryCounts, nextStatus, 1);
     if (!isTerminalStatus(previousStatus) && isTerminalStatus(nextStatus)) {
+      if (node.readStepMetrics !== undefined) {
+        // Capture an in-flight attempt or retry delay at cancellation, before callback cleanup.
+        node.workflowStepMetrics = node.readStepMetrics();
+        delete node.readStepMetrics;
+      }
       this.#retainedTerminalTasks += 1;
       this.#pendingTerminalSnapshots.push(id);
     }
-    this.#recordTaskOutput(this.#requireNode(id));
+    this.#recordTaskOutput(node);
   }
 
   #recordTaskOutput(node: TaskNode): void {

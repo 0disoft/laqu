@@ -1,5 +1,11 @@
 export { readEventRecords, type EventRecord, type EventReaderOptions } from "./event-decoder.js";
-export { inspectRecording, type RecordingInspectionOptions } from "./recording-inspection.js";
+export {
+  compareRecordings,
+  inspectRecording,
+  type RecordingComparisonOptions,
+  type RecordingComparisonReport,
+  type RecordingInspectionOptions,
+} from "./recording-inspection.js";
 export type { RecordingFailedTask, RecordingInspectionReport } from "./recording-state.js";
 export {
   LAQU_EVENT_SCHEMA,
@@ -15,4 +21,5 @@ export {
   type LaquSummaryEvent,
   type LaquTaskEvent,
   type LaquWorkflowStepIdentity,
+  type LaquWorkflowStepMetrics,
 } from "./events.js";

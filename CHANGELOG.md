@@ -5,6 +5,40 @@ Notable user-facing changes to `@0disoft/laqu` are recorded here. The project fo
 
 ## [Unreleased]
 
+## [2.12.0] - 2026-12-07
+
+### Added
+
+- `laqu inspect --require-summary` rejects recordings without a final summary with exit code 2
+  and leaves stdout empty. The default still reports provisional counts for partial recordings.
+- Added typed `compareRecordings()` to `@0disoft/laqu/events` for streaming comparison reports.
+- Added `laqu compare --fail-on-new-failure` to detect new failures in matched workflow steps.
+- Added opt-in `recordStepMetrics` for attempt counts, execution time, and retry wait on terminal
+  NDJSON workflow step events.
+- Added `laqu compare --step-metrics` and the `compareRecordings()` `stepMetrics` option for
+  comparing measurements between matched steps.
+
+### Changed
+
+- Plain NDJSON replay renders pending records directly while the retained task tree is unchanged.
+- Recording replay reuses validated task links across updates, and ANSI tokenization skips directly
+  between escape sequences when laying out long terminal text.
+
+### Fixed
+
+- Runtime close waits for other active scopes when called from a completed task context.
+- GitHub Actions summaries retain task durations after completed rows are evicted.
+- Child-process logs keep a literal carriage return at the end of an unterminated line.
+- JSON output escapes display controls while preserving the decoded values.
+- Pending viewer reads stop on status-stream failure, and errors raised while registering drain
+  listeners reach the caller.
+- Manual tasks sharing an abort signal preserve their cancellation transitions.
+
+### Compatibility
+
+- Node.js 22+, ESM package imports, default CLI output, and event schema version 1 remain supported.
+  Workflow measurements and the comparison failure check are opt-in.
+
 ## [2.9.0] - 2026-12-06
 
 ### Added

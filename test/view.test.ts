@@ -9,6 +9,8 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 
 import { createLaqu, type LaquEvent, type LaquTaskEvent } from "../src/index.js";
+import { PlainLogRenderer } from "../src/renderer.js";
+import { compileTheme } from "../src/theme.js";
 import { runViewCommand } from "../src/view-cli.js";
 import { parseEvent } from "../src/event-decoder.js";
 import { readViewEventRecords as readEventRecords, viewerEventLimits } from "../src/view-parse.js";
@@ -66,6 +68,64 @@ function io(text: string) {
     env: {},
   };
 }
+
+test("plain replay matches full snapshots across updates, late links, eviction and reinsertion", () => {
+  const full = new ViewState({ maxTasks: 4 });
+  const replay = new ViewState({ maxTasks: 4 });
+  const theme = compileTheme({ useColor: false });
+  const fullRenderer = new PlainLogRenderer(theme);
+  const replayRenderer = new PlainLogRenderer(theme);
+  const branchProgress = {
+    progress: { kind: "ratio", ratio: 0.5, overrun: false },
+    ownProgress: { kind: "determinate", current: 1, total: 2, ratio: 0.5, overrun: false },
+  } as const;
+  const batches: { fast: boolean; events: LaquEvent[] }[] = [
+    {
+      fast: false,
+      events: [
+        task("orphan", "running", { parentId: "late", depth: 1 }),
+        task("old", "succeeded"),
+        task("branch", "running", branchProgress),
+      ],
+    },
+    {
+      fast: true,
+      events: [
+        { ...base, type: "log", message: "before children" },
+        task("branch", "running", branchProgress),
+      ],
+    },
+    {
+      fast: false,
+      events: [task("child", "running", { parentId: "branch", depth: 1 }), task("late")],
+    },
+    {
+      fast: true,
+      events: [
+        task("branch", "succeeded", branchProgress),
+        task("orphan", "succeeded", { parentId: "late", depth: 1 }),
+      ],
+    },
+    { fast: false, events: [task("old", "succeeded", { title: "returned after eviction" })] },
+    { fast: true, events: [{ ...base, type: "log", message: "finished" }, summary(5)] },
+  ];
+  for (const { fast, events } of batches) {
+    for (const event of events) {
+      full.apply(event);
+      replay.apply(event);
+    }
+    const records = replay.takePlainRecords();
+    strictEqual(records !== undefined, fast);
+    const actual =
+      records === undefined
+        ? replayRenderer.render(replay.snapshot())
+        : replayRenderer.renderRecords(records);
+    deepStrictEqual(actual, fullRenderer.render(full.snapshot()));
+  }
+  const final = replay.snapshot();
+  deepStrictEqual(final, full.snapshot());
+  ok(replay.summaryText(final).some((line) => line.startsWith("Older completed rows")));
+});
 
 test("NDJSON reader handles split UTF-8, CRLF, blanks and missing final newline", async () => {
   const event: LaquEvent = { ...base, type: "log", message: "한글 😀" };

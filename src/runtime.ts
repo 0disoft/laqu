@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { addAbortListener } from "node:events";
 import type { Transform } from "node:stream";
 import type { ChildProcess } from "node:child_process";
-import type { LaquWorkflowStepIdentity } from "./events.js";
+import type { LaquWorkflowStepIdentity, LaquWorkflowStepMetrics } from "./events.js";
 import { trackChildProcess } from "./process.js";
 import { githubActionsOptions, type GitHubActionsRenderer } from "./github-actions.js";
 
@@ -92,6 +92,7 @@ export function createRuntime(
     maxRows: () => normalizedRows(stderr.rows, configuredMaxRows),
   };
   const decision = chooseRenderer(rendererOptions);
+  const monotonicNow = clock === undefined ? () => performance.now() : () => clock.monotonicNow();
   const store = new TaskStore({
     maxLogs: options.retention?.maxLogs,
     maxTerminalTasks: options.retention?.maxTerminalTasks,
@@ -99,7 +100,8 @@ export function createRuntime(
     recordLiveLogs: decision.live && outputBudget !== undefined,
     outputBudget,
     trackTiming: timing.length > 0,
-    ...(clock === undefined ? {} : { now: () => clock.monotonicNow(), wallNow: () => clock.now() }),
+    now: monotonicNow,
+    ...(clock === undefined ? {} : { wallNow: () => clock.now() }),
   });
   const statusStreamLease = acquireStatusStreamLease(stderr);
   if (statusStreamLease === undefined) {
@@ -130,6 +132,7 @@ export function createRuntime(
       statusStreamLease,
       decision.live ? stderr : undefined,
       timing.length > 0,
+      decision.jsonSerialization === "ndjson" ? monotonicNow : undefined,
       decision.githubActions,
       decision.githubActions === undefined ? undefined : github?.summaryFile,
     );
@@ -182,6 +185,7 @@ class LaquRuntime implements ProgressRuntime {
     private readonly statusStreamLease: StatusStreamLease,
     private readonly resizeTarget: StreamTarget | undefined,
     trackTiming: boolean,
+    private readonly workflowMetricsClock: (() => number) | undefined,
     private readonly github?: GitHubActionsRenderer,
     private readonly summaryFile?: string,
   ) {
@@ -234,11 +238,12 @@ class LaquRuntime implements ProgressRuntime {
     callback: (task: TaskHandle) => T | Promise<T>,
     parent?: TaskHandle,
     workflowStep?: LaquWorkflowStepIdentity,
+    readStepMetrics?: () => LaquWorkflowStepMetrics,
   ): Promise<Awaited<T>> {
     const handle =
       parent === undefined
         ? this.#createRootHandle(title, options, true)
-        : this.#createChildHandle(parent.id, title, options, true, workflowStep);
+        : this.#createChildHandle(parent.id, title, options, true, workflowStep, readStepMetrics);
     if (parent !== undefined) this.store.retainForScope(handle.id);
     this.#activeScopedTasks.add(handle);
     let result!: Awaited<T>;
@@ -310,8 +315,20 @@ class LaquRuntime implements ProgressRuntime {
       settings.title ?? "Workflow",
       settings.signal === undefined ? {} : { signal: settings.signal },
       (parent) =>
-        runWorkflow(plan, settings, parent, (title, taskOptions, callback, workflowStep) =>
-          this.#runScopedTask(title, taskOptions, callback, parent, workflowStep),
+        runWorkflow(
+          plan,
+          settings,
+          parent,
+          (title, taskOptions, callback, workflowStep, readStepMetrics) =>
+            this.#runScopedTask(
+              title,
+              taskOptions,
+              callback,
+              parent,
+              workflowStep,
+              readStepMetrics,
+            ),
+          settings.recordStepMetrics === true ? this.workflowMetricsClock : undefined,
         ),
     );
   }
@@ -655,9 +672,10 @@ class LaquRuntime implements ProgressRuntime {
     options: TaskOptions,
     allowDuringDrain: boolean,
     workflowStep?: LaquWorkflowStepIdentity,
+    readStepMetrics?: () => LaquWorkflowStepMetrics,
   ): StoreTaskHandle {
     this.#assertHandleWritable(allowDuringDrain);
-    const id = this.store.createTask(title, options, parentId, workflowStep);
+    const id = this.store.createTask(title, options, parentId, workflowStep, readStepMetrics);
     const handle = this.#createHandle(id, allowDuringDrain);
     handle.bindSignal(options.signal);
     this.markDirty(true);

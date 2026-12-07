@@ -5,6 +5,11 @@ import {
   RecordingState,
   type RecordingInspectionReport,
 } from "./recording-state.js";
+import {
+  collectWorkflowSteps,
+  compareWorkflowSteps,
+  type WorkflowSteps,
+} from "./workflow-comparison.js";
 
 export interface RecordingInspectionOptions {
   /** Maximum retained tasks. Defaults to 1,000. */
@@ -17,16 +22,122 @@ export interface RecordingInspectionOptions {
   readonly signal?: AbortSignal;
 }
 
+export interface RecordingComparisonOptions extends RecordingInspectionOptions {
+  /** Include comparisons by recorded workflow key and step ID. */
+  readonly byStep?: boolean;
+  /** Include recorded metrics for matched steps. Implies byStep. */
+  readonly stepMetrics?: boolean;
+}
+
+export interface RecordingComparisonReport {
+  readonly schema: "laqu.compare";
+  readonly version: 1;
+  readonly baseline: RecordingInspectionReport;
+  readonly candidate: RecordingInspectionReport;
+  readonly delta: RecordingInspectionReport["tasks"] | null;
+  readonly steps?: ReturnType<typeof compareWorkflowSteps>;
+}
+
 export async function inspectRecording(
   source: AsyncIterable<Uint8Array | string>,
   options: RecordingInspectionOptions = {},
 ): Promise<RecordingInspectionReport> {
-  return (await readRecordingState(source, options)).inspect();
+  return (await analyzeRecording(source, options)).report;
 }
 
-export async function readRecordingState(
+export async function compareRecordings(
+  baseline: AsyncIterable<Uint8Array | string>,
+  candidate: AsyncIterable<Uint8Array | string>,
+  options: RecordingComparisonOptions = {},
+): Promise<RecordingComparisonReport> {
+  if (options === null || typeof options !== "object" || Array.isArray(options))
+    throw new TypeError("recording comparison options must be an object");
+  const { byStep = false, stepMetrics = false } = options;
+  if (typeof byStep !== "boolean") throw new TypeError("byStep must be a boolean");
+  if (typeof stepMetrics !== "boolean") throw new TypeError("stepMetrics must be a boolean");
+
+  return compareRecordingInputs(
+    async (side, compareSteps) => {
+      try {
+        return await analyzeRecording(
+          side === "baseline" ? baseline : candidate,
+          options,
+          compareSteps,
+        );
+      } catch (error) {
+        options.signal?.throwIfAborted();
+        const description = error instanceof Error ? error.message : "recording input failed";
+        throw new Error(`${side}: ${description}`, { cause: error });
+      }
+    },
+    { byStep, stepMetrics },
+  );
+}
+
+interface RecordingAnalysis {
+  readonly report: RecordingInspectionReport;
+  readonly steps: WorkflowSteps | undefined;
+}
+
+export async function analyzeRecording(
   source: AsyncIterable<Uint8Array | string>,
   options: RecordingInspectionOptions = {},
+  byStep = false,
+): Promise<RecordingAnalysis> {
+  const state = await readRecordingState(source, options);
+  return { report: state.inspect(), steps: byStep ? collectWorkflowSteps(state) : undefined };
+}
+
+export async function compareRecordingInputs(
+  read: (side: "baseline" | "candidate", compareSteps: boolean) => Promise<RecordingAnalysis>,
+  {
+    byStep = false,
+    stepMetrics = false,
+  }: Pick<RecordingComparisonOptions, "byStep" | "stepMetrics">,
+): Promise<RecordingComparisonReport> {
+  const compareSteps = byStep || stepMetrics;
+  const baseline = await read("baseline", compareSteps);
+  const candidate = await read("candidate", compareSteps);
+  return compareRecordingAnalyses(baseline, candidate, stepMetrics);
+}
+
+function compareRecordingAnalyses(
+  { report: baseline, steps: baselineSteps }: RecordingAnalysis,
+  { report: candidate, steps: candidateSteps }: RecordingAnalysis,
+  stepMetrics: boolean,
+): RecordingComparisonReport {
+  return {
+    schema: "laqu.compare",
+    version: 1,
+    baseline,
+    candidate,
+    delta:
+      baseline.hasFinalSummary && candidate.hasFinalSummary
+        ? compareCounts(baseline.tasks, candidate.tasks)
+        : null,
+    ...(baselineSteps === undefined || candidateSteps === undefined
+      ? {}
+      : { steps: compareWorkflowSteps(baselineSteps, candidateSteps, stepMetrics) }),
+  };
+}
+
+function compareCounts(
+  baseline: RecordingInspectionReport["tasks"],
+  candidate: RecordingInspectionReport["tasks"],
+): RecordingInspectionReport["tasks"] {
+  return {
+    total: candidate.total - baseline.total,
+    running: candidate.running - baseline.running,
+    succeeded: candidate.succeeded - baseline.succeeded,
+    failed: candidate.failed - baseline.failed,
+    cancelled: candidate.cancelled - baseline.cancelled,
+    skipped: candidate.skipped - baseline.skipped,
+  };
+}
+
+async function readRecordingState(
+  source: AsyncIterable<Uint8Array | string>,
+  options: RecordingInspectionOptions,
 ): Promise<RecordingState> {
   if (options === null || typeof options !== "object" || Array.isArray(options))
     throw new TypeError("recording inspection options must be an object");

@@ -6,6 +6,7 @@ import type { OutputRecord, RuntimeSnapshot, TaskSnapshot } from "./task-store.j
 export class ViewState {
   readonly #recording: RecordingState;
   #records: OutputRecord[] = [];
+  #snapshotRevision: number | undefined;
 
   constructor(options: { maxTasks?: number } = {}) {
     this.#recording = new RecordingState({
@@ -32,6 +33,12 @@ export class ViewState {
     this.#recording.apply(event, bytes);
   }
 
+  takePlainRecords(): readonly OutputRecord[] | undefined {
+    // A link or eviction can affect rows without emitting a record for those rows.
+    if (this.#snapshotRevision !== this.#recording.taskTreeRevision) return undefined;
+    return this.#drainRecords();
+  }
+
   snapshot(): RuntimeSnapshot {
     const nodes = new Map(
       Array.from(this.#recording.tasks(), (node) => [node.task.id, taskSnapshot(node)]),
@@ -45,15 +52,20 @@ export class ViewState {
         parent.aggregateFromChildren = true;
       }
     }
-    const snapshot = {
+    this.#snapshotRevision = this.#recording.taskTreeRevision;
+    return {
       tasks,
       logs: this.#recording.logs(),
       summary: this.#recording.counts(),
       createdAt: this.#recording.createdAt,
-      outputRecords: this.#records,
+      outputRecords: this.#drainRecords(),
     };
+  }
+
+  #drainRecords(): OutputRecord[] {
+    const records = this.#records;
     this.#records = [];
-    return snapshot;
+    return records;
   }
 
   summaryText(snapshot: RuntimeSnapshot): string[] {

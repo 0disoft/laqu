@@ -8,13 +8,17 @@ import {
   writeLines,
   type CliIO,
 } from "./cli-io.js";
-import { readRecordingState, type RecordingInspectionOptions } from "./recording-inspection.js";
-import type { RecordingInspectionReport } from "./recording-state.js";
-import { collectWorkflowSteps, compareWorkflowSteps } from "./workflow-comparison.js";
+import {
+  analyzeRecording,
+  compareRecordingInputs,
+  type RecordingComparisonOptions,
+  type RecordingComparisonReport,
+  type RecordingInspectionOptions,
+} from "./recording-inspection.js";
 
 const reportFlags = "[--json] [--max-tasks N] [--max-line-bytes N] [--max-retained-bytes N]";
-export const inspectUsage = `laqu inspect [file|-] ${reportFlags}`;
-export const compareUsage = `laqu compare <baseline|-> <candidate|-> ${reportFlags} [--by-step]`;
+export const inspectUsage = `laqu inspect [file|-] ${reportFlags} [--require-summary]`;
+export const compareUsage = `laqu compare <baseline|-> <candidate|-> ${reportFlags} [--by-step] [--step-metrics] [--fail-on-new-failure]`;
 
 export function runInspectCommand(args: readonly string[], io: CliIO): Promise<number> {
   return runReportCommand("inspect", args, io);
@@ -35,6 +39,9 @@ function runReportCommand(
     const paths: string[] = [];
     let options: RecordingInspectionOptions = io.signal === undefined ? {} : { signal: io.signal };
     let byStep = false;
+    let stepMetrics = false;
+    let failOnNewFailure = false;
+    let requireSummary = false;
     let literal = false;
     for (let index = 1; index < args.length; index++) {
       const arg = args[index]!;
@@ -48,15 +55,27 @@ function runReportCommand(
             await message(
               io.stdout,
               compare
-                ? `Usage: ${compareUsage}\n\nCompare two schema-v1 NDJSON recordings and write a JSON report to stdout.`
+                ? `Usage: ${compareUsage}\n\nCompare two schema-v1 NDJSON recordings and write a JSON report to stdout.\n--step-metrics includes metrics for matched steps and implies --by-step.\n--fail-on-new-failure implies --by-step. Exits 1 for a new step failure or 2 if the check is indeterminate.`
                 : `Usage: ${inspectUsage}\n\nRead one schema-v1 NDJSON recording and write a JSON report to stdout.`,
             );
             return;
           case "--json":
             continue;
+          case "--require-summary":
+            if (compare) throw new Error(`unknown option ${arg}`);
+            requireSummary = true;
+            continue;
           case "--by-step":
             if (!compare) throw new Error(`unknown option ${arg}`);
             byStep = true;
+            continue;
+          case "--step-metrics":
+            if (!compare) throw new Error(`unknown option ${arg}`);
+            stepMetrics = true;
+            continue;
+          case "--fail-on-new-failure":
+            if (!compare) throw new Error(`unknown option ${arg}`);
+            failOnNewFailure = true;
             continue;
           case "--max-tasks":
             options = { ...options, maxTasks: parseCliLimit(arg, args[++index]) };
@@ -83,14 +102,25 @@ function runReportCommand(
 
     if (compare && paths.length !== 2) throw new Error(compareInputs);
     const report = compare
-      ? await compareRecordings(paths[0]!, paths[1]!, io, options, byStep)
+      ? await comparePaths(paths[0]!, paths[1]!, io, {
+          ...options,
+          byStep: byStep || failOnNewFailure,
+          stepMetrics,
+        })
       : (await inspectInput(paths[0], io, options)).report;
     io.signal?.throwIfAborted();
+    if (requireSummary && report.schema === "laqu.inspect" && !report.hasFinalSummary)
+      throw new Error("recording is missing a final summary");
     // Keep terminal controls and CI command markers inert in the serialized report.
     const json = escapeJsonDisplayControls(JSON.stringify(report))
       .replaceAll("::", "\\u003a\\u003a")
       .replaceAll("##", "\\u0023\\u0023");
     await writeLines(io.stdout, [json]);
+    if (failOnNewFailure && report.schema === "laqu.compare") {
+      io.signal?.throwIfAborted();
+      return checkForNewFailures(report);
+    }
+    return undefined;
   });
 }
 
@@ -107,11 +137,7 @@ async function inspectInput(
       const onAbort = () => input.destroy();
       io.signal?.addEventListener("abort", onAbort, { once: true });
       try {
-        const recording = await readRecordingState(input, options);
-        return {
-          report: recording.inspect(),
-          steps: byStep ? collectWorkflowSteps(recording) : undefined,
-        };
+        return await analyzeRecording(input, options, byStep);
       } finally {
         io.signal?.removeEventListener("abort", onAbort);
       }
@@ -124,55 +150,43 @@ async function inspectInput(
   }
 }
 
-async function compareRecordings(
+async function comparePaths(
   baselinePath: string,
   candidatePath: string,
   io: CliIO,
-  options: RecordingInspectionOptions,
-  byStep: boolean,
+  options: RecordingComparisonOptions,
 ) {
   if (baselinePath === "-" && candidatePath === "-")
     throw new Error("compare accepts stdin for only one input");
-  // Reduce one stream at a time so only its retained task state is kept alongside the reports.
-  const { report: baseline, steps: baselineSteps } = await inspectInput(
-    baselinePath,
-    io,
+  return compareRecordingInputs(
+    (side, byStep) =>
+      inspectInput(side === "baseline" ? baselinePath : candidatePath, io, options, side, byStep),
     options,
-    "baseline",
-    byStep,
   );
-  const { report: candidate, steps: candidateSteps } = await inspectInput(
-    candidatePath,
-    io,
-    options,
-    "candidate",
-    byStep,
-  );
-  return {
-    schema: "laqu.compare",
-    version: 1,
-    baseline,
-    candidate,
-    delta:
-      baseline.hasFinalSummary && candidate.hasFinalSummary
-        ? compareCounts(baseline.tasks, candidate.tasks)
-        : null,
-    ...(baselineSteps === undefined || candidateSteps === undefined
-      ? {}
-      : { steps: compareWorkflowSteps(baselineSteps, candidateSteps) }),
-  };
 }
 
-function compareCounts(
-  baseline: RecordingInspectionReport["tasks"],
-  candidate: RecordingInspectionReport["tasks"],
-): RecordingInspectionReport["tasks"] {
-  return {
-    total: candidate.total - baseline.total,
-    running: candidate.running - baseline.running,
-    succeeded: candidate.succeeded - baseline.succeeded,
-    failed: candidate.failed - baseline.failed,
-    cancelled: candidate.cancelled - baseline.cancelled,
-    skipped: candidate.skipped - baseline.skipped,
-  };
+function checkForNewFailures({
+  baseline,
+  candidate,
+  steps,
+}: RecordingComparisonReport): 1 | undefined {
+  if (!baseline.hasFinalSummary || !candidate.hasFinalSummary)
+    throw new Error("cannot check for new failures without both final summaries");
+  if (
+    steps === undefined ||
+    steps.baselineTruncated ||
+    steps.candidateTruncated ||
+    steps.unresolved.length > 0 ||
+    steps.matched.length === 0
+  )
+    throw new Error(
+      "cannot check for new failures without complete, unambiguous workflow step matches",
+    );
+  if (
+    steps.matched.some(
+      (step) => step.baselineStatus !== "failed" && step.candidateStatus === "failed",
+    )
+  )
+    return 1;
+  return undefined;
 }

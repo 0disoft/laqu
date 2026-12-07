@@ -6,7 +6,14 @@ import test from "node:test";
 
 import { createLaqu, type LaquEvent, type LaquTaskEvent, type WorkflowTask } from "../src/index.js";
 import { runInspectCommand } from "../src/inspect-cli.js";
-import { assertSummaryEvent, createTestStream, parseEvents } from "../src/testing-entry.js";
+import { createRuntime } from "../src/runtime.js";
+import {
+  assertSummaryEvent,
+  createTestClock,
+  createTestProgress,
+  createTestStream,
+  parseEvents,
+} from "../src/testing-entry.js";
 
 function recorder() {
   const chunks: string[] = [];
@@ -612,6 +619,149 @@ test("retry is explicit, resets progress, and uses one task without transient fa
   });
 });
 
+test("opt-in NDJSON measures callback attempts and omits metrics until a step terminates", async () => {
+  const { runtime, clock, events, close } = createTestProgress({
+    retention: { maxTerminalTasks: 0 },
+  });
+  const failure = new Error("permanent failure");
+  const results = await runtime.workflow(
+    [
+      {
+        id: "compile",
+        title: "Compile",
+        retry: 1,
+        skip: () => {
+          clock.advance(5);
+          return false;
+        },
+        task: async ({ attempt }) => {
+          clock.advance(attempt * 10);
+          await runtime.flush();
+          if (attempt === 1) throw new Error("temporary");
+        },
+      },
+      {
+        title: "Skipped",
+        skip: () => {
+          clock.advance(14);
+          return true;
+        },
+        task: () => {
+          throw new Error("must not run");
+        },
+      },
+      {
+        title: "Failed",
+        task: () => {
+          clock.advance(6);
+          throw failure;
+        },
+      },
+    ],
+    { recordingKey: "build", recordStepMetrics: true, exitOnError: false },
+  );
+  await runtime.workflow([{ title: "Default", task: () => clock.advance(8) }], {
+    title: "Default workflow",
+  });
+  await close();
+
+  deepStrictEqual(results, [
+    { status: "succeeded", attempts: 2, value: undefined },
+    { status: "skipped", attempts: 0, message: "skipped" },
+    { status: "failed", attempts: 1, error: failure },
+  ]);
+  deepStrictEqual(
+    events().flatMap((event) =>
+      event.type === "task" && event.task.workflowStepMetrics !== undefined
+        ? [[event.task.title, event.task.status, event.task.workflowStepMetrics]]
+        : [],
+    ),
+    [
+      ["Compile", "succeeded", { attempts: 2, executionMs: 30, retryWaitMs: 0 }],
+      ["Skipped", "skipped", { attempts: 0, executionMs: 0, retryWaitMs: 0 }],
+      ["Failed", "failed", { attempts: 1, executionMs: 6, retryWaitMs: 0 }],
+    ],
+  );
+});
+
+test(
+  "NDJSON metrics freeze at cancellation during execution or retry wait",
+  { timeout: 5_000 },
+  async () => {
+    for (const retrying of [false, true]) {
+      const { runtime, clock, events, close } = createTestProgress();
+      const controller = new AbortController();
+      const callbackStarted = deferred();
+      const releaseCallback = deferred();
+      const reason = new Error("cancel metrics step");
+      const running = runtime.workflow(
+        [
+          {
+            title: "Step",
+            retry: 1,
+            retryDelayMs: 4_000,
+            task: async () => {
+              clock.advance(7);
+              callbackStarted.resolve();
+              if (retrying) throw new Error("retry later");
+              await releaseCallback.promise;
+            },
+          },
+        ],
+        { recordStepMetrics: true, signal: controller.signal },
+      );
+      const checked = rejects(running, (error) => error === reason);
+      await callbackStarted.promise;
+      await turn();
+      clock.advance(25);
+      controller.abort(reason);
+      clock.advance(100);
+      releaseCallback.resolve();
+      await checked;
+      await close();
+      deepStrictEqual(
+        events().flatMap((event) =>
+          event.type === "task" && event.task.workflowStepMetrics !== undefined
+            ? [[event.task.title, event.task.status, event.task.workflowStepMetrics]]
+            : [],
+        ),
+        [
+          [
+            "Step",
+            "cancelled",
+            {
+              attempts: 1,
+              executionMs: retrying ? 7 : 32,
+              retryWaitMs: retrying ? 25 : 0,
+            },
+          ],
+        ],
+      );
+    }
+  },
+);
+
+test("the workflow metrics opt-in leaves JSON array output unchanged", async () => {
+  const record = async (recordStepMetrics: boolean) => {
+    const stderr = createTestStream();
+    const clock = createTestClock();
+    const runtime = createRuntime({ format: "json", stderr, env: {} }, clock);
+    await runtime.workflow([{ title: "Step", task: () => clock.advance(15) }], {
+      recordStepMetrics,
+    });
+    await runtime.close();
+    return stderr.text();
+  };
+  const optedIn = await record(true);
+  strictEqual(optedIn, await record(false));
+  const events: LaquEvent[] = JSON.parse(optedIn);
+  assertSummaryEvent(events, { succeeded: 2 });
+  strictEqual(
+    events.some((event) => event.type === "task" && "workflowStepMetrics" in event.task),
+    false,
+  );
+});
+
 test("retry delay holds a concurrency slot and unlocks dependents only after success", async () => {
   const { runtime, tasks } = recorder();
   const order: string[] = [];
@@ -884,6 +1034,10 @@ test("workflow validates every definition before running application code", asyn
     /cancelRunningOnError requires exitOnError/u,
   );
   await rejects(runtime.workflow([valid], { recordingKey: "  " }), /recordingKey/u);
+  await rejects(
+    runtime.workflow([valid], { recordStepMetrics: "true" as unknown as boolean }),
+    /recordStepMetrics must be a boolean/u,
+  );
   for (const retryDelayMs of [-1, 1.5, Infinity, NaN, 2_147_483_648, "5", null])
     await rejects(runtime.workflow([valid, { ...valid, retryDelayMs } as WorkflowTask]), {
       name: "TypeError",

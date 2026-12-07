@@ -73,6 +73,49 @@ test("schema-compatible text can exceed the viewer's caps and readers can set th
   strictEqual(decoded[0]?.event.type === "log" && decoded[0].event.message.length, 1_048_576);
 });
 
+test("the decoder validates optional workflow metrics on terminal events", async () => {
+  const task = {
+    id: "task",
+    title: "Build",
+    depth: 0,
+    status: "skipped",
+    progress: { kind: "none" },
+  };
+  const metrics = { attempts: 0, executionMs: 0, retryWaitMs: 0 };
+  const line = (fields: object) =>
+    JSON.stringify({
+      schema: "laqu.event",
+      version: 1,
+      type: "task",
+      createdAt: 1,
+      task: { ...task, ...fields },
+    });
+  const [legacy, recorded] = await collect(
+    Readable.from([
+      line({}) + "\n",
+      line({ workflowStepMetrics: { ...metrics, extension: true } }),
+    ]),
+  );
+  if (legacy?.event.type !== "task" || recorded?.event.type !== "task")
+    throw new Error("expected task events");
+  strictEqual("workflowStepMetrics" in legacy.event.task, false);
+  deepStrictEqual(recorded.event.task.workflowStepMetrics, metrics);
+
+  const bad = [
+    [{ status: "running", workflowStepMetrics: metrics }, /require a terminal task status/u],
+    [{ workflowStepMetrics: { ...metrics, attempts: 0.5 } }, /workflowStepMetrics.attempts/u],
+    [
+      { workflowStepMetrics: { ...metrics, attempts: Number.MAX_SAFE_INTEGER + 1 } },
+      /workflowStepMetrics.attempts/u,
+    ],
+    [{ workflowStepMetrics: { ...metrics, executionMs: -1 } }, /workflowStepMetrics.executionMs/u],
+    [{ workflowStepMetrics: { ...metrics, retryWaitMs: "0" } }, /workflowStepMetrics.retryWaitMs/u],
+  ] as const;
+  for (const [fields, error] of bad) {
+    await rejects(collect(Readable.from([line(fields)])), error);
+  }
+});
+
 test("decoder failures preserve line numbers without copying an invalid payload into diagnostics", async () => {
   await rejects(collect(Readable.from(["\nprivate-invalid-json"])), /line 2: invalid JSON/u);
   await rejects(collect(Readable.from([Buffer.from([10, 255])])), /line 2:/u);

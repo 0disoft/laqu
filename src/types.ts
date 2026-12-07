@@ -200,6 +200,8 @@ export type WorkflowOptions<Context = undefined> = {
   readonly concurrency?: number;
   /** Stable name for recording steps that declare an id. */
   readonly recordingKey?: string;
+  /** Include attempt and timing metrics in terminal NDJSON step events. Defaults to false. */
+  readonly recordStepMetrics?: boolean;
   /** Stop starting steps after the first exhausted failure; default true. */
   readonly exitOnError?: boolean;
   /** Also signal other active steps to stop when exitOnError is enabled. */

@@ -1,4 +1,4 @@
-import type { LaquTaskEvent, LaquWorkflowStepIdentity } from "./events.js";
+import type { LaquTaskEvent, LaquWorkflowStepIdentity, LaquWorkflowStepMetrics } from "./events.js";
 import type { RecordingState } from "./recording-state.js";
 import { isTerminalStatus, type TerminalTaskStatus } from "./task-status.js";
 
@@ -7,6 +7,7 @@ type Status = LaquTaskEvent["task"]["status"];
 interface ObservedStep {
   readonly identity: LaquWorkflowStepIdentity;
   readonly status: Status;
+  readonly metrics: LaquWorkflowStepMetrics | undefined;
   ambiguous: boolean;
 }
 
@@ -28,7 +29,12 @@ export function collectWorkflowSteps(recording: RecordingState): WorkflowSteps {
     const key = JSON.stringify([identity.workflowKey, identity.stepId]);
     const previous = entries.get(key);
     if (previous === undefined)
-      entries.set(key, { identity, status: task.status, ambiguous: false });
+      entries.set(key, {
+        identity,
+        status: task.status,
+        metrics: task.workflowStepMetrics,
+        ambiguous: false,
+      });
     else previous.ambiguous = true;
   }
   return {
@@ -38,7 +44,11 @@ export function collectWorkflowSteps(recording: RecordingState): WorkflowSteps {
   };
 }
 
-export function compareWorkflowSteps(baseline: WorkflowSteps, candidate: WorkflowSteps) {
+export function compareWorkflowSteps(
+  baseline: WorkflowSteps,
+  candidate: WorkflowSteps,
+  stepMetrics: boolean,
+) {
   const keys = new Set([...baseline.entries.keys(), ...candidate.entries.keys()]);
   const matched = [];
   const unresolved = [];
@@ -53,6 +63,7 @@ export function compareWorkflowSteps(baseline: WorkflowSteps, candidate: Workflo
         ...identity,
         baselineStatus: previous.status,
         candidateStatus: current.status,
+        ...(stepMetrics ? { metrics: compareStepMetrics(left?.metrics, right?.metrics) } : {}),
       });
     } else {
       unresolved.push({ ...identity, baseline: previous, candidate: current });
@@ -63,6 +74,24 @@ export function compareWorkflowSteps(baseline: WorkflowSteps, candidate: Workflo
     candidateTruncated: candidate.truncated,
     matched,
     unresolved,
+  };
+}
+
+function compareStepMetrics(
+  baseline: LaquWorkflowStepMetrics | undefined,
+  candidate: LaquWorkflowStepMetrics | undefined,
+) {
+  return {
+    baseline: baseline ?? null,
+    candidate: candidate ?? null,
+    delta:
+      baseline === undefined || candidate === undefined
+        ? null
+        : {
+            attempts: candidate.attempts - baseline.attempts,
+            executionMs: candidate.executionMs - baseline.executionMs,
+            retryWaitMs: candidate.retryWaitMs - baseline.retryWaitMs,
+          },
   };
 }
 

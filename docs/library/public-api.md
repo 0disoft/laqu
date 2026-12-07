@@ -2,9 +2,9 @@
 
 This document summarizes the public package surface for `@0disoft/laqu`.
 
-Version 2.9.0 adds recording inspection and comparison, workflow dependencies and cancellation
-options, and an optional pending-output byte budget. Existing imports and defaults remain
-supported, and recordings continue to use event schema version 1. See the
+Version 2.12.0 adds the typed `compareRecordings()` API, opt-in workflow step measurements,
+and stricter inspection and comparison options. Recordings continue to use event schema version 1,
+and existing imports and defaults remain supported. See the
 [migration guide](migration-guide.md) for upgrade details.
 
 ## Repository Type Contract
@@ -89,6 +89,16 @@ An optional `recordingKey` is a case-sensitive, non-blank string shared across c
 A step with an explicit `id` in a keyed workflow writes
 `workflowStep: { workflowKey, stepId }` in its v1 task events. It keeps its generated task ID
 and parent ID. The `LaquWorkflowStepIdentity` type describes the optional field.
+
+`recordStepMetrics: true` adds `workflowStepMetrics` to terminal NDJSON workflow step events.
+The exported `LaquWorkflowStepMetrics` type contains a non-negative safe integer `attempts`,
+and finite, non-negative `executionMs` and `retryWaitMs` from a monotonic clock. Execution
+sums elapsed time in callbacks across attempts. Retry wait measures actual time waiting on retry
+timers. Skip checks and time waiting to be scheduled are outside both durations. A skipped step
+records zeroes. Cancellation captures elapsed time up to the terminal transition, including any
+in-progress attempt or retry delay. Only steps that produce a task event can report metrics.
+The option defaults to false and applies only to NDJSON output. Recordings without this field
+remain valid schema-v1 input.
 
 `retry` sets the number of extra attempts after callback failures and defaults to zero.
 `retryDelayMs` sets the fixed delay between attempts and accepts integers from 0 to 2,147,483,647.
@@ -206,6 +216,21 @@ returns text as recorded and writes to no output stream.
 is checked between records. To interrupt a source that is blocked waiting for input, the
 source must observe cancellation too. Invalid records reject with a line-numbered error.
 
+## Recording Comparison API
+
+`compareRecordings(baseline, candidate, options?)` from `@0disoft/laqu/events` consumes two
+`AsyncIterable<Uint8Array | string>` inputs and returns a `Promise<RecordingComparisonReport>`.
+It finishes reading the baseline before it starts iterating the candidate.
+For file inputs, open each stream inside its async iterator so file errors are delivered during
+iteration.
+`RecordingComparisonOptions` accepts the inspector's per-input limits and shared cancellation
+signal. Set `byStep: true` to include step matches and unresolved observations, or set
+`stepMetrics: true` to include both step matching and metrics. The default omits `steps`.
+The result follows the `laqu.compare` v1 contract below. A read or validation
+failure names the affected side and retains the original error as its cause. Cancellation
+rejects with the signal's reason. The API writes to no output stream and returns a report for
+valid partial recordings.
+
 ## NDJSON Viewer CLI
 
 The additive package bin `laqu` points to `dist/cli.js`. `laqu view [file|-]` displays one recorded
@@ -227,7 +252,7 @@ This CLI introduces no new library import path and requires no runtime dependenc
 
 ## NDJSON Inspector CLI
 
-`laqu inspect [file|-] [--json] [--max-tasks N]` reads a single recording and writes one
+`laqu inspect [file|-] [--json] [--max-tasks N] [--require-summary]` reads a single recording and writes one
 `laqu.inspect` version 1 JSON report to stdout. Files and stdin follow the same one-input rules as
 `view`. `--max-line-bytes N` defaults to 1 MiB per line and `--max-retained-bytes N` defaults to
 16 MiB of retained task source records. Both accept positive safe integers in bytes. The default
@@ -244,9 +269,10 @@ produces a diagnostic with the line number and applicable byte limit.
   summary counts more failures than are listed, or, for a partial recording, when a failed task
   record was evicted.
 
-Valid input returns `0`, including partial recordings and those containing failures. Invalid
-arguments, input or output failures return `2` with diagnostics on stderr. The CLI follows the
-same signal exit codes as `view`.
+Valid input returns `0` by default, including partial recordings and those containing failures.
+With `--require-summary`, a recording without a final summary returns `2`, writes a diagnostic to
+stderr, and leaves stdout empty. Invalid arguments, input or output failures also return `2` with
+diagnostics on stderr. The CLI follows the same signal exit codes as `view`.
 
 ## NDJSON Comparison CLI
 
@@ -257,7 +283,7 @@ side. JSON is also the default output without `--json`.
 The report has `schema: "laqu.compare"`, `version: 1`, `baseline` and `candidate` inspection
 reports, and a `delta` field. When both inputs contain a final summary, `delta` has the six
 task counts from the summary with values calculated as candidate minus baseline. Otherwise
-`delta` is `null`. The command returns 0 for valid inputs. Input errors return 2 with diagnostics
+`delta` is `null`. By default, the command returns 0 for valid inputs. Input errors return 2 with diagnostics
 on stderr and no report. Signal and delivery errors follow the inspector contract.
 
 Pass `--by-step` to add a `steps` section to the comparison. `matched` contains unique
@@ -267,6 +293,18 @@ from complete recordings. `unresolved` carries both sides' observations. Each si
 `non-terminal`. `baselineTruncated` and `candidateTruncated` indicate whether a keyed task
 was evicted. Such eviction can conceal another occurrence of a retained key, so a truncated
 side cannot establish a match. Older v1 records without keys can still be compared by totals.
+
+`--step-metrics` implies `--by-step`. Each entry in `steps.matched` gains a `metrics` object
+with `baseline` and `candidate` measurements, and a `delta` whose three values are candidate
+minus baseline. An unrecorded side is `null`. The delta is `null` unless both sides recorded
+metrics. Partial recordings and unresolved steps continue to follow the step matching rules.
+Metrics have no effect on the exit status.
+
+`--fail-on-new-failure` implies `--by-step`. A verdict requires both final summaries, at least one
+match, no unresolved keyed steps, and no keyed task eviction. A match that changes from
+`succeeded`, `skipped`, or `cancelled` to `failed` returns 1. Otherwise a comparison with a
+verdict returns 0. Unkeyed tasks do not participate. Valid inputs emit the JSON comparison even
+when the verdict is indeterminate, which returns 2 and writes a diagnostic to stderr.
 
 ## Testing Utilities
 

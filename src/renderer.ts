@@ -6,7 +6,7 @@ import { renderSegments, text, type CompiledTheme } from "./theme.js";
 import type { OutputFormat, ProgressPolicy, StreamCapability, TimingColumn } from "./types.js";
 import { displayWidth, sanitizeText, truncateToColumns, wrapToColumns } from "./width.js";
 import { isTerminalStatus, type TaskStatus } from "./task-status.js";
-import type { LogRecord, RuntimeSnapshot, TaskSnapshot } from "./task-store.js";
+import type { LogRecord, OutputRecord, RuntimeSnapshot, TaskSnapshot } from "./task-store.js";
 
 export type Frame =
   | {
@@ -308,14 +308,7 @@ export class PlainLogRenderer implements Renderer {
       const newLogs = logsAfterSequence(snapshot.logs, this.#seenLogSequence);
       lines.push(...newLogs.map((log) => sanitizeText(log.message)));
     } else {
-      for (const record of snapshot.outputRecords) {
-        if (record.kind === "log") {
-          lines.push(sanitizeText(record.log.message));
-        } else {
-          lines.push(renderTaskRow(record.task, this.theme, undefined, this.timing));
-          this.#seenTaskStates.set(record.task.id, humanTaskStateKey(record.task));
-        }
-      }
+      this.#appendRecords(lines, snapshot.outputRecords);
     }
     this.#seenLogSequence = lastLogSequence(snapshot.logs, this.#seenLogSequence);
 
@@ -332,6 +325,23 @@ export class PlainLogRenderer implements Renderer {
     }
 
     return lines.length === 0 ? { kind: "none" } : { kind: "plain", lines };
+  }
+
+  renderRecords(records: readonly OutputRecord[]): Frame {
+    const lines: string[] = [];
+    this.#appendRecords(lines, records);
+    return lines.length === 0 ? { kind: "none" } : { kind: "plain", lines };
+  }
+
+  #appendRecords(lines: string[], records: readonly OutputRecord[]): void {
+    for (const record of records) {
+      if (record.kind === "log") {
+        lines.push(sanitizeText(record.log.message));
+      } else {
+        lines.push(renderTaskRow(record.task, this.theme, undefined, this.timing));
+        this.#seenTaskStates.set(record.task.id, humanTaskStateKey(record.task));
+      }
+    }
   }
 }
 

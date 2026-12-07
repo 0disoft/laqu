@@ -1,5 +1,5 @@
 import { setTimeout as delay } from "node:timers/promises";
-import type { LaquWorkflowStepIdentity } from "./events.js";
+import type { LaquWorkflowStepIdentity, LaquWorkflowStepMetrics } from "./events.js";
 import { validateTaskOptions } from "./task-store.js";
 import {
   prepareDependencies,
@@ -20,6 +20,7 @@ type ScopeRunner = <T>(
   options: TaskOptions,
   callback: (task: TaskHandle) => Promise<T>,
   workflowStep?: LaquWorkflowStepIdentity,
+  readStepMetrics?: () => LaquWorkflowStepMetrics,
 ) => Promise<T>;
 
 type PreparedStep<Context> = WorkflowTask<Context> & {
@@ -53,6 +54,8 @@ export function prepareWorkflow<Context>(
     (typeof options.recordingKey !== "string" || options.recordingKey.trim() === "")
   )
     throw new TypeError("workflow recordingKey must be a non-blank string");
+  if (options.recordStepMetrics !== undefined && typeof options.recordStepMetrics !== "boolean")
+    throw new TypeError("workflow recordStepMetrics must be a boolean");
   if (
     options.cancelRunningOnError !== undefined &&
     typeof options.cancelRunningOnError !== "boolean"
@@ -95,6 +98,7 @@ export async function runWorkflow<Context>(
   options: WorkflowOptions<Context>,
   parent: TaskHandle,
   run: ScopeRunner,
+  metricsClock?: () => number,
 ): Promise<readonly WorkflowTaskResult[]> {
   const workflowSignal = options.signal ?? new AbortController().signal;
   const activeSteps =
@@ -121,6 +125,7 @@ export async function runWorkflow<Context>(
       options.recordingKey === undefined || definition.id === undefined
         ? undefined
         : { workflowKey: options.recordingKey, stepId: definition.id };
+    const metrics = metricsClock === undefined ? undefined : new StepMetrics(metricsClock);
     let attempts = 0;
     try {
       let signal = workflowSignal;
@@ -154,20 +159,32 @@ export async function runWorkflow<Context>(
               signal.throwIfAborted();
               attempts++;
               try {
-                const value = await definition.task({
-                  context: options.context as Context,
-                  task,
-                  signal,
-                  attempt: attempts,
-                });
+                let value: unknown;
+                metrics?.start("executionMs");
+                try {
+                  value = await definition.task({
+                    context: options.context as Context,
+                    task,
+                    signal,
+                    attempt: attempts,
+                  });
+                } finally {
+                  metrics?.stop();
+                }
                 signal.throwIfAborted();
                 return { status: "succeeded", attempts, value };
               } catch (error) {
                 if (signal.aborted || attempts > definition.retry) throw error;
                 resetProgress(handle, definition.options);
                 handle.setMessage(`Retrying (attempt ${attempts + 1})`);
-                if (definition.retryDelayMs > 0)
-                  await delay(definition.retryDelayMs, undefined, { signal });
+                if (definition.retryDelayMs > 0) {
+                  metrics?.start("retryWaitMs");
+                  try {
+                    await delay(definition.retryDelayMs, undefined, { signal });
+                  } finally {
+                    metrics?.stop();
+                  }
+                }
               }
             }
           } catch (error) {
@@ -179,6 +196,7 @@ export async function runWorkflow<Context>(
           }
         },
         workflowStep,
+        metrics === undefined ? undefined : () => metrics.finish(attempts),
       );
     } catch (error) {
       markFailure(index, error);
@@ -219,6 +237,30 @@ export async function runWorkflow<Context>(
     parent.fail("Workflow completed with failed steps");
   }
   return results;
+}
+
+type StepDuration = "executionMs" | "retryWaitMs";
+
+class StepMetrics {
+  readonly #totals = { executionMs: 0, retryWaitMs: 0 };
+  #phase: { kind: StepDuration; start: number } | undefined;
+
+  constructor(private readonly now: () => number) {}
+
+  start(kind: StepDuration): void {
+    this.#phase = { kind, start: this.now() };
+  }
+
+  stop(): void {
+    if (this.#phase === undefined) return;
+    this.#totals[this.#phase.kind] += this.now() - this.#phase.start;
+    this.#phase = undefined;
+  }
+
+  finish(attempts: number): LaquWorkflowStepMetrics {
+    this.stop();
+    return { attempts, ...this.#totals };
+  }
 }
 
 function controlledHandle(handle: TaskHandle): WorkflowTaskHandle {

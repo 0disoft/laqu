@@ -18,11 +18,10 @@ export interface CliIO {
 export async function runRecordingCommand(
   io: CliIO,
   fallback: string,
-  run: () => Promise<void>,
+  run: () => Promise<void | 1>,
 ): Promise<number> {
   try {
-    await run();
-    return 0;
+    return (await run()) ?? 0;
   } catch (error) {
     if (io.signal?.aborted === true) return 130;
     try {
