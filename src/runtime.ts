@@ -22,6 +22,7 @@ import {
   setTotalProgress,
 } from "./progress.js";
 import { TaskStore, type RuntimeSnapshot } from "./task-store.js";
+import type { TerminalTaskStatus } from "./task-status.js";
 import { compileTheme } from "./theme.js";
 import type {
   WorkflowOptions,
@@ -753,15 +754,7 @@ class StoreTaskHandle implements TaskHandle {
   }
 
   forceCancel(message?: string): void {
-    if (this.#disposed) {
-      return;
-    }
-    this.store.forceTerminalUpdate(this.id, {
-      status: "cancelled",
-      ...(message === undefined ? {} : { message }),
-    });
-    this.dispose();
-    this.onChange(true);
+    if (!this.#disposed) this.#finish("cancelled", message, "force");
   }
 
   setTotal(total: number): void {
@@ -834,52 +827,19 @@ class StoreTaskHandle implements TaskHandle {
   }
 
   succeed(message?: string): void {
-    if (!this.#canMutate()) {
-      return;
-    }
-    this.store.update(this.id, {
-      status: "succeeded",
-      ...(message === undefined ? {} : { message }),
-    });
-    this.dispose();
-    this.onChange(true);
+    if (this.#canMutate()) this.#finish("succeeded", message);
   }
 
   fail(error?: unknown): void {
-    if (!this.#canMutate()) {
-      return;
-    }
-    const message = unknownToMessage(error);
-    this.store.update(this.id, {
-      status: "failed",
-      ...(message === undefined ? {} : { message }),
-    });
-    this.dispose();
-    this.onChange(true);
+    if (this.#canMutate()) this.#finish("failed", unknownToMessage(error));
   }
 
   cancel(message?: string): void {
-    if (!this.#canMutate()) {
-      return;
-    }
-    this.store.update(this.id, {
-      status: "cancelled",
-      ...(message === undefined ? {} : { message }),
-    });
-    this.dispose();
-    this.onChange(true);
+    if (this.#canMutate()) this.#finish("cancelled", message);
   }
 
   skip(message?: string): void {
-    if (!this.#canMutate()) {
-      return;
-    }
-    this.store.update(this.id, {
-      status: "skipped",
-      ...(message === undefined ? {} : { message }),
-    });
-    this.dispose();
-    this.onChange(true);
+    if (this.#canMutate()) this.#finish("skipped", message);
   }
 
   child(title: string, options: TaskOptions = {}): TaskHandle {
@@ -893,6 +853,14 @@ class StoreTaskHandle implements TaskHandle {
   #canMutate(): boolean {
     this.assertWritable();
     return !this.#disposed;
+  }
+
+  #finish(status: TerminalTaskStatus, message?: string, mode: "normal" | "force" = "normal"): void {
+    const update = { status, ...(message === undefined ? {} : { message }) };
+    if (mode === "force") this.store.forceTerminalUpdate(this.id, update);
+    else this.store.update(this.id, update);
+    this.dispose();
+    this.onChange(true);
   }
 
   #disposeAbortCleanup(): void {

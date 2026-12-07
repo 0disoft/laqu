@@ -217,30 +217,12 @@ export class TaskStore {
   }
 
   update(id: string, update: TaskNodeUpdate): void {
-    const node = this.#tasks.get(id);
-    if (node === undefined) {
-      throw new Error(`Unknown task id: ${id}`);
-    }
-    if (isTerminalStatus(node.status)) {
-      return;
-    }
-    const previousStatus = node.status;
-    applyUpdate(node, update, this.#wallNow());
-    node.timing?.update(node.progress, isTerminalStatus(node.status));
-    this.#markChanged(node);
-    this.#recordStatusTransition(node.id, previousStatus, node.status);
+    const node = this.#requireNode(id);
+    if (!isTerminalStatus(node.status)) this.#updateNode(node, update);
   }
 
   forceTerminalUpdate(id: string, update: Pick<TaskNodeUpdate, "status" | "message">): void {
-    const node = this.#tasks.get(id);
-    if (node === undefined) {
-      throw new Error(`Unknown task id: ${id}`);
-    }
-    const previousStatus = node.status;
-    applyUpdate(node, update, this.#wallNow());
-    node.timing?.update(node.progress, isTerminalStatus(node.status));
-    this.#markChanged(node);
-    this.#recordStatusTransition(node.id, previousStatus, node.status);
+    this.#updateNode(this.#requireNode(id), update);
   }
 
   retainForScope(id: string): void {
@@ -458,6 +440,14 @@ export class TaskStore {
       throw new Error(`Cannot create child task under terminal task: ${id}`);
     }
     return parent;
+  }
+
+  #updateNode(node: TaskNode, update: TaskNodeUpdate): void {
+    const previousStatus = node.status;
+    applyUpdate(node, update, this.#wallNow());
+    node.timing?.update(node.progress, isTerminalStatus(node.status));
+    this.#markChanged(node);
+    this.#recordStatusTransition(node.id, previousStatus, node.status);
   }
 
   #recordStatusTransition(id: string, previousStatus: TaskStatus, nextStatus: TaskStatus): void {
