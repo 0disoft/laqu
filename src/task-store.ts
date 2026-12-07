@@ -9,11 +9,10 @@ import {
 import { ProgressTiming } from "./timing.js";
 import type { LaquWorkflowStepIdentity } from "./events.js";
 import { assertTaskLocation } from "./task-location.js";
+import { isTerminalStatus, type TaskStatus } from "./task-status.js";
 import { assertTaskFormatting } from "./format.js";
 import type { PendingOutputBudget } from "./output-budget.js";
 import type { ByteBase, TaskFormatters, TaskLocation, TaskOptions, TaskTiming } from "./types.js";
-
-export type TaskStatus = "pending" | "running" | "succeeded" | "failed" | "skipped" | "cancelled";
 
 export interface TaskSnapshot {
   readonly workflowStep?: LaquWorkflowStepIdentity;
@@ -635,12 +634,6 @@ function outputRecordBytes(record: OutputRecord): number {
     Buffer.byteLength(task.location?.file ?? "") +
     Buffer.byteLength(task.workflowStep?.workflowKey ?? "") +
     Buffer.byteLength(task.workflowStep?.stepId ?? "")
-  );
-}
-
-function isTerminalStatus(status: TaskStatus): boolean {
-  return (
-    status === "succeeded" || status === "failed" || status === "skipped" || status === "cancelled"
   );
 }
 

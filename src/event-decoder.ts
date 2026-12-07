@@ -7,6 +7,7 @@ import type {
 } from "./events.js";
 import { LAQU_EVENT_SCHEMA, LAQU_EVENT_SCHEMA_VERSION } from "./events.js";
 import { assertTaskLocation } from "./task-location.js";
+import { isTaskStatus } from "./task-status.js";
 import type { TaskLocation, TaskTiming } from "./types.js";
 
 export const defaultMaxEventLineBytes = 1_048_576;
@@ -186,15 +187,7 @@ export function parseEvent(text: string, limits: EventFieldLimits = {}): LaquEve
   if (event["type"] !== "task") throw new Error("unsupported event type");
   const task = object(event["task"]);
   const status = task["status"];
-  if (
-    status !== "pending" &&
-    status !== "running" &&
-    status !== "succeeded" &&
-    status !== "failed" &&
-    status !== "cancelled" &&
-    status !== "skipped"
-  )
-    throw new Error("invalid task status");
+  if (!isTaskStatus(status)) throw new Error("invalid task status");
   const depth = integer(task["depth"], "depth");
   if (limits.depth !== undefined && depth > limits.depth)
     throw new Error(`task depth exceeds ${limits.depth}`);

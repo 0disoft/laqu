@@ -5,7 +5,8 @@ import { formatCount, formatTiming } from "./format.js";
 import { renderSegments, text, type CompiledTheme } from "./theme.js";
 import type { OutputFormat, ProgressPolicy, StreamCapability, TimingColumn } from "./types.js";
 import { displayWidth, sanitizeText, truncateToColumns, wrapToColumns } from "./width.js";
-import type { LogRecord, RuntimeSnapshot, TaskSnapshot, TaskStatus } from "./task-store.js";
+import { isTerminalStatus, type TaskStatus } from "./task-status.js";
+import type { LogRecord, RuntimeSnapshot, TaskSnapshot } from "./task-store.js";
 
 export type Frame =
   | {
@@ -643,7 +644,7 @@ function prioritizeTasks(tasks: readonly TaskSnapshot[]): TaskSnapshot[] {
 
 function taskPriority(task: TaskSnapshot): 0 | 1 | 2 {
   if (task.status === "failed") return 0;
-  return task.status === "pending" || task.status === "running" ? 1 : 2;
+  return isTerminalStatus(task.status) ? 2 : 1;
 }
 
 function resolveLayoutValue(value: number | (() => number)): number {

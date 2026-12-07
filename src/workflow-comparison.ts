@@ -1,8 +1,8 @@
 import type { LaquTaskEvent, LaquWorkflowStepIdentity } from "./events.js";
 import type { RecordingState } from "./recording-state.js";
+import { isTerminalStatus, type TerminalTaskStatus } from "./task-status.js";
 
 type Status = LaquTaskEvent["task"]["status"];
-type TerminalStatus = Exclude<Status, "pending" | "running">;
 
 interface ObservedStep {
   readonly identity: LaquWorkflowStepIdentity;
@@ -17,7 +17,7 @@ export interface WorkflowSteps {
 }
 
 type StepObservation =
-  | { state: "known"; status: TerminalStatus }
+  | { state: "known"; status: TerminalTaskStatus }
   | { state: "missing" | "ambiguous" | "partial" | "truncated" | "non-terminal" };
 
 export function collectWorkflowSteps(recording: RecordingState): WorkflowSteps {
@@ -72,6 +72,6 @@ function observe(recording: WorkflowSteps, entry: ObservedStep | undefined): Ste
   if (recording.truncated) return { state: "truncated" };
   if (!recording.final) return { state: "partial" };
   if (entry === undefined) return { state: "missing" };
-  if (entry.status === "pending" || entry.status === "running") return { state: "non-terminal" };
+  if (!isTerminalStatus(entry.status)) return { state: "non-terminal" };
   return { state: "known", status: entry.status };
 }

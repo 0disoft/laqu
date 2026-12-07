@@ -1,5 +1,6 @@
 import type { EventRecord } from "./event-decoder.js";
 import type { LaquEvent, LaquSummaryEvent, LaquTaskEvent } from "./events.js";
+import { isTerminalStatus } from "./task-status.js";
 import type { LogRecord, TaskSummaryCounts } from "./task-store.js";
 
 export const defaultMaxRecordingTasks = 1000;
@@ -274,16 +275,12 @@ export class RecordingState {
   }
 }
 
-function isTerminal(node: RetainedTask): boolean {
-  return node.task.status !== "running" && node.task.status !== "pending";
-}
-
 class TerminalTasks {
   // Order by insertion into the retained map, regardless of terminal transition order.
   readonly #heap: RetainedTask[] = [];
 
   add(node: RetainedTask): void {
-    if (node.indexed || !isTerminal(node)) return;
+    if (node.indexed || !isTerminalStatus(node.task.status)) return;
     node.indexed = true;
     let index = this.#heap.length;
     while (index > 0) {
@@ -313,7 +310,7 @@ class TerminalTasks {
         }
         this.#heap[index] = last;
       }
-      if (isTerminal(first)) return first;
+      if (isTerminalStatus(first.task.status)) return first;
     }
     return undefined;
   }
