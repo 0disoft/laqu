@@ -200,7 +200,14 @@ export function collectWorkflowSteps(recording: RecordingState): WorkflowSteps {
 }
 
 export function stepKey(identity: LaquWorkflowStepIdentity): string {
-  return JSON.stringify([identity.workflowKey, identity.stepId]);
+  return identity.invocationKey === undefined
+    ? JSON.stringify([identity.workflowKey, identity.stepId])
+    : JSON.stringify([
+        identity.workflowKey,
+        identity.workflowPath,
+        identity.invocationKey,
+        identity.stepId,
+      ]);
 }
 
 function observeTask(

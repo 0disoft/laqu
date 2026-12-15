@@ -133,6 +133,39 @@ export async function journalCommand(args: readonly string[], io: CliIO) {
       await save(path, events.map(canonical));
       return;
     }
+    if (command === "baseline") {
+      const mode = rest.shift();
+      const {
+        createRecordingTimingBaseline,
+        mergeTimingBaselines,
+        validateRecordingTimingBaseline,
+      } = await import("./samples.js");
+      const path = option("--output");
+      const read = async (name: string) =>
+        validateRecordingTimingBaseline(JSON.parse(await readFile(name, "utf8")));
+      const emit = async (b: Awaited<ReturnType<typeof read>>) =>
+        path ? save(path, [canonical(b)]) : report(b);
+      if (mode === "merge") {
+        const parts = [];
+        for (const file of rest) parts.push(await read(file));
+        await emit(mergeTimingBaselines(parts));
+        return;
+      }
+      const current = mode === "update" ? option("--baseline") : undefined;
+      const window = mode === "update" ? Number(option("--window")) : undefined;
+      if (mode === "update" ? !current : mode !== "create")
+        throw new Error("expected create or update --baseline FILE --window N");
+      const base = current ? await read(current) : undefined;
+      const profile = base?.profile ?? option("--profile");
+      if (!profile || !rest.length || rest.some((x) => x.startsWith("--")))
+        throw new Error("profile and recordings required");
+      async function* sources() {
+        for (const name of rest) yield input(name);
+      }
+      const next = await createRecordingTimingBaseline(sources(), { profile });
+      await emit(base ? mergeTimingBaselines([base, next], window) : next);
+      return;
+    }
     if (command === "migrate") {
       const mode = rest.shift();
       if (mode === "check") {
@@ -193,6 +226,8 @@ export async function journalCommand(args: readonly string[], io: CliIO) {
       if (strict && r.integrity !== "verified") throw new Error("verified completion required");
       return;
     }
+    const timing = option("--timing-baseline"),
+      profile = option("--profile");
     const policy = option("--policy"),
       gate = flag("--fail-on-new-failure"),
       decision = flag("--decision-json");
@@ -201,9 +236,17 @@ export async function journalCommand(args: readonly string[], io: CliIO) {
     const [a, b] = files(2);
     if ((a === "-" && b === "-") || (gate && policy) || (decision && !policy))
       throw new Error("incompatible comparison arguments");
+    if ((timing || profile) && !(timing && profile && policy))
+      throw new Error("timing requires policy and profile");
     const r = await compareRecordings(input(a), input(b), limits);
     const result = policy
-      ? evaluateRecordingPolicy(r, JSON.parse(await readFile(policy, "utf8")))
+      ? evaluateRecordingPolicy(
+          r,
+          JSON.parse(await readFile(policy, "utf8")),
+          timing && profile
+            ? { timingBaseline: JSON.parse(await readFile(timing, "utf8")), profile }
+            : undefined,
+        )
       : gate
         ? evaluateRecordingComparison(r)
         : undefined;

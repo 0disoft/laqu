@@ -3,11 +3,12 @@ import { RecordingState } from "./recording-state.js";
 import {
   compareWorkflowSteps,
   defaultStepRetention,
+  stepKey,
   type WorkflowSteps,
   type ObservedStep,
 } from "./workflow-comparison.js";
 import {
-  evaluateRecordingPolicy as decide,
+  evaluateCompiledRecordingPolicy as decide,
   compileRecordingPolicy,
   type RecordingPolicyRule,
 } from "./recording-policy.js";
@@ -197,11 +198,29 @@ function evidence(r: RecordingComparisonReport) {
 export function evaluateRecordingComparison(r: RecordingComparisonReport) {
   return evaluate(evidence(r));
 }
+import { validateRecordingTimingBaseline, type TimingBaseline } from "./samples.js";
 export function evaluateRecordingPolicy(
   r: RecordingComparisonReport,
   policy: RecordingComparisonPolicy,
+  options?: { timingBaseline: TimingBaseline; profile: string },
 ) {
-  const decision = decide(evidence(r), policyV1(policy));
+  const baseline = options && validateRecordingTimingBaseline(options.timingBaseline);
+  const env = baseline?.samples[0]?.environment;
+  if (options && !policy.rules.some((rule) => rule.executionTime))
+    throw new Error("timing rule required");
+  const decision = decide(
+    evidence(r),
+    compileRecordingPolicy(policyV1(policy)),
+    baseline && options
+      ? {
+          profile: baseline.profile,
+          candidateProfile: options.profile,
+          recordingCount: baseline.recordingCount,
+          ...(env && { environment: env }),
+          byStep: new Map(baseline.steps.map((step) => [stepKey(step), step])),
+        }
+      : undefined,
+  );
   const attemptChecks = [];
   if (policy.attemptPolicy && decision.status !== "indeterminate") {
     const { maxFailedAttemptTimeMs: budget, maxFirstAttemptIncreasePercent: pct } =

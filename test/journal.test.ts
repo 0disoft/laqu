@@ -241,3 +241,38 @@ test("merge uses causal order, namespaces tasks, deduplicates and rejects missin
   const other = await sample({ recordingManifest });
   await assert.rejects(mergeRecordings([() => source(z), () => source(other)]), /conflict/);
 });
+
+import { mergeTimingBaselines, createRecordingTimingBaseline } from "../src/events-entry.js";
+test("timing windows deduplicate identities and recompute exact median and MAD", async () => {
+  const text = await sample();
+  const base = await createRecordingTimingBaseline([source(text), source(text)], { profile: "ci" });
+  assert.equal(base.recordingCount, 1);
+  const { summarize } = await import("../src/samples.js");
+  const rows = [1, 3, 6, 10, 99].map((executionMs, i) => ({
+    ...base.samples[0]!,
+    runId: "r" + i,
+    measurements: [{ ...base.samples[0]!.measurements[0]!, executionMs }],
+  }));
+  const left = summarize("ci", rows.slice(0, 3)),
+    right = summarize("ci", rows.slice(2));
+  const result = mergeTimingBaselines([left, right], 3);
+  assert.equal(result.recordingCount, 3);
+  assert.equal(result.steps[0]?.medianExecutionMs, 10);
+  assert.equal(result.steps[0]?.madExecutionMs, 4);
+  assert.throws(() => mergeTimingBaselines([left, { ...right, steps: [] }]));
+  assert.throws(() => mergeTimingBaselines([left, right], 0));
+  const r = await compareRecordings(source(text), source(text));
+  assert.equal(
+    evaluateRecordingPolicy(
+      r,
+      {
+        version: 2,
+        rules: [
+          { workflowKey: "build", executionTime: { maxIncreaseMs: 1, maxIncreasePercent: 10 } },
+        ],
+      },
+      { profile: "ci", timingBaseline: base },
+    ).status,
+    "indeterminate",
+  );
+});

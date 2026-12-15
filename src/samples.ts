@@ -116,3 +116,16 @@ export async function createRecordingTimingBaseline(
   }
   return summarize(options.profile, rows);
 }
+
+export function mergeTimingBaselines(inputs: TimingBaseline[], window?: number) {
+  if (window !== undefined && (!Number.isSafeInteger(window) || window < 1))
+    throw new Error("invalid window");
+  const profile = inputs[0]?.profile;
+  if (!profile || inputs.some((b) => b.profile !== profile))
+    throw new Error("missing or inconsistent profile");
+  const all = summarize(
+    profile,
+    inputs.flatMap((b) => validateRecordingTimingBaseline(b).samples),
+  );
+  return window === undefined ? all : summarize(profile, all.samples.slice(-window));
+}
