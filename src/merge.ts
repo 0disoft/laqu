@@ -1,6 +1,13 @@
 import { createHash } from "node:crypto";
 import { Verifier, readEventRecords, type Source } from "./verify.js";
-import { canonical, outcome, type JournalEvent, type Manifest, type TaskData } from "./journal.js";
+import {
+  sealScope,
+  canonical,
+  outcome,
+  type JournalEvent,
+  type Manifest,
+  type TaskData,
+} from "./journal.js";
 import { prepareDependencies, WorkflowReadySteps } from "./workflow-dependencies.js";
 interface Part {
   head: Extract<JournalEvent, { type: "run.started" }>;
@@ -63,6 +70,7 @@ export async function mergeRecordings(inputs: Iterable<() => Source>) {
       sequence: output.length + 1,
       elapsedMs: offset + event.elapsedMs,
     };
+    sealScope(hash, record);
     output.push(record);
     hash.update(canonical(record));
   };

@@ -33,3 +33,5 @@ export { criticalPaths } from "./critical-path.js";
 export { mergeRecordings } from "./merge.js";
 
 export { mergeTimingBaselines } from "./samples.js";
+
+export { incrementalDecisions } from "./journal-report.js";

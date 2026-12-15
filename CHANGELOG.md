@@ -5,6 +5,8 @@ Notable user-facing changes to `@0disoft/laqu` are recorded here. The project fo
 
 ## [Unreleased]
 
+- 3.9.0 Stream incremental CI decisions for independently sealed task occurrences.
+
 - 3.8.0 Merge timing samples and apply rolling windows with exact median and MAD.
 
 - 3.7.0 Merge producer recordings with causal ordering and duplicate checks.

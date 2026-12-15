@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import {
   canonical,
+  sealScope,
   key,
   manifest,
   outcome,
@@ -141,6 +142,12 @@ export class Verifier {
             check(task.status === "running");
           } else {
             check(!state.busy && isTerminalStatus(task.status));
+            if (e.scopeDigest !== undefined) {
+              const copy = { ...e };
+              delete copy.scopeDigest;
+              sealScope(this.hash, copy);
+              check(copy.scopeDigest === e.scopeDigest, "scope digest mismatch");
+            }
             if (task.workflowStep)
               check(task.workflowStepMetrics?.attempts === state.attempt, "attempt count mismatch");
             this.active.delete(id);

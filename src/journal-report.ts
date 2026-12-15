@@ -45,7 +45,28 @@ export interface RecordingComparisonOptions extends RecordingInspectionOptions {
   maxStepBytes?: number;
   includeStep?: (workflowKey: string, stepId: string) => boolean;
 }
-export async function analyze(source: Source, options: RecordingComparisonOptions) {
+type Analysis = {
+  report: Omit<ReturnType<RecordingState["inspect"]>, "version"> & {
+    version: 2;
+    runId: string;
+    producerId: string;
+    integrity: string;
+    digest: string;
+    sequence: number;
+    evidence: WorkflowSteps["diagnostics"] & { peakActive: number };
+  };
+  steps: WorkflowSteps;
+};
+export async function analyze(
+  source: Source,
+  options: RecordingComparisonOptions,
+  onStep?: (
+    id: string,
+    entry: ObservedStep,
+    sealed: boolean,
+    snapshot: () => Analysis,
+  ) => Promise<void>,
+) {
   const verifier = new Verifier();
   const {
     maxStepTasks = defaultStepRetention.maxTasks,
@@ -122,35 +143,40 @@ export async function analyze(source: Source, options: RecordingComparisonOption
           ambiguous: false,
         });
         bytesUsed += size;
+        if (onStep) await onStep(id, entries.get(id)!, event.scopeDigest !== undefined, snapshot);
       }
     }
   }
-  if (!verifier.sequence) throw new Error("missing run.started");
-  const report = {
-    ...state.inspect(),
-    version: 2 as const,
-    runId: verifier.runId,
-    producerId: verifier.producerId,
-    integrity: verifier.integrity,
-    digest: verifier.digest,
-    sequence: verifier.sequence,
-  };
-  const diagnostics = {
-    reason,
-    option: reason === "step-task-limit" ? "--max-step-tasks" : reason ? "--max-step-bytes" : null,
-    tasks: entries.size,
-    bytes: bytesUsed,
-    maxTasks: maxStepTasks,
-    maxBytes: maxStepBytes,
-    peakActive,
-  };
-  const steps: WorkflowSteps = {
-    final: verifier.integrity === "verified",
-    truncated: !!reason,
-    diagnostics,
-    entries,
-  };
-  return { report: { ...report, evidence: diagnostics }, steps };
+  return snapshot();
+  function snapshot() {
+    if (!verifier.sequence) throw new Error("missing run.started");
+    const report = {
+      ...state.inspect(),
+      version: 2 as const,
+      runId: verifier.runId,
+      producerId: verifier.producerId,
+      integrity: verifier.integrity,
+      digest: verifier.digest,
+      sequence: verifier.sequence,
+    };
+    const diagnostics = {
+      reason,
+      option:
+        reason === "step-task-limit" ? "--max-step-tasks" : reason ? "--max-step-bytes" : null,
+      tasks: entries.size,
+      bytes: bytesUsed,
+      maxTasks: maxStepTasks,
+      maxBytes: maxStepBytes,
+      peakActive,
+    };
+    const steps: WorkflowSteps = {
+      final: verifier.integrity === "verified",
+      truncated: !!reason,
+      diagnostics,
+      entries,
+    };
+    return { report: { ...report, evidence: diagnostics }, steps };
+  }
 }
 export async function inspectRecording(source: Source, options: RecordingInspectionOptions = {}) {
   return (await analyze(source, options)).report;
@@ -163,6 +189,9 @@ export async function compareRecordings(
 ) {
   const a = await analyze(left, options),
     b = await analyze(right, options);
+  return comparison(a, b);
+}
+function comparison(a: Analysis, b: Analysis) {
   const baseline = a.report,
     candidate = b.report;
   const verified = baseline.integrity === "verified" && candidate.integrity === "verified";
@@ -275,4 +304,52 @@ export function evaluateRecordingPolicy(
     version: 2 as const,
     integrity: [r.baseline.integrity, r.candidate.integrity],
   };
+}
+
+export async function incrementalDecisions(
+  left: Source,
+  right: Source,
+  policy: RecordingComparisonPolicy,
+  emit: (record: object) => Promise<void>,
+  options: RecordingComparisonOptions = {},
+  timing?: { timingBaseline: TimingBaseline; profile: string },
+) {
+  policyV1(policy);
+  const a = await analyze(left, options);
+  if (a.report.integrity !== "verified") throw new Error("verified baseline required");
+  const b = await analyze(right, options, async (id, entry, sealed, snapshot) => {
+    const { workflowKey, stepId } = entry.identity;
+    const rule =
+      policy.rules.find((r) => r.workflowKey === workflowKey && r.stepId === stepId) ??
+      policy.rules.find((r) => r.workflowKey === workflowKey && r.stepId === undefined);
+    if (!rule) return;
+    const current = snapshot();
+    const single = (steps: WorkflowSteps): WorkflowSteps => {
+      const match = steps.entries.get(id);
+      return { ...steps, final: true, entries: new Map(match ? [[id, match]] : []) };
+    };
+    const report = comparison(
+      { ...a, steps: single(a.steps) },
+      { ...current, steps: single(current.steps) },
+    );
+    const scopeDecision = evaluateRecordingPolicy(
+      { ...report, candidate: { ...report.candidate, integrity: "verified" } },
+      { ...policy, rules: [rule] },
+      rule.executionTime ? timing : undefined,
+    );
+    await emit({
+      schema: "laqu.scope-decision",
+      version: 2,
+      sequence: current.report.sequence,
+      scope: entry.identity,
+      phase: sealed ? "final" : "provisional",
+      status: scopeDecision.status,
+      issues: scopeDecision.issues,
+      violations: scopeDecision.violations,
+      attemptChecks: scopeDecision.attemptChecks,
+    });
+  });
+  const decision = evaluateRecordingPolicy(comparison(a, b), policy, timing);
+  await emit({ ...decision, phase: "final" });
+  return decision;
 }

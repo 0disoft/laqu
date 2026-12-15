@@ -46,7 +46,7 @@ export type Payload =
   | ({ type: "workflow.declared" } & Plan)
   | { type: "task.started"; task: TaskData; occurrenceId: number; planSequence?: number }
   | { type: "task.updated"; id: string; changes: Partial<TaskData>; removed: string[] }
-  | { type: "task.finished"; task: TaskData }
+  | { type: "task.finished"; task: TaskData; scopeDigest?: string }
   | { type: "attempt.started"; id: string; attempt: number }
   | {
       type: "attempt.finished";
@@ -152,6 +152,7 @@ export class Journal {
       elapsedMs: this.now() - this.start,
       ...payload,
     };
+    sealScope(this.hash, event);
     const line = canonical(event);
     const size = Buffer.byteLength(line);
     if (this.pending.length >= 4096) this.overflow = "records";
@@ -221,5 +222,12 @@ export class Journal {
     });
     if (this.overflow) throw new Error("recording output overflow");
     return this.render();
+  }
+}
+
+export function sealScope(hash: import("node:crypto").Hash, event: JournalEvent) {
+  if (event.type === "task.finished" && event.task.workflowStep) {
+    delete event.scopeDigest;
+    event.scopeDigest = hash.copy().update(canonical(event)).digest("hex");
   }
 }

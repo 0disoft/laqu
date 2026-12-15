@@ -226,6 +226,7 @@ export async function journalCommand(args: readonly string[], io: CliIO) {
       if (strict && r.integrity !== "verified") throw new Error("verified completion required");
       return;
     }
+    const incremental = flag("--incremental-decisions");
     const timing = option("--timing-baseline"),
       profile = option("--profile");
     const policy = option("--policy"),
@@ -238,6 +239,20 @@ export async function journalCommand(args: readonly string[], io: CliIO) {
       throw new Error("incompatible comparison arguments");
     if ((timing || profile) && !(timing && profile && policy))
       throw new Error("timing requires policy and profile");
+    if (incremental) {
+      if (!policy || decision)
+        throw new Error("incremental decisions require --policy without --decision-json");
+      const { incrementalDecisions } = await import("./journal-report.js");
+      const rules = JSON.parse(await readFile(policy, "utf8"));
+      const stats =
+        timing && profile
+          ? { timingBaseline: JSON.parse(await readFile(timing, "utf8")), profile }
+          : undefined;
+      const d = await incrementalDecisions(input(a), input(b), rules, report, limits, stats);
+      if (d.status === "indeterminate") throw new Error("indeterminate comparison");
+      if (d.status === "regression") return 1;
+      return;
+    }
     const r = await compareRecordings(input(a), input(b), limits);
     const result = policy
       ? evaluateRecordingPolicy(

@@ -276,3 +276,32 @@ test("timing windows deduplicate identities and recompute exact median and MAD",
     "indeterminate",
   );
 });
+
+import { incrementalDecisions } from "../src/events-entry.js";
+test("sealed scope decisions survive a partial run but never grant an overall pass", async () => {
+  const text = await sample();
+  const policy = { version: 2 as const, rules: [{ workflowKey: "build", failOnNewFailure: true }] };
+  const output: object[] = [];
+  const emit = async (row: object) => {
+    output.push(row);
+  };
+  const partial = text.trim().split("\n").slice(0, -1).join("\n");
+  const d = await incrementalDecisions(source(text), source(partial), policy, emit);
+  assert.equal(d.status, "indeterminate");
+  assert.equal(output.length, 3);
+  assert.equal(Reflect.get(output[0]!, "phase"), "final");
+  assert.equal(Reflect.get(output[0]!, "status"), "pass");
+  assert.equal(
+    (await incrementalDecisions(source(text), source(text), policy, emit)).status,
+    "pass",
+  );
+  await assert.rejects(
+    incrementalDecisions(
+      source(text),
+      source(text.replace(/"scopeDigest":"./u, '"scopeDigest":"xx')),
+      policy,
+      emit,
+    ),
+    /scope digest/,
+  );
+});
