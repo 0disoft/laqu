@@ -5,6 +5,8 @@ Notable user-facing changes to `@0disoft/laqu` are recorded here. The project fo
 
 ## [Unreleased]
 
+- 3.6.0 Index verified NDJSON for sequence or elapsed-time suffix replay.
+
 - 3.5.0 Expose first-attempt duration, failed attempt count and time per matched step.
 
 - 3.4.0 Analyze critical paths per workflow invocation.

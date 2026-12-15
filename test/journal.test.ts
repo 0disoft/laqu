@@ -194,3 +194,29 @@ test("failed-attempt budget catches a recovered failure", async () => {
     }),
   );
 });
+
+import { mkdtemp, writeFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { buildIndex, seekInput } from "../src/seek.js";
+test("indexed suffix reconstructs active deltas and stale indexes fall back", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "laqu-seek-"));
+  try {
+    const path = join(dir, "run");
+    const { runtime, finish } = await capture();
+    const task = runtime.createTask("long");
+    for (let i = 0; i < 1100; i++) task.setMessage("m" + i);
+    task.succeed();
+    const text = await finish();
+    await writeFile(path, text);
+    await writeFile(path + ".laqu-index", JSON.stringify(await buildIndex(path)));
+    const target = { field: "sequence" as const, value: 1090 };
+    const expected = await seekInput(undefined, source(text), target).toArray();
+    assert.ok(expected.length > 5);
+    assert.deepEqual(await seekInput(path, source("invalid"), target).toArray(), expected);
+    await writeFile(path, text + "\n");
+    assert.deepEqual(await seekInput(path, source(text), target).toArray(), expected);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

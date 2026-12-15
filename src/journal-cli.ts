@@ -116,6 +116,14 @@ export async function journalCommand(args: readonly string[], io: CliIO) {
       await report({ workflows: await criticalPaths(input(files(1)[0])) });
       return;
     }
+    if (command === "index") {
+      const [path] = files(1);
+      const { buildIndex } = await import("./seek.js");
+      const index = await buildIndex(path);
+      await save(path + ".laqu-index", [canonical(index)]);
+      await report({ checkpoints: index.data.points.length });
+      return;
+    }
     if (command === "migrate") {
       const mode = rest.shift();
       if (mode === "check") {

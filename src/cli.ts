@@ -39,6 +39,7 @@ try {
     args[0] === "recover" ||
     args.includes("--integrity") ||
     args[0] === "analyze" ||
+    args[0] === "index" ||
     args[0] === "migrate" ||
     (["inspect", "compare"].includes(args[0] ?? "") &&
       (args.includes("--v2") || (await nativeFile(args[1]))))

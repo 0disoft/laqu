@@ -98,6 +98,7 @@ export async function* scanEventRecords(
   }
 }
 interface Line {
+  offset: number;
   text: string;
   bytes: number;
   line: number;
@@ -107,13 +108,16 @@ export async function* scanLines(
   maxLineBytes: number,
 ): AsyncGenerator<Line> {
   const decoder = new TextDecoder("utf-8", { fatal: true });
+  let offset = 0;
   let pending = Buffer.alloc(0);
   let size = 0;
   let line = 1;
   const decode = (bytes: Uint8Array): Line | undefined => {
     try {
       const text = decoder.decode(bytes);
-      return text.trim() === "" ? undefined : { text, bytes: bytes.length, line };
+      const start = offset;
+      offset += bytes.length + 1;
+      return text.trim() === "" ? undefined : { offset: start, text, bytes: bytes.length, line };
     } catch (error) {
       throw new Error(`line ${line}: ${error instanceof Error ? error.message : "invalid NDJSON"}`);
     }

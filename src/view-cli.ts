@@ -20,7 +20,7 @@ import { readViewEventRecords } from "./view-parse.js";
 import { defaultMaxRecordingTasks, defaultMaxRetainedBytes } from "./recording-state.js";
 import { ViewState } from "./view-state.js";
 
-const usage = `Usage: laqu view [file|-] [--plain] [--max-rows N] ${recordingLimitUsage} [--require-summary]\n       ${inspectUsage}\n       ${compareUsage}\n       ${policyUsage}\n       ${baselineUsage}\n       ${validateUsage}\n       ${repeatedUsage}\n       laqu --help\n\nRead schema-v1 NDJSON from a file or stdin. View status stays on stderr.\nUse --require-summary with view or inspect to fail if the recording ends without a final summary.\nExit 0: valid input read (including recorded task failures). Exit 2: argument/input/output error.\n`;
+const usage = `Usage: laqu view [file|-] [--plain] [--max-rows N] ${recordingLimitUsage} [--require-summary]\n       ${inspectUsage}\n       ${compareUsage}\n       ${policyUsage}\n       ${baselineUsage}\n       ${validateUsage}\n       ${repeatedUsage}\n       laqu --help\n\nlaqu index FILE | laqu view FILE [--from-sequence N | --at 120s]\nRead schema-v1 NDJSON from a file or stdin. View status stays on stderr.\nUse --require-summary with view or inspect to fail if the recording ends without a final summary.\nExit 0: valid input read (including recorded task failures). Exit 2: argument/input/output error.\n`;
 
 export function runViewCommand(args: readonly string[], io: CliIO): Promise<number> {
   return runRecordingCommand(io, "viewer failed", async () => {
@@ -30,6 +30,7 @@ export function runViewCommand(args: readonly string[], io: CliIO): Promise<numb
     }
     if (args[0] !== "view") throw new Error("expected the view command; use laqu --help");
     let path: string | undefined;
+    let target: import("./seek.js").Target | undefined;
     let plain = false;
     let requireSummary = false;
     let maxRows = 12;
@@ -48,6 +49,20 @@ export function runViewCommand(args: readonly string[], io: CliIO): Promise<numb
       if (!literal && (arg === "--help" || arg === "-h")) {
         await message(io.stdout, usage.trimEnd());
         return;
+      }
+      if (!literal && (arg === "--from-sequence" || arg === "--at")) {
+        const raw = args[++index] ?? "";
+        const time = arg === "--at";
+        const value = time ? Number(raw.slice(0, -1)) * 1000 : Number(raw);
+        if (
+          target ||
+          !(time
+            ? /^\d+(?:\.\d+)?s$/u.test(raw) && Number.isFinite(value)
+            : /^\d+$/u.test(raw) && Number.isSafeInteger(value) && value > 0)
+        )
+          throw new Error("invalid seek target");
+        target = { field: time ? "elapsedMs" : "sequence", value };
+        continue;
       }
       if (!literal && arg === "--plain") {
         plain = true;
@@ -69,8 +84,14 @@ export function runViewCommand(args: readonly string[], io: CliIO): Promise<numb
       if (path !== undefined) throw new Error("view accepts one input file");
       path = arg;
     }
-    await withRecordingInput(path, io, (input) =>
-      view(input, io, { plain, maxRows, ...limits, requireSummary }),
+    await withRecordingInput(path, io, async (input) =>
+      view(
+        target
+          ? (await import("./seek.js")).seekInput(path, input, target, limits.maxLineBytes)
+          : input,
+        io,
+        { plain, maxRows, ...limits, requireSummary },
+      ),
     );
   });
 }
