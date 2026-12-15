@@ -20,6 +20,13 @@ export type Plan = {
   steps: readonly { id: string; dependsOn: readonly string[] }[];
 };
 export type Envelope = {
+  origin?: {
+    producerId: string;
+    sequence: number;
+    elapsedMs: number;
+    digest: string;
+    causes?: Manifest["causes"];
+  };
   schema: "laqu.event";
   version: 2;
   runId: string;

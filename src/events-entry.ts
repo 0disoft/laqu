@@ -29,3 +29,5 @@ export {
 export { inspectIntegrity } from "./verify.js";
 
 export { criticalPaths } from "./critical-path.js";
+
+export { mergeRecordings } from "./merge.js";

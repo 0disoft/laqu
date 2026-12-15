@@ -124,6 +124,15 @@ export async function journalCommand(args: readonly string[], io: CliIO) {
       await report({ checkpoints: index.data.points.length });
       return;
     }
+    if (command === "merge") {
+      const path = output();
+      if (!rest.length || rest.some((x) => x.startsWith("-")))
+        throw new Error("producer files required");
+      const { mergeRecordings } = await import("./merge.js");
+      const events = await mergeRecordings(rest.map((name) => () => input(name)));
+      await save(path, events.map(canonical));
+      return;
+    }
     if (command === "migrate") {
       const mode = rest.shift();
       if (mode === "check") {

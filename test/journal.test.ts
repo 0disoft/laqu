@@ -220,3 +220,24 @@ test("indexed suffix reconstructs active deltas and stale indexes fall back", as
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+import { mergeRecordings } from "../src/events-entry.js";
+test("merge uses causal order, namespaces tasks, deduplicates and rejects missing/conflicting producers", async () => {
+  const recordingManifest = { runId: "shared", producerId: "z", producers: ["a", "z"] };
+  const a = await sample({
+    recordingManifest: {
+      ...recordingManifest,
+      producerId: "a",
+      causes: [{ producerId: "z", sequence: 2 }],
+    },
+  });
+  const z = await sample({ recordingManifest });
+  const merged = await mergeRecordings([() => source(a), () => source(z), () => source(z)]);
+  assert.equal(merged[1]?.origin?.producerId, "z");
+  const r = await inspectRecording(source(merged.map((e) => JSON.stringify(e)).join("\n")));
+  assert.equal(r.integrity, "verified");
+  assert.equal(r.tasks.total, 6);
+  await assert.rejects(mergeRecordings([() => source(z)]), /missing producer/);
+  const other = await sample({ recordingManifest });
+  await assert.rejects(mergeRecordings([() => source(z), () => source(other)]), /conflict/);
+});
