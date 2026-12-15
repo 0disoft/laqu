@@ -183,3 +183,17 @@ library validation must protect public API compatibility, runtime compatibility,
   three examples, late failure recovery, error-inspection recovery, and status-stream reuse.
 - No version bump, public export or event-schema change, dependency, CI, or hygiene changes.
   No push, registry publication, or deployment. Live terminal and remote CI checks remain separate.
+
+## 3.9.0 local development verification
+
+- Windows, Node.js 26.13.1, Bun 1.4.5. bun run check passed (454 tests, zero skips),
+  including stdin cancellation, lifecycle digests, indexed replay and native CLI round trips.
+- bun run pack:check passed for the local 3.9.0 tarball with strict consumers and 11 examples.
+  This is local verification only. Hosted CI, other OS and Node versions, and publication were excluded.
+- Exploratory local measurements using a custom synchronous sink and flush every 512 logs.
+  After optimizing log serialization, three runs of 30,000 logs took 147/149/136 ms for v2
+  lifecycle output versus 60/44/45 ms for legacy output. The 15% overhead target was missed.
+  On a one-million-event log recording, projecting the last 100,000 records took 20,614 ms
+  sequentially and 1,956 ms indexed, excluding the 15,723 ms index build and terminal rendering.
+  Seek measurements used the build before the final writer optimization. No general throughput
+  guarantee is inferred from this single workload. The optional bench:quick suite was not run.

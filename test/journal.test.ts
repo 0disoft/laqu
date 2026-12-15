@@ -305,3 +305,63 @@ test("sealed scope decisions survive a partial run but never grant an overall pa
     /scope digest/,
   );
 });
+
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+test("native CLI chains migration, recovery, indexed replay, merge, sample updates and policy decisions", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "laqu-native-"));
+  try {
+    const cli = fileURLToPath(new URL("../src/cli.js", import.meta.url));
+    function run(args: string, code = 0, input = "") {
+      const child = spawnSync(process.execPath, [cli, ...args.split(" ")], {
+        encoding: "utf8",
+        cwd: dir,
+        input,
+      });
+      assert.equal(child.status, code, args + " " + child.stderr);
+      return child;
+    }
+    const write = (name: string, data: string) => writeFile(join(dir, name), data);
+    const text = await sample();
+    await write("a", text);
+    await write(
+      "p1",
+      JSON.stringify({ version: 1, rules: [{ workflowKey: "build", failOnNewFailure: true }] }),
+    );
+    assert.equal(JSON.parse(run("inspect -", 0, text).stdout).version, 2);
+    assert.equal(JSON.parse(run("inspect --json a").stdout).version, 2);
+    run("migrate policy p1 --output p");
+    run("policy validate p --v2");
+    run("migrate recording a --to-v1 --output old");
+    run("migrate recording old --output migrated");
+    assert.equal(JSON.parse(run("inspect migrated").stdout).integrity, "legacy");
+    run("migrate recording old --output migrated", 2);
+    assert.equal(JSON.parse(run("inspect a --integrity").stdout).integrity, "verified");
+    assert.equal(JSON.parse(run("analyze a --critical-path").stdout).workflows[0].complete, true);
+    run("recover - --output recovered", 0, text + "{");
+    run("index recovered");
+    assert.match(run("view recovered --from-sequence 2 --plain").stderr, /Recorded summary/u);
+    run("merge a a --output combined");
+    run("inspect combined --integrity");
+    run("baseline create --profile ci a --output base");
+    run("baseline update --baseline base --window 3 a --output next");
+    assert.equal(JSON.parse(run("baseline merge base next").stdout).recordingCount, 1);
+    const rows = run("compare a a --policy p --incremental-decisions").stdout.trim().split("\n");
+    assert.equal(rows.length, 3);
+    assert.equal(JSON.parse(rows.at(-1)!).status, "pass");
+    run("compare a missing --policy p", 2);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("native logs remain sealed across retention and display escaping", async () => {
+  const { runtime, finish } = await capture({ retention: { maxLogs: 0 } });
+  runtime.log("제작 :: ##[ \u001b\n");
+  const text = await finish();
+  assert.equal(
+    events(text).find((e) => e.type === "log.recorded")?.message,
+    "제작 :: ##[ \u001b\n",
+  );
+  assert.equal((await inspectRecording(source(text))).integrity, "verified");
+});

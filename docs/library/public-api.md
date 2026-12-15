@@ -4,16 +4,14 @@
 
 Machine output defaults to laqu.event v2. Use the root createLaqu and /events readEventRecords
 for lifecycle NDJSON. JSON arrays use the same events. Supply recordingKey and unique step IDs
-on recorded workflows, with distinct invocationKey values for repeats. See docs/library/v3.md.
+on recorded workflows, with distinct invocationKey values for repeats. See [v3](v3.md).
 For the v1 snapshot examples, policies, reports and decoders below, import from
 `@0disoft/laqu/compat/v1` instead of the root or /events. The testing helpers retain snapshot mode.
 
 This document summarizes the public package surface for `@0disoft/laqu`.
 
-Version 2.18.0 includes recording comparison policies, bounded step evidence, policy explanations,
-and reusable execution-time baselines. Recordings continue to use event schema version 1, and
-existing imports and defaults remain supported. See the
-[migration guide](migration-guide.md) for upgrade details.
+The 3.9.0 development API uses the [lifecycle contract](v3.md). The v1 decoder,
+comparison and policy sections document the compatibility entrypoint.
 
 ## Repository Type Contract
 
@@ -30,7 +28,8 @@ This repository type owns public API surface, package compatibility, semantic ve
 ## Published Imports
 
 - `@0disoft/laqu`
-- `@0disoft/laqu/events`
+- `@0disoft/laqu/events` (v2 lifecycle API)
+- `@0disoft/laqu/compat/v1` (v1 runtime and events)
 - `@0disoft/laqu/theme`
 - `@0disoft/laqu/width`
 - `@0disoft/laqu/testing`
@@ -196,7 +195,7 @@ cannot issue workflow commands in this renderer. Both options and metadata are a
 
 ## Streaming Event Decoding
 
-`@0disoft/laqu/events` exports `readEventRecords(source, options?)` and the `EventRecord` and
+`@0disoft/laqu/compat/v1` exports `readEventRecords(source, options?)` and the `EventRecord` and
 `EventReaderOptions` types. The async iterator yields `{ event, line, bytes }` with a one-based
 physical line number and UTF-8 bytes excluding LF, including CR in CRLF. Blank lines are skipped.
 The decoder accepts chunked UTF-8, CRLF and a final line without LF. It ignores unknown additive
@@ -213,7 +212,7 @@ validation.
 
 ## Recording Inspection API
 
-`inspectRecording(source, options?)` from `@0disoft/laqu/events` consumes an
+`inspectRecording(source, options?)` from `@0disoft/laqu/compat/v1` consumes an
 `AsyncIterable<Uint8Array | string>` and returns a `Promise<RecordingInspectionReport>`.
 It validates v1 events and their hierarchy across one recording. The result follows the same
 `laqu.inspect` v1 contract as the CLI and includes typed `RecordingFailedTask` entries. The API
@@ -226,7 +225,7 @@ source must observe cancellation too. Invalid records reject with a line-numbere
 
 ## Recording Comparison API
 
-`compareRecordings(baseline, candidate, options?)` from `@0disoft/laqu/events` consumes two
+`compareRecordings(baseline, candidate, options?)` from `@0disoft/laqu/compat/v1` consumes two
 `AsyncIterable<Uint8Array | string>` inputs and returns a `Promise<RecordingComparisonReport>`.
 It finishes reading the baseline before it starts iterating the candidate.
 For file inputs, open each stream inside its async iterator so file errors are delivered during

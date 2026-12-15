@@ -1,7 +1,7 @@
 import { createReadStream } from "node:fs";
-import { open, readFile, readdir } from "node:fs/promises";
+import { open, readdir } from "node:fs/promises";
 import { join } from "node:path";
-import { runRecordingCommand, writeJsonReport, type CliIO } from "./cli-io.js";
+import { readCliJsonFile, runRecordingCommand, writeJsonReport, type CliIO } from "./cli-io.js";
 import { Journal, canonical } from "./journal.js";
 import { readEventRecords as snapshots } from "./event-decoder.js";
 import { compileRecordingPolicy } from "./recording-policy.js";
@@ -12,6 +12,50 @@ import {
   evaluateRecordingComparison,
 } from "./journal-report.js";
 import { readEventRecords } from "./verify.js";
+import type { TimingBaseline } from "./samples.js";
+import { policyV1, type RecordingComparisonPolicy } from "./journal-report.js";
+import { Readable } from "node:stream";
+function nativeLine(line: string) {
+  try {
+    return JSON.parse(line)?.version === 2;
+  } catch {
+    return false;
+  }
+}
+export async function peekStdin(input: Readable, signal: AbortSignal) {
+  const iterator = input[Symbol.asyncIterator]();
+  const chunks: Buffer[] = [];
+  let size = 0;
+  while (size <= 1048576) {
+    const next = await iterator.next().catch((error: unknown) => {
+      if (signal.aborted) return { done: true as const };
+      throw error;
+    });
+    if (next.done) break;
+    const b: Buffer = next.value;
+    chunks.push(b);
+    size += b.length;
+    if (
+      b.includes(10) &&
+      Buffer.concat(chunks)
+        .toString()
+        .split("\n")
+        .slice(0, -1)
+        .some((l) => l.trim())
+    )
+      break;
+  }
+  const line = Buffer.concat(chunks)
+    .toString()
+    .split("\n")
+    .find((l) => l.trim());
+  async function* replay() {
+    yield* chunks;
+    yield* iterator;
+  }
+  return { native: !!line && nativeLine(line), stdin: Readable.from(replay()) };
+}
+
 export async function save(path: string, lines: AsyncIterable<string> | Iterable<string>) {
   const file = await open(path, "wx", 0o600);
   try {
@@ -44,14 +88,18 @@ async function* migrate(input: string, reverse: boolean) {
 export async function nativeFile(path: string | undefined) {
   if (!path || path.startsWith("-")) return false;
   try {
+    let prefix = "";
     for await (const chunk of createReadStream(path, { encoding: "utf8", end: 1048575 })) {
-      if (chunk.trim())
-        return /"version"\s*:\s*2\b/u.test(chunk.split("\n").find((l: string) => l.trim()) ?? "");
+      prefix += chunk;
+      const lines = prefix.split("\n");
+      prefix = lines.pop()!;
+      const first = lines.find((l) => l.trim());
+      if (first) return nativeLine(first);
     }
+    return nativeLine(prefix);
   } catch {
     return false;
   }
-  return false;
 }
 export async function journalCommand(args: readonly string[], io: CliIO) {
   return runRecordingCommand(io, "recording failed", async () => {
@@ -79,11 +127,49 @@ export async function journalCommand(args: readonly string[], io: CliIO) {
         throw new Error("invalid recording arguments");
       return rest as [string, string];
     };
+    const policyFile = async (name: string) => {
+      const raw = await readCliJsonFile(
+        name,
+        { label: "comparison policy", fileLabel: "policy file", maxBytes: 1048576 },
+        io.signal,
+      );
+      if (!raw || typeof raw !== "object" || !("version" in raw)) throw new Error("invalid policy");
+      if (raw.version === 2) policyV1(raw as RecordingComparisonPolicy);
+      else compileRecordingPolicy(raw);
+      return raw;
+    };
+    const rulesFile = async (name: string) => {
+      const raw = await policyFile(name);
+      if (raw.version !== 2) throw new Error("expected policy version 2");
+      return raw as RecordingComparisonPolicy;
+    };
+    const timingFile = async (name: string) =>
+      (await readCliJsonFile(
+        name,
+        { label: "timing baseline", fileLabel: "baseline file", maxBytes: 16777216 },
+        io.signal,
+      )) as TimingBaseline;
     const report = (value: object) => writeJsonReport(io.stdout, value);
-    const input = (name: string) =>
-      name === "-" ? io.stdin : createReadStream(name, io.signal ? { signal: io.signal } : {});
+    async function* input(name: string): AsyncGenerator<Uint8Array> {
+      yield* name === "-"
+        ? io.stdin
+        : createReadStream(name, io.signal ? { signal: io.signal } : {});
+    }
     flag("--v2");
     flag("--json");
+    if (command === "policy") {
+      const [mode, path] = files(2);
+      if (mode !== "validate") throw new Error("expected policy validate");
+      const value = await rulesFile(path);
+      const compiled = compileRecordingPolicy(policyV1(value));
+      await report({
+        schema: "laqu.policy-validation",
+        version: 2,
+        ruleCount: compiled.rules.length,
+        requiresMetrics: compiled.requiresMetrics || !!value.attemptPolicy,
+      });
+      return;
+    }
     if (command === "recover" || (command === "inspect" && flag("--integrity"))) {
       const { inspectIntegrity } = await import("./verify.js");
       if (command === "recover") {
@@ -141,8 +227,7 @@ export async function journalCommand(args: readonly string[], io: CliIO) {
         validateRecordingTimingBaseline,
       } = await import("./samples.js");
       const path = option("--output");
-      const read = async (name: string) =>
-        validateRecordingTimingBaseline(JSON.parse(await readFile(name, "utf8")));
+      const read = async (name: string) => validateRecordingTimingBaseline(await timingFile(name));
       const emit = async (b: Awaited<ReturnType<typeof read>>) =>
         path ? save(path, [canonical(b)]) : report(b);
       if (mode === "merge") {
@@ -193,7 +278,7 @@ export async function journalCommand(args: readonly string[], io: CliIO) {
       const reverse = flag("--to-v1");
       const [source] = files(1);
       if (mode === "policy") {
-        const policy = JSON.parse(await readFile(source, "utf8"));
+        const policy = await policyFile(source);
         if (policy.version !== (reverse ? 2 : 1)) throw new Error("wrong policy version");
         compileRecordingPolicy({ ...policy, version: 1 });
         await save(path, [canonical({ ...policy, version: reverse ? 1 : 2 })]);
@@ -243,11 +328,9 @@ export async function journalCommand(args: readonly string[], io: CliIO) {
       if (!policy || decision)
         throw new Error("incremental decisions require --policy without --decision-json");
       const { incrementalDecisions } = await import("./journal-report.js");
-      const rules = JSON.parse(await readFile(policy, "utf8"));
+      const rules = await rulesFile(policy);
       const stats =
-        timing && profile
-          ? { timingBaseline: JSON.parse(await readFile(timing, "utf8")), profile }
-          : undefined;
+        timing && profile ? { timingBaseline: await timingFile(timing), profile } : undefined;
       const d = await incrementalDecisions(input(a), input(b), rules, report, limits, stats);
       if (d.status === "indeterminate") throw new Error("indeterminate comparison");
       if (d.status === "regression") return 1;
@@ -257,10 +340,8 @@ export async function journalCommand(args: readonly string[], io: CliIO) {
     const result = policy
       ? evaluateRecordingPolicy(
           r,
-          JSON.parse(await readFile(policy, "utf8")),
-          timing && profile
-            ? { timingBaseline: JSON.parse(await readFile(timing, "utf8")), profile }
-            : undefined,
+          await rulesFile(policy),
+          timing && profile ? { timingBaseline: await timingFile(timing), profile } : undefined,
         )
       : gate
         ? evaluateRecordingComparison(r)

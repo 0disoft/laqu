@@ -153,7 +153,21 @@ export class Journal {
       ...payload,
     };
     sealScope(this.hash, event);
-    const line = canonical(event);
+    // The flat log envelope has a fixed key order and no nested payload.
+    const line =
+      event.type === "log.recorded"
+        ? JSON.stringify({
+            createdAt: event.createdAt,
+            elapsedMs: event.elapsedMs,
+            message: event.message,
+            producerId,
+            runId,
+            schema: event.schema,
+            sequence: event.sequence,
+            type: event.type,
+            version: event.version,
+          }) + "\n"
+        : canonical(event);
     const size = Buffer.byteLength(line);
     if (this.pending.length >= 4096) this.overflow = "records";
     else if (this.budget && !this.budget.replace(0, size)) this.overflow = "bytes";

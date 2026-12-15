@@ -20,7 +20,14 @@ import { readViewEventRecords } from "./view-parse.js";
 import { defaultMaxRecordingTasks, defaultMaxRetainedBytes } from "./recording-state.js";
 import { ViewState } from "./view-state.js";
 
-const usage = `Usage: laqu view [file|-] [--plain] [--max-rows N] ${recordingLimitUsage} [--require-summary]\n       ${inspectUsage}\n       ${compareUsage}\n       ${policyUsage}\n       ${baselineUsage}\n       ${validateUsage}\n       ${repeatedUsage}\n       laqu --help\n\nlaqu index FILE | laqu view FILE [--from-sequence N | --at 120s]\nRead schema-v1 NDJSON from a file or stdin. View status stays on stderr.\nUse --require-summary with view or inspect to fail if the recording ends without a final summary.\nExit 0: valid input read (including recorded task failures). Exit 2: argument/input/output error.\n`;
+const usage = `Usage: laqu view [file|-] [--plain] [--max-rows N] ${recordingLimitUsage} [--require-summary]\n       ${inspectUsage}\n       ${compareUsage}\n       ${policyUsage}\n       ${baselineUsage}\n       ${validateUsage}\n       ${repeatedUsage}\n       laqu --help\n\nlaqu index FILE | laqu view FILE [--from-sequence N | --at 120s]\nlaqu inspect FILE --integrity | laqu recover FILE --output PREFIX
+       laqu migrate recording|policy OLD --output NEW [--to-v1] | laqu migrate check DIR
+       laqu analyze FILE --critical-path | laqu merge FILE... --output FILE
+       laqu policy validate FILE --v2 | laqu compare A B --policy FILE --incremental-decisions
+       laqu baseline create --v2 --profile NAME FILE... [--output FILE]
+       laqu baseline merge FILE... --output FILE
+       laqu baseline update --baseline FILE --window N FILE... --output FILE
+Read schema-v1 or v2 NDJSON from a file or stdin. View status stays on stderr.\nUse --require-summary with view or inspect to fail if the recording ends without a final summary.\nExit 0: valid input read (including recorded task failures). Exit 2: argument/input/output error.\n`;
 
 export function runViewCommand(args: readonly string[], io: CliIO): Promise<number> {
   return runRecordingCommand(io, "viewer failed", async () => {

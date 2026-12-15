@@ -4,7 +4,7 @@
 
 Machine output defaults to laqu.event v2. Use the root createLaqu and /events readEventRecords
 for lifecycle NDJSON. JSON arrays use the same events. Supply recordingKey and unique step IDs
-on recorded workflows, with distinct invocationKey values for repeats. See docs/library/v3.md.
+on recorded workflows, with distinct invocationKey values for repeats. See the [v3 migration guide](docs/library/v3.md).
 For the v1 snapshot examples, policies, reports and decoders below, import from
 `@0disoft/laqu/compat/v1` instead of the root or /events. The testing helpers retain snapshot mode.
 
@@ -29,7 +29,7 @@ your terminal width; colors follow your terminal theme. Regenerate it with
 `bun run build && node tools/generate-terminal-preview.mjs`.
 
 ```text
-laqu 2.18.0  ───────────────────────────────────────────────────────────────────
+laqu 3.9.0  ───────────────────────────────────────────────────────────────────
 TASK                    PROGRESS                 COUNT      %  STATE
 ────────────────────────────────────────────────────────────────────────────────
 › install packages      [███████████████░░░░░]  76/100    76%  downloading
@@ -54,7 +54,7 @@ later screen redraws or task retention do not erase already-written scrollback.
 Standalone indeterminate tasks use the theme's indeterminate symbol at every terminal width;
 `mixed` describes an aggregate containing children with unknown progress.
 
-The live header displays the package version, for example `laqu 2.18.0`. Builds embed the version from
+The live header displays the package version, for example `laqu 3.9.0`. Builds embed the version from
 `package.json`, so bundled CLIs do not need Laqu's package files at runtime to display it.
 Interactive human output on the default stderr checks npm's public registry for a newer stable
 version in the background. A successful check is cached for 24 hours in the user's cache directory
@@ -64,7 +64,7 @@ Checks use a 1.5-second network timeout, accept at most 8 KiB, and never wait du
 At most one notice is displayed per process, through live scrollback on the status stream:
 
 ```text
-Update available: laqu 2.12.0 → 2.18.0. Run npm install @0disoft/laqu@latest
+Update available: laqu 2.12.0 → 3.9.0. Run npm install @0disoft/laqu@latest
 ```
 
 CI, dumb terminals,
@@ -262,7 +262,7 @@ caller's workflow signal aborts.
 Set a stable `recordingKey` in the workflow options and use stable step `id` values to compare
 steps across NDJSON recordings.
 
-To diagnose retries and timing, use `workflow(steps, { recordingKey: "build", recordStepMetrics: true })`
+Native recordings include step and wait metrics by default. For v1 snapshots, use `workflow(steps, { recordingKey: "build", recordStepMetrics: true })`
 with `format: "ndjson"` or `progressPolicy: "jsonl"`. Each terminal step event includes
 `workflowStepMetrics` with `attempts`, `executionMs`, and `retryWaitMs`. Execution time sums
 callback attempts, and retry wait counts time spent in the retry delays. On cancellation both
@@ -342,7 +342,7 @@ available width, while plain output retains full text.
 
 JSON/NDJSON keeps original counts and timing numbers and adds optional `task.unit` and
 `task.byteBase` metadata. Formatter callbacks never run for machine output and are not serialized.
-These additive fields retain schema version 1. See [`examples/bytes.mjs`](examples/bytes.mjs).
+These fields are also present in v1 snapshots. See [`examples/bytes.mjs`](examples/bytes.mjs).
 
 ## ETA, Speed, and Elapsed Time
 
@@ -380,7 +380,7 @@ With timing enabled, JSON/NDJSON task events also include optional `task.timing`
 { "elapsedMs": 2000, "ratePerSecond": 25, "etaMs": 2000 }
 ```
 
-Unknown rate/ETA fields are omitted. These additive fields keep event schema version 1; consumers
+Unknown rate/ETA fields are omitted. These fields are also available in v1 snapshots; consumers
 should continue to ignore unfamiliar fields. See [`examples/timing.mjs`](examples/timing.mjs).
 
 ## Iterables and Streams
@@ -511,6 +511,32 @@ import { displayWidth } from "@0disoft/laqu/width";
 import { createTestProgress } from "@0disoft/laqu/testing";
 ```
 
+### Record and inspect a v3 workflow
+
+```js
+import { createLaqu } from "@0disoft/laqu";
+const runtime = createLaqu({ format: "ndjson" });
+try {
+  await runtime.workflow([{ id: "compile", title: "Compile", task: async () => {} }], {
+    recordingKey: "ci",
+    invocationKey: "linux",
+  });
+} finally {
+  await runtime.close();
+}
+```
+
+```sh
+node build.mjs 2>run.ndjson
+laqu inspect run.ndjson --integrity
+laqu analyze run.ndjson --critical-path
+laqu compare previous.ndjson run.ndjson --policy policy.json --incremental-decisions
+```
+
+Use `@0disoft/laqu/events` to read the same lifecycle stream. The decoder verifies order,
+task transitions and closing digests. Check the inspection report's `integrity` before using
+a recording as a baseline. The v2 event schema ends with `run.finished` even for an empty run.
+
 ## Output Contract
 
 By default:
@@ -536,7 +562,7 @@ Machine-readable progress events use a versioned schema. `format: "json"` writes
 Plain and machine-readable output preserve task creation, terminal transitions, and retained logs in
 mutation order. Pending task and log records are bounded to 4096; exceeding the limit reports
 `LAQU_OUTPUT_BUFFER_OVERFLOW` instead of silently dropping task transitions. `retention.maxLogs`
-may intentionally omit older logs that have not yet been emitted.
+may omit older logs in plain and v1 output. Native lifecycle streams retain all log transitions until delivery or an explicit overflow error.
 
 Synchronous bursts are drained in batches when the status stream can complete writes immediately.
 For large loops using asynchronous or backpressured streams, yield regularly so delivery can finish:
@@ -605,6 +631,8 @@ Silent and never-output policies prune completed task records without waiting fo
 Their `flush()` calls apply retention and check sticky stream errors without constructing the
 task tree snapshot or a rendering frame. Scoped callbacks still preserve their results and errors.
 
+Legacy snapshot example from `@0disoft/laqu/compat/v1`
+
 ```json
 {
   "schema": "laqu.event",
@@ -631,7 +659,7 @@ task tree snapshot or a rendering frame. Scoped callbacks still preserve their r
 }
 ```
 
-Event schema version `1` is exported as `LAQU_EVENT_SCHEMA_VERSION`.
+The root and /events export LAQU_EVENT_SCHEMA_VERSION = 2. The compatibility entrypoint exports 1.
 
 The selection axes are independent:
 
@@ -703,7 +731,7 @@ append-only text. ETA, throughput, elapsed and aggregate progress come directly 
 the viewer does not recalculate them using playback speed. It reads available records immediately,
 without timestamp delays or file-follow polling. SIGINT/SIGTERM close input and restore the cursor.
 
-Inputs must contain one schema-v1 run with task/log/summary events. Extra fields are ignored;
+The viewer reads both v2 lifecycle streams and v1 snapshots. Legacy inputs contain one schema-v1 run with task/log/summary events. Extra fields are ignored;
 older v1 task records without `ownProgress` use the recorded aggregate as a fallback. Invalid JSON,
 versions, numeric fields, cyclic/inconsistent trees and records after a final summary fail with
 line numbers. Input record contents are not echoed in parse errors. Terminal controls and workflow
@@ -716,9 +744,9 @@ be removed; a final source summary still supplies lifetime counts. If active tas
 retention limits the viewer exits `2`. Hierarchy depth is limited to 256 and task text fields to
 65,536 UTF-16 code units. Without a final summary the output labels retained counts as incomplete.
 Use `--require-summary` when a script expects a final summary. The viewer still displays a
-valid partial recording, then exits `2` if no summary arrived. Empty and log-only runs may
+valid partial recording, then exits `2` if no summary arrived. Legacy empty and log-only runs may
 legitimately omit a summary and remain valid without this option.
-Pass `{ format: "ndjson", emitEmptySummary: true }` to `createLaqu()` when zero-task runs also need a
+In v1 mode pass `{ format: "ndjson", emitEmptySummary: true }` to `createLaqu()` when zero-task runs also need a
 final summary. This also works with `progressPolicy: "jsonl"`.
 
 Exit `0` means valid input was viewed, including recordings with failed tasks. Argument, input and
@@ -726,6 +754,8 @@ output errors exit `2`; SIGINT/SIGTERM exit `130`/`143`. The CLI does not change
 or add a public replay API to the library root.
 
 ## Inspect NDJSON Records as JSON
+
+Native inputs use v2 reports. The remaining snapshot and policy examples describe the v1 compatibility commands.
 
 ```sh
 laqu inspect --json events.ndjson
@@ -850,7 +880,7 @@ It normally writes the `laqu.compare` report. `--decision-json` writes a single 
 v1 object with `status`, `issues` and `violations`. Choose `--explain-json` to see that same decision
 alongside the check values, thresholds and evidence from each input. For JavaScript or TypeScript,
 pass an existing `compareRecordings()` report and the policy object to `evaluateRecordingPolicy()`
-or `explainRecordingPolicy()` from `@0disoft/laqu/events`.
+or `explainRecordingPolicy()` from `@0disoft/laqu/compat/v1`.
 
 `policy validate` reads the policy file alone. It exits `0` with a `laqu.policy-validation` v1
 report containing the rule count and whether the policy needs recorded metrics. Invalid policies
@@ -909,7 +939,7 @@ import {
   validateRecordingTimingBaseline,
   explainRecordingPolicy,
   formatRecordingPolicyExplanation,
-} from "@0disoft/laqu/events";
+} from "@0disoft/laqu/compat/v1";
 
 const timingBaseline = await createRecordingTimingBaseline(recordings, { profile, policy });
 const validation = validateRecordingTimingBaseline(timingBaseline, { profile });
@@ -921,7 +951,7 @@ const markdown = formatRecordingPolicyExplanation(explanation, "markdown");
 
 ```ts
 import { createReadStream } from "node:fs";
-import { readEventRecords } from "@0disoft/laqu/events";
+import { readEventRecords } from "@0disoft/laqu/compat/v1";
 
 for await (const { event, line, bytes } of readEventRecords(createReadStream("events.ndjson"))) {
   if (event.type === "summary") console.log({ line, bytes, tasks: event.tasks });
@@ -938,7 +968,7 @@ Use `inspectRecording()` when your code needs the same report as the CLI.
 
 ```ts
 import { createReadStream } from "node:fs";
-import { inspectRecording } from "@0disoft/laqu/events";
+import { inspectRecording } from "@0disoft/laqu/compat/v1";
 
 const report = await inspectRecording(createReadStream("events.ndjson"));
 console.log(report.countsSource, report.tasks.failed);
@@ -948,7 +978,7 @@ Use `compareRecordings()` for the same comparison report in code.
 
 ```ts
 import { createReadStream } from "node:fs";
-import { compareRecordings, evaluateRecordingComparison } from "@0disoft/laqu/events";
+import { compareRecordings, evaluateRecordingComparison } from "@0disoft/laqu/compat/v1";
 
 async function* readRecording(path: string) {
   yield* createReadStream(path);
@@ -1094,14 +1124,14 @@ supported runtime, Node.js 22. The three-platform matrix runs on Node.js 24.
 ## Release
 
 GitHub Actions publishes npm releases from maintainer-created version tags. The tag must match
-`package.json` exactly, for example `v2.18.0` for version `2.18.0`. Push the release commit to
+`package.json` exactly, for example `v3.9.0` for version `3.9.0`. Push the release commit to
 `main` and wait for its CI checks before creating the tag.
 
 ```sh
 git push origin main
 # After main-branch CI passes
-git tag -a v2.18.0 -m "v2.18.0"
-git push origin v2.18.0
+git tag -a v3.9.0 -m "v3.9.0"
+git push origin v3.9.0
 ```
 
 The npm package must define a Trusted Publisher connection for GitHub Actions with organization/user

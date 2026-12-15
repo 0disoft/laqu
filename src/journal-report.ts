@@ -50,7 +50,7 @@ type Analysis = {
     version: 2;
     runId: string;
     producerId: string;
-    integrity: string;
+    integrity: Verifier["integrity"];
     digest: string;
     sequence: number;
     evidence: WorkflowSteps["diagnostics"] & { peakActive: number };
@@ -148,9 +148,9 @@ export async function analyze(
     }
   }
   return snapshot();
-  function snapshot() {
+  function snapshot(): Analysis {
     if (!verifier.sequence) throw new Error("missing run.started");
-    const report = {
+    const report: Omit<Analysis["report"], "evidence"> = {
       ...state.inspect(),
       version: 2 as const,
       runId: verifier.runId,
@@ -210,11 +210,11 @@ function comparison(a: Analysis, b: Analysis) {
   };
 }
 export type RecordingComparisonReport = Awaited<ReturnType<typeof compareRecordings>>;
-function evidence(r: RecordingComparisonReport) {
+function evidence(r: RecordingComparisonReport, closedScope = false) {
   const side = (s: RecordingInspectionReport) => ({
     ...s,
     version: 1 as const,
-    hasFinalSummary: s.integrity === "verified",
+    hasFinalSummary: closedScope || s.integrity === "verified",
   });
   return {
     ...r,
@@ -233,12 +233,20 @@ export function evaluateRecordingPolicy(
   policy: RecordingComparisonPolicy,
   options?: { timingBaseline: TimingBaseline; profile: string },
 ) {
+  return decidePolicy(r, policy, options, false);
+}
+function decidePolicy(
+  r: RecordingComparisonReport,
+  policy: RecordingComparisonPolicy,
+  options: { timingBaseline: TimingBaseline; profile: string } | undefined,
+  closedScope: boolean,
+) {
   const baseline = options && validateRecordingTimingBaseline(options.timingBaseline);
   const env = baseline?.samples[0]?.environment;
   if (options && !policy.rules.some((rule) => rule.executionTime))
     throw new Error("timing rule required");
   const decision = decide(
-    evidence(r),
+    evidence(r, closedScope),
     compileRecordingPolicy(policyV1(policy)),
     baseline && options
       ? {
@@ -332,10 +340,11 @@ export async function incrementalDecisions(
       { ...a, steps: single(a.steps) },
       { ...current, steps: single(current.steps) },
     );
-    const scopeDecision = evaluateRecordingPolicy(
-      { ...report, candidate: { ...report.candidate, integrity: "verified" } },
+    const scopeDecision = decidePolicy(
+      report,
       { ...policy, rules: [rule] },
       rule.executionTime ? timing : undefined,
+      true,
     );
     await emit({
       schema: "laqu.scope-decision",
