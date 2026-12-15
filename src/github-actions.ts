@@ -1,3 +1,5 @@
+import { safeLog, markdown } from "./report-text.js";
+export { neutralizeWorkflowCommands } from "./report-text.js";
 import { appendFile } from "node:fs/promises";
 
 import type { Frame, Renderer } from "./renderer.js";
@@ -141,14 +143,6 @@ export class GitHubActionsRenderer implements Renderer {
   }
 }
 
-function safeLog(line: string): string {
-  return neutralizeWorkflowCommands(sanitizeText(line));
-}
-
-export function neutralizeWorkflowCommands(line: string): string {
-  return line.replaceAll("::", ":\u200b:").replaceAll("##[", "#\u200b#[");
-}
-
 function command(name: string, value: string, properties: Record<string, string> = {}): string {
   const attributes = Object.entries(properties)
     .map(
@@ -166,13 +160,4 @@ function escapeData(value: string): string {
     .replaceAll("%", "%25")
     .replaceAll("\r", "%0D")
     .replaceAll("\n", "%0A");
-}
-
-function markdown(value: string): string {
-  return sanitizeText(value)
-    .slice(0, 1024)
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replace(/[\\`*_{}()[\]#+.!|~]/gu, "\\$&");
 }

@@ -38,6 +38,9 @@ import {
   evaluateRecordingComparison,
   evaluateRecordingPolicy,
   explainRecordingPolicy,
+  formatRecordingPolicyExplanation,
+  createRecordingTimingBaseline,
+  validateRecordingTimingBaseline,
   inspectRecording,
   readEventRecords,
   type EventReaderOptions,
@@ -263,3 +266,8 @@ void rendered;
 void width;
 void tokenKinds;
 void outputError;
+
+const textReport: string = formatRecordingPolicyExplanation(explanation, "text");
+void textReport;
+void createRecordingTimingBaseline;
+void validateRecordingTimingBaseline;

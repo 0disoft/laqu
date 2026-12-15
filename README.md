@@ -873,6 +873,42 @@ additional-attempt checks use the positional baseline. The comparison is indeter
 a matched timing step has fewer than five samples, is absent from the artifact, or the profile
 names differ. Use `--explain-json` to see which measurements and profiles informed the decision.
 
+### Validate and compare repeated runs
+
+Use the same recording key, step IDs and workload for all inputs. Set
+`recordingEnvironment: { platform: "linux", nodeMajor: 22, workload: "build" }` in the
+runtime options to include those conditions in NDJSON summaries. Set
+`recordWaitMetrics: true` on the workflow to distinguish dependency waits, ready queue
+time and retry delays. A step can also provide synchronous `shouldRetry` and
+`retryDelayMs` callbacks that receive the failed attempt number, error and signal.
+
+```sh
+laqu baseline validate timing.json --profile linux-x64/node22 --policy laqu-policy.json --require-ready
+laqu compare-timing --baseline timing.json --profile linux-x64/node22 --policy laqu-policy.json candidate-*.ndjson
+laqu compare baseline.ndjson candidate.ndjson --policy laqu-policy.json --diagnostics-json --summary-file report.md
+```
+
+The repeated comparison evaluates execution-time rules only. It deduplicates inputs and
+requires at least five distinct measurements on both sides. A failed, absent or otherwise
+excluded candidate observation blocks the affected check. Use ordinary `compare` for status,
+attempt count and wait-time checks. `--diagnostics-json` reports evidence limits and the first
+loss on each input. Choose a new file name for `--summary-file` or use `--github-summary` to
+append Markdown to the current GitHub Actions step summary.
+
+```ts
+import {
+  createRecordingTimingBaseline,
+  validateRecordingTimingBaseline,
+  explainRecordingPolicy,
+  formatRecordingPolicyExplanation,
+} from "@0disoft/laqu/events";
+
+const timingBaseline = await createRecordingTimingBaseline(recordings, { profile, policy });
+const validation = validateRecordingTimingBaseline(timingBaseline, { profile });
+const explanation = explainRecordingPolicy(report, policy, { timingBaseline, profile });
+const markdown = formatRecordingPolicyExplanation(explanation, "markdown");
+```
+
 ## Decode Event Streams in JavaScript or TypeScript
 
 ```ts

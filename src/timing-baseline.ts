@@ -221,7 +221,7 @@ export function baselineReadiness(
   const insufficientSteps = [];
   for (const [key, stats] of timing.byStep) {
     if (stats.sampleCount >= minTimingSamples) continue;
-    const [workflowKey, stepId] = JSON.parse(key);
+    const [workflowKey, stepId] = JSON.parse(key) as [string, string];
     insufficientSteps.push({ workflowKey, stepId, sampleCount: stats.sampleCount });
   }
   const differences = environmentDifferences(expected, timing.environment);

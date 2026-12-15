@@ -3,6 +3,10 @@
 - Status: Active
 - Owner: Maintainers
 
+## Upgrading to 2.28.0
+
+Use `compare --policy FILE --summary-file NEW_FILE` for Markdown, `--summary-format text` for plain text, or `--github-summary` for GitHub Step Summary. Import `formatRecordingPolicyExplanation` from `/events` for custom integrations.
+
 ## Upgrading to 2.27.0
 
 Set `executionTime.madMultiplier` for an additional strict MAD threshold or `maxRelativeMad` for a MAD/median stability limit. Both require a timing baseline. Repeated comparisons also check candidate stability.

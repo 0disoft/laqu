@@ -11,6 +11,9 @@ import {
   evaluateRecordingComparison,
   evaluateRecordingPolicy,
   explainRecordingPolicy,
+  formatRecordingPolicyExplanation,
+  createRecordingTimingBaseline,
+  validateRecordingTimingBaseline,
   inspectRecording,
   LAQU_EVENT_SCHEMA_VERSION,
   readEventRecords,
@@ -307,3 +310,7 @@ output.log("between creation and completion");
 outputTask.succeed();
 await Promise.all([output.close(), output.close()]);
 process.stdout.write(Buffer.from([0x00, 0x0a, 0x0d, 0xff]));
+
+assert.match(formatRecordingPolicyExplanation(explanation, "markdown"), /Laqu comparison/u);
+assert.equal(typeof createRecordingTimingBaseline, "function");
+assert.equal(typeof validateRecordingTimingBaseline, "function");

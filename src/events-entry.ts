@@ -54,3 +54,5 @@ export type {
 } from "./recording-policy.js";
 
 export type { RecordingEnvironment } from "./recording-environment.js";
+
+export { formatRecordingPolicyExplanation } from "./policy-format.js";

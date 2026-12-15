@@ -1,3 +1,5 @@
+import { appendFile, writeFile } from "node:fs/promises";
+import { formatRecordingPolicyExplanation } from "./policy-format.js";
 import { profileOption, fileOption, isRecordingLimit, recordingLimit } from "./cli-options.js";
 import { readTimingBaseline } from "./baseline-cli.js";
 import {
@@ -30,7 +32,7 @@ import {
 
 const reportFlags = `[--json] ${recordingLimitUsage}`;
 export const inspectUsage = `laqu inspect [file|-] ${reportFlags} [--require-summary]`;
-export const compareUsage = `laqu compare <baseline|-> <candidate|-> ${reportFlags} [--by-step] [--step-metrics] [--fail-on-new-failure | --policy FILE [--decision-json | --explain-json | --diagnostics-json] [--timing-baseline FILE --profile NAME]] [--retain-steps] [--max-step-tasks N] [--max-step-bytes N] [--scoped-evidence [--max-step-identities N] [--max-step-identity-bytes N]]`;
+export const compareUsage = `laqu compare <baseline|-> <candidate|-> ${reportFlags} [--by-step] [--step-metrics] [--fail-on-new-failure | --policy FILE [--decision-json | --explain-json | --diagnostics-json] [--timing-baseline FILE --profile NAME] [--summary-file FILE | --github-summary] [--summary-format text|markdown]] [--retain-steps] [--max-step-tasks N] [--max-step-bytes N] [--scoped-evidence [--max-step-identities N] [--max-step-identity-bytes N]]`;
 
 export function runInspectCommand(args: readonly string[], io: CliIO): Promise<number> {
   return runReportCommand("inspect", args, io);
@@ -58,6 +60,9 @@ function runReportCommand(
     let policyOutput: "--decision-json" | "--explain-json" | undefined;
     let timingPath: string | undefined;
     let profile: string | undefined;
+    let summaryPath: string | undefined;
+    let github = false;
+    let format: "text" | "markdown" | undefined;
     let diagnostics = false;
     let scopedEvidence = false;
     let maxIdentities: number | undefined;
@@ -143,6 +148,26 @@ function runReportCommand(
             profile = profileOption(profile, args[++index]);
             continue;
           }
+          case "--summary-file":
+            if (!compare) throw new Error("unknown option " + arg);
+            if (summaryPath !== undefined)
+              throw new Error("--summary-file accepts one output path");
+            summaryPath = args[++index];
+            if (!summaryPath || summaryPath.startsWith("-"))
+              throw new Error("--summary-file requires an output path");
+            continue;
+          case "--github-summary":
+            if (!compare) throw new Error("unknown option " + arg);
+            github = true;
+            continue;
+          case "--summary-format": {
+            if (!compare) throw new Error("unknown option " + arg);
+            const value = args[++index];
+            if (value !== "text" && value !== "markdown")
+              throw new Error("--summary-format requires text or markdown");
+            format = value;
+            continue;
+          }
           case "--diagnostics-json":
             if (!compare) throw new Error("unknown option " + arg);
             diagnostics = true;
@@ -162,6 +187,14 @@ function runReportCommand(
       paths.push(arg);
     }
 
+    if (github) {
+      if (summaryPath || format === "text")
+        throw new Error("--github-summary requires a Markdown GitHub summary destination");
+      summaryPath = io.env["GITHUB_STEP_SUMMARY"];
+      if (!summaryPath) throw new Error("GITHUB_STEP_SUMMARY is not set");
+    }
+    if (format && !summaryPath) throw new Error("--summary-format requires a summary destination");
+    if (summaryPath && !policyPath) throw new Error("comparison summaries require --policy");
     if (diagnostics && policyOutput) throw new Error("choose only one comparison output");
     const inputs: Partial<Record<"baseline" | "candidate", WorkflowSteps["diagnostics"]>> = {};
     if (compare && paths.length !== 2) throw new Error(compareInputs);
@@ -215,7 +248,9 @@ function runReportCommand(
     if (requireSummary && report.schema === "laqu.inspect" && !report.hasFinalSummary)
       throw new Error("recording is missing a final summary");
     const explanation =
-      policyOutput === "--explain-json" && policy !== undefined && report.schema === "laqu.compare"
+      (summaryPath !== undefined || policyOutput === "--explain-json") &&
+      policy !== undefined &&
+      report.schema === "laqu.compare"
         ? explainCompiledRecordingPolicy(report, policy, timing)
         : undefined;
     const policyDecision =
@@ -224,10 +259,15 @@ function runReportCommand(
         ? evaluateCompiledRecordingPolicy(report, policy, timing)
         : undefined);
     const output =
-      explanation ??
+      (policyOutput === "--explain-json" ? explanation : undefined) ??
       (policyOutput === "--decision-json" && policyDecision !== undefined
         ? policyDecision
         : report);
+    if (summaryPath && explanation) {
+      const body = formatRecordingPolicyExplanation(explanation, format ?? "markdown");
+      if (github) await appendFile(summaryPath, "\n" + body + "\n", "utf8");
+      else await writeFile(summaryPath, body, { encoding: "utf8", flag: "wx" });
+    }
     await writeJsonReport(
       io.stdout,
       diagnostics

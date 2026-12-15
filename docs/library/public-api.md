@@ -428,6 +428,44 @@ files exit `2` before reading the positional recordings and leave stdout empty. 
 is asserted by the caller. The deviation is diagnostic and the rule thresholds determine
 the verdict.
 
+### Extended recording and CI contracts
+
+- `baseline validate FILE` writes `laqu.baseline-validation` v1. Optional `--profile NAME`,
+  `--environment FILE` (an 8 KiB JSON object) and `--policy FILE` check profile equality,
+  selected environment fields and required timing scopes. Valid artifacts exit 0. With
+  `--require-ready`, empty, undersampled or incompatible artifacts emit the report and exit 2.
+- `compare --diagnostics-json` implies step comparison and writes
+  `laqu.compare-diagnostics` v1 with the report, optional policy decision and per-input
+  counters. The first evidence loss freezes its counters. An ID reuse has no limit option.
+- The events entry exports `createRecordingTimingBaseline(recordings, options)` for a sync or
+  async iterable of asynchronous recording streams. Options include the required profile,
+  optional policy, inspection limits and abort signal. `validateRecordingTimingBaseline(value,
+  { profile })` throws on malformed artifacts and reports readiness for valid ones.
+  Policy evaluators accept an optional third argument with a timing baseline and profile.
+- `recordingEnvironment` accepts nonempty platform, architecture and workload strings
+  (up to 256 UTF-8 bytes each) and positive safe integer nodeMajor and concurrency fields.
+  Supply at least one field. Baseline samples must agree. All fields present on the
+  baseline must match the candidate. The runtime records only supplied values.
+- Workflow `recordWaitMetrics` implies step metrics. `dependencyWaitMs` measures time from
+  workflow dispatch initialization to prerequisite release. `queueWaitMs` runs from eligibility
+  until dispatch. Rules can limit candidate minus reference milliseconds with
+  `maxRetryWaitIncreaseMs` and `maxQueueWaitIncreaseMs`. Missing values block the check.
+  Synchronous `shouldRetry` and `retryDelayMs` callbacks receive the one-based failed attempt,
+  error and signal within the retry budget. Delays must be integers from 0 to 2147483647 ms.
+- `compare-timing --baseline FILE --profile NAME --policy FILE <recording|->...` produces
+  `laqu.compare-timing` v1. Only execution-time checks apply. Each selected step needs
+  five distinct valid observations per side and complete candidate coverage. Quality counters
+  distinguish failures, ambiguity, missing metrics, unexecuted steps and missing observations.
+  Exit codes are 0 for pass, 1 for regression and 2 for indeterminate or invalid input.
+- `executionTime.madMultiplier` requires the increase to also exceed the baseline MAD
+  times this multiplier. `maxRelativeMad` caps MAD divided by median for the reference and
+  any repeated candidate. Zero median with positive MAD is unstable, zero MAD is stable.
+  Both options accept finite nonnegative values and require baseline statistics.
+- `formatRecordingPolicyExplanation(explanation, format)` from the events entry returns
+  newline-terminated text or Markdown. The default is `text`. Policy comparisons accept
+  `--summary-file NEW_FILE` (exclusive creation, default Markdown), `--summary-format text`,
+  or `--github-summary` (append to GITHUB_STEP_SUMMARY). File errors exit 2 before JSON output.
+
 ### Policy validation CLI
 
 `laqu policy validate FILE` uses the comparison policy's UTF-8 loader, 1 MiB limit and rule

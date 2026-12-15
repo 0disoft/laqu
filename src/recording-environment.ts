@@ -29,7 +29,8 @@ export function environmentDifferences(
   expected?: RecordingEnvironment,
   actual?: RecordingEnvironment,
 ) {
-  return Object.keys(expected ?? {}).filter(
-    (key) => Reflect.get(expected!, key) !== Reflect.get(actual ?? {}, key),
+  if (!expected) return [];
+  return Object.keys(expected).filter(
+    (key) => Reflect.get(expected, key) !== Reflect.get(actual ?? {}, key),
   );
 }

@@ -5,6 +5,8 @@ Notable user-facing changes to `@0disoft/laqu` are recorded here. The project fo
 
 ## [Unreleased]
 
+- Use `compare --policy FILE --summary-file NEW_FILE` for Markdown, `--summary-format text` for plain text, or `--github-summary` for GitHub Step Summary. Import `formatRecordingPolicyExplanation` from `/events` for custom integrations.
+
 - Set `executionTime.madMultiplier` for an additional strict MAD threshold or `maxRelativeMad` for a MAD/median stability limit. Both require a timing baseline. Repeated comparisons also check candidate stability.
 
 - Run `laqu compare-timing --baseline FILE --profile NAME --policy FILE run1.ndjson ...` to compare repeated timing samples. Each selected step needs five distinct successful samples and complete candidate coverage.

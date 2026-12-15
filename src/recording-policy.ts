@@ -354,6 +354,9 @@ export function evaluateCompiledRecordingPolicy(
       return rule;
     }
 
+    const environmentMismatch =
+      timing?.environment !== undefined &&
+      environmentDifferences(timing.environment, report.candidate.recordingEnvironment).length > 0;
     for (const step of matched) {
       const rule = ruleFor(step);
       if (rule !== undefined)
@@ -363,8 +366,7 @@ export function evaluateCompiledRecordingPolicy(
           issues,
           violations,
           timing,
-          environmentDifferences(timing?.environment, report.candidate.recordingEnvironment)
-            .length > 0,
+          environmentMismatch,
           details?.checks,
         );
     }

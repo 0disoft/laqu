@@ -1,5 +1,5 @@
 import { deepStrictEqual, match, strictEqual, throws } from "node:assert";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { readFile, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
@@ -652,4 +652,32 @@ test("wait policies require recorded data and respect equality", async () => {
     (await compare(4)).decision.violations.map((v) => v.check),
     ["queue-wait", "retry-wait"],
   );
+});
+
+test("summaries preserve raw stdout, escape Markdown and propagate output errors", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "laqu-summary-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = join(dir, "base"),
+    rules = join(dir, "policy"),
+    summary = join(dir, "summary.md");
+  const id = "compile|::error::<>";
+  await writeFile(file, recording([step(id)]));
+  await writeFile(rules, JSON.stringify(policy({ workflowKey: "build", failOnNewFailure: true })));
+  const args = ["compare", file, "-", "--policy", rules];
+  const candidate = recording([step(id, "failed")]);
+  const plain = io(candidate),
+    out = io(candidate);
+  strictEqual(await runCompareCommand(args, plain), 1);
+  strictEqual(await runCompareCommand([...args, "--summary-file", summary], out), 1);
+  strictEqual(out.stdout.text(), plain.stdout.text());
+  const body = await readFile(summary, "utf8");
+  match(body, /regression/u);
+  strictEqual(body.includes("::"), false);
+  strictEqual(body.includes("<>"), false);
+  const github = { ...io(candidate), env: { GITHUB_STEP_SUMMARY: summary } };
+  strictEqual(await runCompareCommand([...args, "--github-summary"], github), 1);
+  strictEqual(await readFile(summary, "utf8"), body + "\n" + body + "\n");
+  const conflict = io(candidate);
+  strictEqual(await runCompareCommand([...args, "--summary-file", file], conflict), 2);
+  strictEqual(conflict.stdout.text(), "");
 });
