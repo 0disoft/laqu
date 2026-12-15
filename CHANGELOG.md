@@ -5,6 +5,8 @@ Notable user-facing changes to `@0disoft/laqu` are recorded here. The project fo
 
 ## [Unreleased]
 
+- Set `recordingEnvironment` on the runtime to record explicit workload and platform fields. Use `baseline validate --environment FILE --policy FILE` to check compatibility and required timing scopes.
+
 - Set `recordWaitMetrics: true` to include dependency and queue times. Policy rules accept `maxQueueWaitIncreaseMs` and `maxRetryWaitIncreaseMs`. Missing measurements block those checks.
 
 - Workflow steps can use synchronous `shouldRetry` and `retryDelayMs` callbacks receiving `{ attempt, error, signal }` after each eligible failure. Fixed delays and the retry count still apply.

@@ -1,3 +1,4 @@
+import { environment } from "./recording-environment.js";
 import { types } from "node:util";
 import type {
   LaquEvent,
@@ -184,7 +185,14 @@ export function parseEvent(text: string, limits: EventFieldLimits = {}): LaquEve
       tasks.total
     )
       throw new Error("summary counts exceed total");
-    return { ...base, type: "summary", tasks };
+    return {
+      ...base,
+      type: "summary",
+      tasks,
+      ...(event["recordingEnvironment"] === undefined
+        ? {}
+        : { recordingEnvironment: environment(event["recordingEnvironment"]) }),
+    };
   }
   if (event["type"] !== "task") throw new Error("unsupported event type");
   const task = object(event["task"]);

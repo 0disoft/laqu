@@ -408,3 +408,24 @@ test("public timing API builds, validates and evaluates the same baseline", asyn
     decision,
   );
 });
+
+test("recorded environment follows the baseline and guards comparisons", async () => {
+  const api = await import("../src/events-entry.js");
+  const source = (nodeMajor: number) =>
+    Readable.from([
+      recording(step(0, 1)).replace(
+        '"type":"summary"',
+        '"type":"summary","recordingEnvironment":{"nodeMajor":' + nodeMajor + "}",
+      ),
+    ]);
+  const timingBaseline = await api.createRecordingTimingBaseline([source(22)], { profile });
+  deepStrictEqual(timingBaseline.environment, { nodeMajor: 22 });
+  const report = await api.compareRecordings(source(22), source(24), { stepMetrics: true });
+  const explained = api.explainRecordingPolicy(
+    report,
+    { version: 1, rules: [{ ...key, executionTime }] },
+    { profile, timingBaseline },
+  );
+  strictEqual(explained.decision.issues[0]?.reason, "timing-baseline-environment-mismatch");
+  deepStrictEqual(explained.timingBaseline?.environmentDifferences, ["nodeMajor"]);
+});

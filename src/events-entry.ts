@@ -52,3 +52,5 @@ export type {
   PolicyDecisionWithTiming,
   PolicyExplanationWithTiming,
 } from "./recording-policy.js";
+
+export type { RecordingEnvironment } from "./recording-environment.js";

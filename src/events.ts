@@ -56,6 +56,7 @@ export interface LaquLogEvent extends Omit<LaquEventBase, "type"> {
 
 export interface LaquSummaryEvent extends Omit<LaquEventBase, "type"> {
   readonly type: "summary";
+  readonly recordingEnvironment?: import("./recording-environment.js").RecordingEnvironment;
   readonly tasks: {
     readonly total: number;
     readonly running: number;

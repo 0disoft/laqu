@@ -1,3 +1,4 @@
+import { environmentDifferences } from "./recording-environment.js";
 import type { LaquWorkflowStepIdentity } from "./events.js";
 import type { RecordingComparisonReport } from "./recording-inspection.js";
 import {
@@ -121,6 +122,7 @@ export interface RecordingPolicyExplanation {
 
 type TimingIssue = RuleStep & {
   readonly reason:
+    | "timing-baseline-environment-mismatch"
     | "timing-baseline-profile-mismatch"
     | "missing-timing-baseline-step"
     | "insufficient-timing-samples";
@@ -138,7 +140,9 @@ export type PolicyExplanationWithTiming = Omit<
 > & {
   readonly decision: PolicyDecisionWithTiming;
   readonly checks: readonly CheckWithTiming[];
-  readonly timingBaseline?: Omit<TimingBaselineEvaluation, "byStep">;
+  readonly timingBaseline?: Omit<TimingBaselineEvaluation, "byStep"> & {
+    environmentDifferences?: string[];
+  };
 };
 
 interface ExplanationDetails {
@@ -277,6 +281,15 @@ export function explainCompiledRecordingPolicy(
             profile: timing.profile,
             candidateProfile: timing.candidateProfile,
             recordingCount: timing.recordingCount,
+            ...(timing.environment
+              ? {
+                  environment: timing.environment,
+                  environmentDifferences: environmentDifferences(
+                    timing.environment,
+                    report.candidate.recordingEnvironment,
+                  ),
+                }
+              : {}),
           },
         }),
     ...details,
@@ -336,7 +349,16 @@ export function evaluateCompiledRecordingPolicy(
     for (const step of matched) {
       const rule = ruleFor(step);
       if (rule !== undefined)
-        checkMatchedStep(step, rule, issues, violations, timing, details?.checks);
+        checkMatchedStep(
+          step,
+          rule,
+          issues,
+          violations,
+          timing,
+          environmentDifferences(timing?.environment, report.candidate.recordingEnvironment)
+            .length > 0,
+          details?.checks,
+        );
     }
     for (const step of unresolved) {
       const rule = ruleFor(step);
@@ -375,6 +397,7 @@ function checkMatchedStep(
   issues: (RecordingPolicyIssue | TimingIssue)[],
   violations: RecordingPolicyViolation[],
   timing: TimingBaselineEvaluation | undefined,
+  environmentMismatch: boolean,
   checks?: CheckWithTiming[],
 ): void {
   const scope = { rule: rule.number, workflowKey: step.workflowKey, stepId: step.stepId };
@@ -456,6 +479,8 @@ function checkMatchedStep(
       referenceMs = null;
       if (timing.profile !== timing.candidateProfile)
         issues.push({ ...scope, reason: "timing-baseline-profile-mismatch" });
+      else if (environmentMismatch)
+        issues.push({ ...scope, reason: "timing-baseline-environment-mismatch" });
       else if (stats === undefined)
         issues.push({ ...scope, reason: "missing-timing-baseline-step" });
       else if (stats.sampleCount < minTimingSamples)

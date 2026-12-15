@@ -1,3 +1,4 @@
+import { environment } from "./recording-environment.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { addAbortListener } from "node:events";
 import type { Transform } from "node:stream";
@@ -82,6 +83,9 @@ export function createRuntime(
         );
   const rendererOptions = {
     format: options.format ?? "human",
+    ...(options.recordingEnvironment === undefined
+      ? {}
+      : { recordingEnvironment: environment(options.recordingEnvironment) }),
     emitEmptySummary: options.emitEmptySummary === true,
     policy,
     capability,

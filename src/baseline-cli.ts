@@ -1,3 +1,4 @@
+import { environment } from "./recording-environment.js";
 import { profileOption, fileOption, isRecordingLimit, recordingLimit } from "./cli-options.js";
 import { timingSample } from "./recording-baseline.js";
 import {
@@ -21,7 +22,8 @@ import {
 } from "./timing-baseline.js";
 
 export const baselineUsage = `laqu baseline create --profile NAME [--policy FILE] ${recordingLimitUsage} <recording|->...`;
-export const validateUsage = "laqu baseline validate FILE [--profile NAME] [--require-ready]";
+export const validateUsage =
+  "laqu baseline validate FILE [--profile NAME] [--require-ready] [--environment FILE] [--policy FILE]";
 const usage = `Usage: ${baselineUsage}\n       ${validateUsage}\n\nBuild a JSON timing baseline from up to ${maxTimingRecordings} complete NDJSON recordings. Use --policy to collect only steps with execution-time rules.`;
 
 export function runBaselineCommand(args: readonly string[], io: CliIO): Promise<number> {
@@ -33,6 +35,7 @@ export function runBaselineCommand(args: readonly string[], io: CliIO): Promise<
     }
     if (command === "validate") {
       let path: string | undefined, profile: string | undefined;
+      let environmentPath: string | undefined, policyPath: string | undefined;
       let strict = false,
         literal = false;
       for (let i = 2; i < args.length; i++) {
@@ -44,6 +47,14 @@ export function runBaselineCommand(args: readonly string[], io: CliIO): Promise<
         if (!literal && (arg === "--help" || arg === "-h")) {
           await message(io.stdout, usage);
           return;
+        }
+        if (!literal && arg === "--environment") {
+          environmentPath = fileOption(arg, environmentPath, args[++i]);
+          continue;
+        }
+        if (!literal && arg === "--policy") {
+          policyPath = fileOption(arg, policyPath, args[++i]);
+          continue;
         }
         if (!literal && arg === "--require-ready") {
           strict = true;
@@ -58,7 +69,21 @@ export function runBaselineCommand(args: readonly string[], io: CliIO): Promise<
         path = arg;
       }
       if (!path) throw new Error("baseline validate requires one local JSON file path");
-      const result = baselineReadiness(await readTimingBaseline(path, profile, io.signal));
+      const expected = environmentPath
+        ? environment(
+            await readCliJsonFile(
+              environmentPath,
+              { label: "environment", fileLabel: "environment", maxBytes: 8192 },
+              io.signal,
+            ),
+          )
+        : undefined;
+      const policy = policyPath ? await readPolicyFile(policyPath, io.signal) : undefined;
+      const result = baselineReadiness(
+        await readTimingBaseline(path, profile, io.signal),
+        expected,
+        policy?.rules.filter((rule) => rule.executionTime),
+      );
       await writeJsonReport(io.stdout, result);
       if (strict && !result.ready) throw new Error("timing baseline is not ready");
       return;

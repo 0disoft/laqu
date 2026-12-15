@@ -1,3 +1,8 @@
+import {
+  environment,
+  environmentDifferences,
+  type RecordingEnvironment,
+} from "./recording-environment.js";
 import type { LaquWorkflowStepIdentity } from "./events.js";
 import { stepKey, defaultStepRetention, type WorkflowSteps } from "./workflow-comparison.js";
 
@@ -18,6 +23,7 @@ export interface TimingBaseline {
   readonly schema: "laqu.timing-baseline";
   readonly version: 1;
   readonly profile: string;
+  readonly environment?: RecordingEnvironment;
   readonly recordingCount: number;
   readonly duplicatesIgnored: number;
   readonly steps: readonly TimingStep[];
@@ -25,6 +31,7 @@ export interface TimingBaseline {
 
 export interface TimingBaselineEvaluation {
   readonly profile: string;
+  readonly environment?: RecordingEnvironment;
   readonly candidateProfile: string;
   readonly recordingCount: number;
   readonly byStep: ReadonlyMap<string, TimingStepStats>;
@@ -38,13 +45,24 @@ export function timingProfile(value: unknown): string {
 
 export async function createTimingBaseline(
   profile: string,
-  recordings: AsyncIterable<{ digest: string; steps: WorkflowSteps }>,
+  recordings: AsyncIterable<{
+    digest: string;
+    steps: WorkflowSteps;
+    environment?: RecordingEnvironment | undefined;
+  }>,
 ): Promise<TimingBaseline> {
   const seen = new Set<string>();
   const samples = new Map<string, { identity: LaquWorkflowStepIdentity; values: number[] }>();
   let duplicatesIgnored = 0;
   let keyBytes = 0;
-  for await (const { digest, steps } of recordings) {
+  let conditions: RecordingEnvironment | undefined;
+  for await (const { digest, steps, environment: current } of recordings) {
+    if (!seen.size) conditions = current;
+    else if (
+      environmentDifferences(conditions, current).length ||
+      environmentDifferences(current, conditions).length
+    )
+      throw new Error("inconsistent recording environments");
     if (seen.has(digest)) {
       duplicatesIgnored++;
       continue;
@@ -69,6 +87,7 @@ export async function createTimingBaseline(
     version: 1,
     profile,
     recordingCount: seen.size,
+    ...(conditions ? { environment: conditions } : {}),
     duplicatesIgnored,
     steps: [...samples.keys()].sort().map((key) => {
       const { identity, values } = samples.get(key)!;
@@ -131,7 +150,15 @@ export function compileTimingBaseline(
       madExecutionMs: duration(step["madExecutionMs"], `${field}.madExecutionMs`),
     });
   }
-  return { profile, candidateProfile: candidateProfile ?? profile, recordingCount, byStep };
+  return {
+    ...(input["environment"] === undefined
+      ? {}
+      : { environment: environment(input["environment"]) }),
+    profile,
+    candidateProfile: candidateProfile ?? profile,
+    recordingCount,
+    byStep,
+  };
 }
 
 function object(value: unknown, field: string): Record<string, unknown> {
@@ -152,13 +179,27 @@ function duration(value: unknown, field: string): number {
   return value;
 }
 
-export function baselineReadiness(timing: TimingBaselineEvaluation) {
+export function baselineReadiness(
+  timing: TimingBaselineEvaluation,
+  expected?: RecordingEnvironment,
+  required: readonly { workflowKey: string; stepId?: string }[] = [],
+) {
   const insufficientSteps = [];
   for (const [key, stats] of timing.byStep) {
     if (stats.sampleCount >= minTimingSamples) continue;
     const [workflowKey, stepId] = JSON.parse(key);
     insufficientSteps.push({ workflowKey, stepId, sampleCount: stats.sampleCount });
   }
+  const differences = environmentDifferences(expected, timing.environment);
+  const workflows = new Set<string>();
+  for (const key of timing.byStep.keys()) workflows.add(JSON.parse(key)[0]);
+  const missingSteps = required
+    .filter(({ workflowKey, stepId }) =>
+      stepId === undefined
+        ? !workflows.has(workflowKey)
+        : !timing.byStep.has(stepKey({ workflowKey, stepId })),
+    )
+    .map(({ workflowKey, stepId }) => ({ workflowKey, stepId }));
   const profileMatches = timing.profile === timing.candidateProfile;
   return {
     schema: "laqu.baseline-validation",
@@ -169,6 +210,14 @@ export function baselineReadiness(timing: TimingBaselineEvaluation) {
     stepCount: timing.byStep.size,
     minSamples: minTimingSamples,
     insufficientSteps,
-    ready: profileMatches && timing.byStep.size > 0 && !insufficientSteps.length,
+    environment: timing.environment,
+    environmentDifferences: differences,
+    missingSteps,
+    ready:
+      !differences.length &&
+      !missingSteps.length &&
+      profileMatches &&
+      timing.byStep.size > 0 &&
+      !insufficientSteps.length,
   };
 }

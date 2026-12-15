@@ -12,6 +12,7 @@ export type RecordingFailedTask = Pick<
 >;
 
 export interface RecordingInspectionReport {
+  readonly recordingEnvironment?: LaquSummaryEvent["recordingEnvironment"];
   readonly schema: "laqu.inspect";
   readonly version: 1;
   readonly hasFinalSummary: boolean;
@@ -64,6 +65,7 @@ export class RecordingState {
     skipped: 0,
   } satisfies TaskSummaryCounts;
   #summary: TaskSummaryCounts | undefined;
+  #environment: LaquSummaryEvent["recordingEnvironment"];
   #bytes = 0;
   #sequence = 0;
   #insertionOrder = 0;
@@ -149,6 +151,7 @@ export class RecordingState {
       throw new Error("events after the final summary are not supported; use one run per input");
     this.#createdAt = event.createdAt;
     if (event.type === "summary") {
+      this.#environment = event.recordingEnvironment;
       this.#summary = { ...event.tasks };
       return;
     }
@@ -209,6 +212,7 @@ export class RecordingState {
     }
     return {
       schema: "laqu.inspect",
+      ...(this.#environment ? { recordingEnvironment: this.#environment } : {}),
       version: 1,
       hasFinalSummary: this.hasFinalSummary,
       countsSource: this.hasFinalSummary ? "final-summary" : "retained-tasks",

@@ -3,6 +3,10 @@
 - Status: Active
 - Owner: Maintainers
 
+## Upgrading to 2.25.0
+
+Set `recordingEnvironment` on the runtime to record explicit workload and platform fields. Use `baseline validate --environment FILE --policy FILE` to check compatibility and required timing scopes.
+
 ## Upgrading to 2.24.0
 
 Set `recordWaitMetrics: true` to include dependency and queue times. Policy rules accept `maxQueueWaitIncreaseMs` and `maxRetryWaitIncreaseMs`. Missing measurements block those checks.

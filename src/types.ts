@@ -30,6 +30,7 @@ export interface RuntimeEnvironment {
 }
 
 export interface RuntimeOptions {
+  readonly recordingEnvironment?: import("./recording-environment.js").RecordingEnvironment;
   readonly githubActions?: boolean | GitHubActionsOptions;
   /** Opt in to timing columns and event metrics; true selects all three columns. */
   readonly timing?: boolean | readonly TimingColumn[];

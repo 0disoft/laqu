@@ -38,6 +38,7 @@ export interface RendererOptions {
   readonly timing?: readonly TimingColumn[];
   readonly format: OutputFormat;
   readonly emitEmptySummary?: boolean;
+  readonly recordingEnvironment?: import("./recording-environment.js").RecordingEnvironment;
   readonly policy: ProgressPolicy;
   readonly capability: StreamCapability;
   readonly theme: CompiledTheme;
@@ -52,7 +53,10 @@ export function chooseRenderer(options: RendererOptions): RendererDecision {
   if (options.policy === "jsonl" || options.format === "json" || options.format === "ndjson") {
     const ndjson = options.policy === "jsonl" || options.format === "ndjson";
     return {
-      renderer: new JsonEventRenderer(ndjson && options.emitEmptySummary === true),
+      renderer: new JsonEventRenderer(
+        ndjson && options.emitEmptySummary === true,
+        ndjson ? options.recordingEnvironment : undefined,
+      ),
       live: false,
       jsonSerialization: ndjson ? "ndjson" : "array",
     };
@@ -395,7 +399,10 @@ export class JsonEventRenderer implements Renderer {
   #seenLogSequence = 0;
   #summaryEmitted = false;
 
-  constructor(private readonly emitEmptySummary = false) {}
+  constructor(
+    private readonly emitEmptySummary = false,
+    private readonly environment?: import("./recording-environment.js").RecordingEnvironment,
+  ) {}
 
   render(snapshot: RuntimeSnapshot): Frame {
     const events: LaquEvent[] = [];
@@ -433,7 +440,10 @@ export class JsonEventRenderer implements Renderer {
     const rendered = this.render(snapshot);
     const events = rendered.kind === "json" ? [...rendered.events] : [];
     if (!this.#summaryEmitted && (this.emitEmptySummary || snapshot.summary.total > 0)) {
-      events.push(summaryEvent(snapshot.summary, snapshot.createdAt));
+      const summary = summaryEvent(snapshot.summary, snapshot.createdAt);
+      events.push(
+        this.environment ? { ...summary, recordingEnvironment: this.environment } : summary,
+      );
       this.#summaryEmitted = true;
     }
     return events.length === 0 ? { kind: "none" } : { kind: "json", events };

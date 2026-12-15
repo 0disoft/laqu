@@ -30,7 +30,7 @@ export async function timingSample(
   read: (analysis: RecordingAnalysisOptions) => Promise<RecordingAnalysis>,
 ) {
   const hash = createHash("sha256");
-  const { steps } = await read({
+  const { steps, report } = await read({
     stepRetention: defaultStepRetention,
     stepScope:
       policy === undefined
@@ -42,7 +42,7 @@ export async function timingSample(
   });
   if (!steps?.final) throw new Error(label + ": missing final summary");
   if (steps.truncated) throw new Error(label + ": truncated step evidence");
-  return { digest: hash.digest("hex"), steps };
+  return { digest: hash.digest("hex"), steps, environment: report.recordingEnvironment };
 }
 type RecordingSource = AsyncIterable<Uint8Array | string>;
 export async function createRecordingTimingBaseline(
