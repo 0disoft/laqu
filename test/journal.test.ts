@@ -135,3 +135,40 @@ test("repeat matching ignores creation order but preserves invocation and path",
     2,
   );
 });
+
+import { criticalPaths } from "../src/events-entry.js";
+import { longestPath } from "../src/critical-path.js";
+test("critical path accounts for queue and retry waits without doubling dependency waits", async () => {
+  const [result] = await criticalPaths(source(await sample()));
+  assert.ok(result?.complete);
+  assert.deepEqual(
+    result.path.map((s) => s.id),
+    ["a", "b"],
+  );
+  const plan = {
+    workflowKey: "w",
+    workflowPath: [],
+    invocationKey: "i",
+    steps: [
+      { id: "c", dependsOn: ["a", "b"] },
+      { id: "a", dependsOn: [] },
+      { id: "b", dependsOn: [] },
+    ],
+  };
+  const m = { attempts: 2, executionMs: 2, queueWaitMs: 1, retryWaitMs: 3, dependencyWaitMs: 20 };
+  const path = longestPath(
+    plan,
+    new Map([
+      ["a", m],
+      ["b", { ...m, executionMs: 5 }],
+      ["c", m],
+    ]),
+  );
+  assert.ok(path.complete);
+  assert.equal(path.durationMs, 15);
+  assert.deepEqual(
+    path.path.map((s) => s.id),
+    ["b", "c"],
+  );
+  assert.equal(longestPath(plan, new Map()).complete, false);
+});

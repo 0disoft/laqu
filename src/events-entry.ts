@@ -27,3 +27,5 @@ export {
 } from "./samples.js";
 
 export { inspectIntegrity } from "./verify.js";
+
+export { criticalPaths } from "./critical-path.js";

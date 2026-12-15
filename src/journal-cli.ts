@@ -110,6 +110,12 @@ export async function journalCommand(args: readonly string[], io: CliIO) {
       }
       return;
     }
+    if (command === "analyze") {
+      if (!flag("--critical-path")) throw new Error("expected --critical-path");
+      const { criticalPaths } = await import("./critical-path.js");
+      await report({ workflows: await criticalPaths(input(files(1)[0])) });
+      return;
+    }
     if (command === "migrate") {
       const mode = rest.shift();
       if (mode === "check") {
