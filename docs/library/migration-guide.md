@@ -3,6 +3,10 @@
 - Status: Active
 - Owner: Maintainers
 
+## Upgrading to 2.19.0
+
+Use `laqu baseline validate FILE [--profile NAME]` to inspect sample counts and profile compatibility. Add `--require-ready` to exit 2 for empty, mismatched or undersampled baselines.
+
 ## Upgrading to 2.18.0
 
 Create a timing reference from repeated runs with `laqu baseline create --profile NAME`, then

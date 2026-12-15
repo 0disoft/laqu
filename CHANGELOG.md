@@ -5,6 +5,8 @@ Notable user-facing changes to `@0disoft/laqu` are recorded here. The project fo
 
 ## [Unreleased]
 
+- Use `laqu baseline validate FILE [--profile NAME]` to inspect sample counts and profile compatibility. Add `--require-ready` to exit 2 for empty, mismatched or undersampled baselines.
+
 ## [2.18.0] - 2026-12-08
 
 ### Added

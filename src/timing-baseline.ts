@@ -94,7 +94,7 @@ function median(values: number[]): number {
 
 export function compileTimingBaseline(
   value: unknown,
-  candidateProfile: string,
+  candidateProfile?: string,
 ): TimingBaselineEvaluation {
   const input = object(value, "timing baseline");
   if (input["schema"] !== "laqu.timing-baseline" || input["version"] !== 1)
@@ -131,7 +131,7 @@ export function compileTimingBaseline(
       madExecutionMs: duration(step["madExecutionMs"], `${field}.madExecutionMs`),
     });
   }
-  return { profile, candidateProfile, recordingCount, byStep };
+  return { profile, candidateProfile: candidateProfile ?? profile, recordingCount, byStep };
 }
 
 function object(value: unknown, field: string): Record<string, unknown> {
@@ -150,4 +150,25 @@ function duration(value: unknown, field: string): number {
   if (typeof value !== "number" || !Number.isFinite(value) || value < 0)
     throw new Error(`${field} must be a non-negative finite number`);
   return value;
+}
+
+export function baselineReadiness(timing: TimingBaselineEvaluation) {
+  const insufficientSteps = [];
+  for (const [key, stats] of timing.byStep) {
+    if (stats.sampleCount >= minTimingSamples) continue;
+    const [workflowKey, stepId] = JSON.parse(key);
+    insufficientSteps.push({ workflowKey, stepId, sampleCount: stats.sampleCount });
+  }
+  const profileMatches = timing.profile === timing.candidateProfile;
+  return {
+    schema: "laqu.baseline-validation",
+    version: 1,
+    profile: timing.profile,
+    profileMatches,
+    recordingCount: timing.recordingCount,
+    stepCount: timing.byStep.size,
+    minSamples: minTimingSamples,
+    insufficientSteps,
+    ready: profileMatches && timing.byStep.size > 0 && !insufficientSteps.length,
+  };
 }

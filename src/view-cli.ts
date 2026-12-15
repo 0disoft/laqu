@@ -1,3 +1,4 @@
+import { isRecordingLimit, recordingLimit } from "./cli-options.js";
 import type { Readable } from "node:stream";
 import { baselineUsage } from "./baseline-cli.js";
 import {
@@ -32,9 +33,11 @@ export function runViewCommand(args: readonly string[], io: CliIO): Promise<numb
     let plain = false;
     let requireSummary = false;
     let maxRows = 12;
-    let maxTasks = defaultMaxRecordingTasks;
-    let maxLineBytes: number | undefined;
-    let maxRetainedBytes: number | undefined;
+    let limits = {
+      maxTasks: defaultMaxRecordingTasks,
+      maxLineBytes: undefined as number | undefined,
+      maxRetainedBytes: defaultMaxRetainedBytes,
+    };
     let literal = false;
     for (let index = 1; index < args.length; index++) {
       const arg = args[index]!;
@@ -54,18 +57,12 @@ export function runViewCommand(args: readonly string[], io: CliIO): Promise<numb
         requireSummary = true;
         continue;
       }
-      if (
-        !literal &&
-        (arg === "--max-rows" ||
-          arg === "--max-tasks" ||
-          arg === "--max-line-bytes" ||
-          arg === "--max-retained-bytes")
-      ) {
-        const limit = parseCliLimit(arg, args[++index]);
-        if (arg === "--max-rows") maxRows = limit;
-        else if (arg === "--max-tasks") maxTasks = limit;
-        else if (arg === "--max-line-bytes") maxLineBytes = limit;
-        else maxRetainedBytes = limit;
+      if (!literal && isRecordingLimit(arg)) {
+        limits = { ...limits, ...recordingLimit(arg, args[++index]) };
+        continue;
+      }
+      if (!literal && arg === "--max-rows") {
+        maxRows = parseCliLimit(arg, args[++index]);
         continue;
       }
       if (!literal && arg.startsWith("-") && arg !== "-") throw new Error(`unknown option ${arg}`);
@@ -73,7 +70,7 @@ export function runViewCommand(args: readonly string[], io: CliIO): Promise<numb
       path = arg;
     }
     await withRecordingInput(path, io, (input) =>
-      view(input, io, { plain, maxRows, maxTasks, maxLineBytes, maxRetainedBytes, requireSummary }),
+      view(input, io, { plain, maxRows, ...limits, requireSummary }),
     );
   });
 }

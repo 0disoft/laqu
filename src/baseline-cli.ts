@@ -1,7 +1,7 @@
+import { profileOption, fileOption, isRecordingLimit, recordingLimit } from "./cli-options.js";
 import { createHash } from "node:crypto";
 import {
   message,
-  parseCliLimit,
   readCliJsonFile,
   recordingLimitUsage,
   runRecordingCommand,
@@ -13,22 +13,55 @@ import { inspectInput } from "./recording-input-cli.js";
 import type { RecordingInspectionOptions } from "./recording-inspection.js";
 import { policyTimesStep } from "./recording-policy.js";
 import {
+  baselineReadiness,
   compileTimingBaseline,
   createTimingBaseline,
   maxTimingArtifactBytes,
   maxTimingRecordings,
-  timingProfile,
 } from "./timing-baseline.js";
 import { defaultStepIdentityLimits, defaultStepRetention } from "./workflow-comparison.js";
 
 export const baselineUsage = `laqu baseline create --profile NAME [--policy FILE] ${recordingLimitUsage} <recording|->...`;
-const usage = `Usage: ${baselineUsage}\n\nBuild a JSON timing baseline from up to ${maxTimingRecordings} complete NDJSON recordings. Use --policy to collect only steps with execution-time rules.`;
+export const validateUsage = "laqu baseline validate FILE [--profile NAME] [--require-ready]";
+const usage = `Usage: ${baselineUsage}\n       ${validateUsage}\n\nBuild a JSON timing baseline from up to ${maxTimingRecordings} complete NDJSON recordings. Use --policy to collect only steps with execution-time rules.`;
 
 export function runBaselineCommand(args: readonly string[], io: CliIO): Promise<number> {
   return runRecordingCommand(io, "timing baseline creation failed", async () => {
     const command = args[1];
     if (command === undefined || command === "--help" || command === "-h") {
       await message(io.stdout, usage);
+      return;
+    }
+    if (command === "validate") {
+      let path: string | undefined, profile: string | undefined;
+      let strict = false,
+        literal = false;
+      for (let i = 2; i < args.length; i++) {
+        const arg = args[i]!;
+        if (!literal && arg === "--") {
+          literal = true;
+          continue;
+        }
+        if (!literal && (arg === "--help" || arg === "-h")) {
+          await message(io.stdout, usage);
+          return;
+        }
+        if (!literal && arg === "--require-ready") {
+          strict = true;
+          continue;
+        }
+        if (!literal && arg === "--profile") {
+          profile = profileOption(profile, args[++i]);
+          continue;
+        }
+        if (path !== undefined || !arg || arg === "-" || (!literal && arg.startsWith("-")))
+          throw new Error("baseline validate requires one local JSON file path");
+        path = arg;
+      }
+      if (!path) throw new Error("baseline validate requires one local JSON file path");
+      const result = baselineReadiness(await readTimingBaseline(path, profile, io.signal));
+      await writeJsonReport(io.stdout, result);
+      if (strict && !result.ready) throw new Error("timing baseline is not ready");
       return;
     }
     if (command !== "create")
@@ -42,6 +75,10 @@ export function runBaselineCommand(args: readonly string[], io: CliIO): Promise<
     for (let index = 2; index < args.length; index++) {
       const arg = args[index]!;
       if (!literal) {
+        if (isRecordingLimit(arg)) {
+          options = { ...options, ...recordingLimit(arg, args[++index]) };
+          continue;
+        }
         switch (arg) {
           case "--":
             literal = true;
@@ -51,30 +88,13 @@ export function runBaselineCommand(args: readonly string[], io: CliIO): Promise<
             await message(io.stdout, usage);
             return;
           case "--profile": {
-            if (profile !== undefined) throw new Error("--profile accepts one profile name");
-            const value = args[++index];
-            if (value === undefined || value.startsWith("-"))
-              throw new Error("--profile requires a profile name");
-            profile = timingProfile(value);
+            profile = profileOption(profile, args[++index]);
             continue;
           }
           case "--policy": {
-            if (policyPath !== undefined) throw new Error("--policy accepts one policy file");
-            const value = args[++index];
-            if (value === undefined || value === "" || value.startsWith("-"))
-              throw new Error("--policy requires a local JSON file path");
-            policyPath = value;
+            policyPath = fileOption(arg, policyPath, args[++index]);
             continue;
           }
-          case "--max-tasks":
-            options = { ...options, maxTasks: parseCliLimit(arg, args[++index]) };
-            continue;
-          case "--max-line-bytes":
-            options = { ...options, maxLineBytes: parseCliLimit(arg, args[++index]) };
-            continue;
-          case "--max-retained-bytes":
-            options = { ...options, maxRetainedBytes: parseCliLimit(arg, args[++index]) };
-            continue;
         }
         if (arg.startsWith("-") && arg !== "-") throw new Error(`unknown option ${arg}`);
       }
@@ -125,7 +145,11 @@ export function runBaselineCommand(args: readonly string[], io: CliIO): Promise<
   });
 }
 
-export async function readTimingBaseline(path: string, profile: string, signal?: AbortSignal) {
+export async function readTimingBaseline(
+  path: string,
+  profile: string | undefined,
+  signal?: AbortSignal,
+) {
   const value = await readCliJsonFile(
     path,
     {

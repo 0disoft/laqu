@@ -1,3 +1,4 @@
+import { profileOption, fileOption, isRecordingLimit, recordingLimit } from "./cli-options.js";
 import { readTimingBaseline } from "./baseline-cli.js";
 import {
   message,
@@ -20,7 +21,6 @@ import {
   explainCompiledRecordingPolicy,
   policyIncludesStep,
 } from "./recording-policy.js";
-import { timingProfile } from "./timing-baseline.js";
 import {
   defaultStepIdentityLimits,
   type RecordingStepRetentionOptions,
@@ -65,6 +65,10 @@ function runReportCommand(
     for (let index = 1; index < args.length; index++) {
       const arg = args[index]!;
       if (!literal) {
+        if (isRecordingLimit(arg)) {
+          options = { ...options, ...recordingLimit(arg, args[++index]) };
+          continue;
+        }
         switch (arg) {
           case "--":
             literal = true;
@@ -124,29 +128,17 @@ function runReportCommand(
             continue;
           case "--policy": {
             if (!compare) throw new Error(`unknown option ${arg}`);
-            if (policyPath !== undefined) throw new Error("--policy accepts one policy file");
-            const value = args[++index];
-            if (value === undefined || value === "" || value.startsWith("-"))
-              throw new Error("--policy requires a local JSON file path");
-            policyPath = value;
+            policyPath = fileOption(arg, policyPath, args[++index]);
             continue;
           }
           case "--timing-baseline": {
             if (!compare) throw new Error(`unknown option ${arg}`);
-            if (timingPath !== undefined) throw new Error("--timing-baseline accepts one file");
-            const value = args[++index];
-            if (value === undefined || value === "" || value.startsWith("-"))
-              throw new Error("--timing-baseline requires a local JSON file path");
-            timingPath = value;
+            timingPath = fileOption(arg, timingPath, args[++index]);
             continue;
           }
           case "--profile": {
             if (!compare) throw new Error(`unknown option ${arg}`);
-            if (profile !== undefined) throw new Error("--profile accepts one profile name");
-            const value = args[++index];
-            if (value === undefined || value.startsWith("-"))
-              throw new Error("--profile requires a profile name");
-            profile = timingProfile(value);
+            profile = profileOption(profile, args[++index]);
             continue;
           }
           case "--decision-json":
@@ -155,21 +147,6 @@ function runReportCommand(
             if (policyOutput !== undefined && policyOutput !== arg)
               throw new Error("choose either --decision-json or --explain-json");
             policyOutput = arg;
-            continue;
-          case "--max-tasks":
-            options = { ...options, maxTasks: parseCliLimit(arg, args[++index]) };
-            continue;
-          case "--max-line-bytes":
-            options = {
-              ...options,
-              maxLineBytes: parseCliLimit(arg, args[++index]),
-            };
-            continue;
-          case "--max-retained-bytes":
-            options = {
-              ...options,
-              maxRetainedBytes: parseCliLimit(arg, args[++index]),
-            };
             continue;
         }
         if (arg.startsWith("-") && arg !== "-") throw new Error(`unknown option ${arg}`);

@@ -346,3 +346,43 @@ test("baseline CLI rejects incomplete recordings and invalid artifacts before em
     match(target.stderr.text(), diagnostic);
   }
 });
+
+test("baseline validation distinguishes structural validity from readiness", async (t) => {
+  const dir = await workspace(t);
+  const file = join(dir, "ref.json");
+  for (const n of [0, 4, 5]) {
+    await writeFile(
+      file,
+      JSON.stringify({
+        schema: "laqu.timing-baseline",
+        version: 1,
+        profile,
+        recordingCount: 5,
+        duplicatesIgnored: 0,
+        steps: n ? [{ ...key, sampleCount: n, medianExecutionMs: 0, madExecutionMs: 0 }] : [],
+      }),
+    );
+    for (const strict of [false, true]) {
+      const target = io();
+      strictEqual(
+        await runBaselineCommand(
+          ["baseline", "validate", file, ...(strict ? ["--require-ready"] : [])],
+          target,
+        ),
+        strict && n < 5 ? 2 : 0,
+      );
+      const report = JSON.parse(target.stdout.text());
+      strictEqual(report.ready, n === 5);
+      strictEqual(report.insufficientSteps.length, n === 4 ? 1 : 0);
+    }
+    const mismatch = io();
+    strictEqual(
+      await runBaselineCommand(
+        ["baseline", "validate", file, "--profile", "other", "--require-ready"],
+        mismatch,
+      ),
+      2,
+    );
+    strictEqual(JSON.parse(mismatch.stdout.text()).profileMatches, false);
+  }
+});
