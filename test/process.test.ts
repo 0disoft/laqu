@@ -10,7 +10,7 @@ import {
   LaquProcessError,
   type LaquEvent,
   type TrackProcessOptions,
-} from "../src/index.js";
+} from "../src/compat.js";
 
 function fixture() {
   const chunks: string[] = [];

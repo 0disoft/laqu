@@ -47,6 +47,7 @@ const defaultFlushHz = 15;
 const fatalShutdownTimeoutMs = 250;
 const statusStreamLeases = new WeakSet<StreamTarget>();
 
+import { Journal } from "./journal.js";
 type RuntimeState = "open" | "draining" | "finalizing" | "closed";
 
 interface StatusStreamLease {
@@ -58,13 +59,14 @@ export function createLaqu(options: RuntimeOptions = {}): ProgressRuntime {
 }
 
 export function createProgressRuntime(options: RuntimeOptions = {}): ProgressRuntime {
-  return createRuntime(options);
+  return createRuntime(options, undefined, true);
 }
 
 /** Internal injection point used by the isolated testing entrypoint. */
 export function createRuntime(
   options: RuntimeOptions,
   clock?: { readonly now: () => number; readonly monotonicNow: () => number },
+  native = false,
 ): ProgressRuntime {
   assertRuntimeOptions(options);
   const timing = timingColumns(options.timing);
@@ -97,16 +99,27 @@ export function createRuntime(
   };
   const decision = chooseRenderer(rendererOptions);
   const monotonicNow = clock === undefined ? () => performance.now() : () => clock.monotonicNow();
+  const journal =
+    native && decision.jsonSerialization !== "none"
+      ? new Journal(
+          monotonicNow,
+          clock ? () => clock.now() : Date.now,
+          outputBudget,
+          rendererOptions.recordingEnvironment,
+          options.recordingManifest,
+        )
+      : undefined;
   const store = new TaskStore({
     maxLogs: options.retention?.maxLogs,
     maxTerminalTasks: options.retention?.maxTerminalTasks,
-    recordOutput: !decision.live && policy !== "silent" && policy !== "never",
+    recordOutput: !journal && !decision.live && policy !== "silent" && policy !== "never",
     recordLiveLogs: decision.live && outputBudget !== undefined,
     outputBudget,
     trackTiming: timing.length > 0,
     now: monotonicNow,
     ...(clock === undefined ? {} : { wallNow: () => clock.now() }),
   });
+  if (journal) store.journal = journal;
   const statusStreamLease = acquireStatusStreamLease(stderr);
   if (statusStreamLease === undefined) {
     throw new LaquOutputError("LAQU_OUTPUT_STREAM_IN_USE", "status stream already has a runtime");
@@ -116,7 +129,7 @@ export function createRuntime(
   try {
     const coordinator = new OutputCoordinator(
       stderr,
-      decision.renderer,
+      journal ?? decision.renderer,
       decision.live,
       decision.jsonSerialization,
       undefined,
@@ -136,7 +149,7 @@ export function createRuntime(
       statusStreamLease,
       decision.live ? stderr : undefined,
       timing.length > 0,
-      decision.jsonSerialization === "ndjson" ? monotonicNow : undefined,
+      journal || decision.jsonSerialization === "ndjson" ? monotonicNow : undefined,
       decision.githubActions,
       decision.githubActions === undefined ? undefined : github?.summaryFile,
     );
@@ -314,7 +327,14 @@ class LaquRuntime implements ProgressRuntime {
     options: WorkflowOptions<Context> = {} as WorkflowOptions<Context>,
   ): Promise<readonly WorkflowTaskResult[]> {
     const plan = prepareWorkflow(tasks, options);
-    const settings = { ...options };
+    const journal = this.store.journal;
+    const settings = { ...options, ...(journal && { recordWaitMetrics: true }) };
+    const planSequence = journal?.declare({
+      workflowKey: options.recordingKey ?? "",
+      workflowPath: options.workflowPath ?? [],
+      invocationKey: options.invocationKey ?? "default",
+      steps: plan.steps.map((s) => ({ id: s.id ?? "", dependsOn: s.dependsOn ?? [] })),
+    });
     return this.task(
       settings.title ?? "Workflow",
       settings.signal === undefined ? {} : { signal: settings.signal },
@@ -335,6 +355,8 @@ class LaquRuntime implements ProgressRuntime {
           settings.recordWaitMetrics === true || settings.recordStepMetrics === true
             ? this.workflowMetricsClock
             : undefined,
+          journal,
+          planSequence,
         ),
     );
   }

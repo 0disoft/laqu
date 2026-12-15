@@ -4,7 +4,12 @@ import { Readable } from "node:stream";
 import { setImmediate as turn } from "node:timers/promises";
 import test from "node:test";
 
-import { createLaqu, type LaquEvent, type LaquTaskEvent, type WorkflowTask } from "../src/index.js";
+import {
+  createLaqu,
+  type LaquEvent,
+  type LaquTaskEvent,
+  type WorkflowTask,
+} from "../src/compat.js";
 import { runInspectCommand } from "../src/inspect-cli.js";
 import { createRuntime } from "../src/runtime.js";
 import {

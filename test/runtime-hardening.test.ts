@@ -6,7 +6,7 @@ import test from "node:test";
 import { setImmediate } from "node:timers/promises";
 
 import type { LaquEvent } from "../src/events.js";
-import { createLaqu, LaquOutputError } from "../src/index.js";
+import { createLaqu, LaquOutputError } from "../src/compat.js";
 import { OutputCoordinator } from "../src/output-coordinator.js";
 import type { Renderer } from "../src/renderer.js";
 import type { StreamTarget } from "../src/types.js";

@@ -6,7 +6,7 @@ import { Readable } from "node:stream";
 import test, { type TestContext } from "node:test";
 
 import { runBaselineCommand } from "../src/baseline-cli.js";
-import { summaryEvent, type LaquTaskEvent } from "../src/events-entry.js";
+import { summaryEvent, type LaquTaskEvent } from "../src/legacy-events.js";
 import { runCompareCommand } from "../src/inspect-cli.js";
 import { createTestStream } from "../src/testing-stream.js";
 
@@ -388,7 +388,7 @@ test("baseline validation distinguishes structural validity from readiness", asy
 });
 
 test("public timing API builds, validates and evaluates the same baseline", async () => {
-  const api = await import("../src/events-entry.js");
+  const api = await import("../src/legacy-events.js");
   const policy = { version: 1, rules: [{ ...key, executionTime }] } as const;
   const timingBaseline = await api.createRecordingTimingBaseline(
     [1, 2, 3, 4, 5, 5].map((ms) => Readable.from([recording(step(ms, ms))])),
@@ -410,7 +410,7 @@ test("public timing API builds, validates and evaluates the same baseline", asyn
 });
 
 test("recorded environment follows the baseline and guards comparisons", async () => {
-  const api = await import("../src/events-entry.js");
+  const api = await import("../src/legacy-events.js");
   const source = (nodeMajor: number) =>
     Readable.from([
       recording(step(0, 1)).replace(
@@ -471,7 +471,7 @@ test("repeated candidates deduplicate and block on any excluded sample", async (
 });
 
 test("MAD thresholds require stable statistics and strict increases", async () => {
-  const api = await import("../src/events-entry.js");
+  const api = await import("../src/legacy-events.js");
   const runs = [80, 90, 100, 110, 120].map((ms) => Readable.from([recording(step(ms, ms))]));
   const timingBaseline = await api.createRecordingTimingBaseline(runs, { profile });
   for (const [ms, limit, status] of [

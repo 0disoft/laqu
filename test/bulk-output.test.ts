@@ -3,7 +3,7 @@ import { EventEmitter } from "node:events";
 import { Writable } from "node:stream";
 import test from "node:test";
 
-import { createLaqu, type LaquEvent } from "../src/index.js";
+import { createLaqu, type LaquEvent } from "../src/compat.js";
 import { PendingOutputBudget } from "../src/output-budget.js";
 import { TaskStore } from "../src/task-store.js";
 

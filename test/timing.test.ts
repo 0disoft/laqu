@@ -2,7 +2,7 @@ import { deepStrictEqual, ok, strictEqual, throws } from "node:assert";
 import { EventEmitter } from "node:events";
 import test from "node:test";
 
-import { createLaqu, type RuntimeOptions, type TimingColumn } from "../src/index.js";
+import { createLaqu, type RuntimeOptions, type TimingColumn } from "../src/compat.js";
 import { taskEvent } from "../src/events.js";
 import { AnsiLiveRenderer, PlainLogRenderer } from "../src/renderer.js";
 import { setCompletedProgress } from "../src/progress.js";

@@ -1,6 +1,6 @@
 {
   "name": "@0disoft/laqu",
-  "version": "2.18.0",
+  "version": "3.0.0",
   "description": "Reliable CLI progress on stderr with clean stdout and versioned events.",
   "keywords": [
     "ci",
@@ -40,6 +40,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./compat/v1": {
+      "types": "./dist/compat.d.ts",
+      "import": "./dist/compat.js"
     },
     "./events": {
       "types": "./dist/events-entry.d.ts",

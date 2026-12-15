@@ -1,7 +1,7 @@
 import { deepStrictEqual, strictEqual, throws } from "node:assert";
 import test from "node:test";
 
-import { createLaqu, type LaquEvent } from "../src/index.js";
+import { createLaqu, type LaquEvent } from "../src/compat.js";
 import { advanceProgress } from "../src/progress.js";
 import { TaskStore } from "../src/task-store.js";
 

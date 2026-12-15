@@ -7,7 +7,7 @@ import {
   readEventRecords,
   type EventReaderOptions,
   type EventRecord,
-} from "../src/events-entry.js";
+} from "../src/legacy-events.js";
 
 async function collect(input: AsyncIterable<Uint8Array | string>, options?: EventReaderOptions) {
   const records: EventRecord[] = [];

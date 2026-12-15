@@ -8,7 +8,7 @@ import { PassThrough, Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 
-import { createLaqu, type LaquEvent, type LaquTaskEvent } from "../src/index.js";
+import { createLaqu, type LaquEvent, type LaquTaskEvent } from "../src/compat.js";
 import { AnsiLiveRenderer, PlainLogRenderer } from "../src/renderer.js";
 import { compileTheme } from "../src/theme.js";
 import { runViewCommand } from "../src/view-cli.js";

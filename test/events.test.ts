@@ -7,7 +7,7 @@ import {
   taskEvent,
   type LaquEvent,
 } from "../src/events.js";
-import { createLaqu } from "../src/index.js";
+import { createLaqu } from "../src/compat.js";
 import { TaskStore } from "../src/task-store.js";
 import { createTestStream, parseEvents } from "../src/testing-entry.js";
 

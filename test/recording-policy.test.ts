@@ -14,7 +14,7 @@ import {
   type LaquTaskEvent,
   type RecordingComparisonPolicy,
   type RecordingPolicyRule,
-} from "../src/events-entry.js";
+} from "../src/legacy-events.js";
 import { runCompareCommand } from "../src/inspect-cli.js";
 import { runPolicyCommand } from "../src/policy-cli.js";
 import { compileRecordingPolicy } from "../src/recording-policy.js";

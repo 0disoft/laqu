@@ -4,7 +4,7 @@ import { Readable, Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import test from "node:test";
 
-import { createLaqu, type LaquEvent, type LaquTaskEvent } from "../src/index.js";
+import { createLaqu, type LaquEvent, type LaquTaskEvent } from "../src/compat.js";
 
 function recorder() {
   const chunks: string[] = [];
@@ -286,7 +286,7 @@ test("invalid sizes fail without changing the counter", async () => {
 });
 
 test("JavaScript size callbacks cannot return null or undefined", () => {
-  const entry = new URL("../src/index.js", import.meta.url).href;
+  const entry = new URL("../src/compat.js", import.meta.url).href;
   execFileSync(process.execPath, [
     "--input-type=module",
     "--eval",

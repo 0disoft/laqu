@@ -8,7 +8,7 @@ import {
   LaquOutputError,
   type RuntimeOptions,
   type TaskOptions,
-} from "../src/index.js";
+} from "../src/compat.js";
 import { createRuntime } from "../src/runtime.js";
 import { createTestClock } from "../src/testing-entry.js";
 

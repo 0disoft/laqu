@@ -63,21 +63,57 @@ export async function* readEventRecords(
   yield* scanEventRecords(source, maxLineBytes, { text: maxFieldChars, depth: maxTaskDepth });
 }
 
+import { Verifier } from "./verify.js";
 export async function* scanEventRecords(
   source: AsyncIterable<Uint8Array | string>,
   maxLineBytes: number,
   limits: EventFieldLimits,
 ): AsyncGenerator<EventRecord> {
+  let verifier: Verifier | undefined;
+  let legacy = false;
+  for await (const record of scanLines(source, maxLineBytes)) {
+    try {
+      const raw = JSON.parse(record.text);
+      if (raw?.version === 2 && !legacy) {
+        verifier ??= new Verifier();
+        const event = verifier.apply(raw, limits);
+        if (event) yield { event, line: record.line, bytes: record.bytes };
+      } else {
+        if (verifier) throw new Error("mixed event versions");
+        legacy = true;
+        yield { event: parseEvent(record.text, limits), line: record.line, bytes: record.bytes };
+      }
+    } catch (error) {
+      throw new Error(
+        "line " +
+          record.line +
+          ": " +
+          (error instanceof SyntaxError
+            ? "invalid JSON"
+            : error instanceof Error
+              ? error.message
+              : "invalid event"),
+      );
+    }
+  }
+}
+interface Line {
+  text: string;
+  bytes: number;
+  line: number;
+}
+export async function* scanLines(
+  source: AsyncIterable<Uint8Array | string>,
+  maxLineBytes: number,
+): AsyncGenerator<Line> {
   const decoder = new TextDecoder("utf-8", { fatal: true });
   let pending = Buffer.alloc(0);
   let size = 0;
   let line = 1;
-  const decode = (bytes: Uint8Array): EventRecord | undefined => {
+  const decode = (bytes: Uint8Array): Line | undefined => {
     try {
       const text = decoder.decode(bytes);
-      return text.trim() === ""
-        ? undefined
-        : { event: parseEvent(text, limits), bytes: bytes.length, line };
+      return text.trim() === "" ? undefined : { text, bytes: bytes.length, line };
     } catch (error) {
       throw new Error(`line ${line}: ${error instanceof Error ? error.message : "invalid NDJSON"}`);
     }

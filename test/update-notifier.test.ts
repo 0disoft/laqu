@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { setImmediate } from "node:timers/promises";
 import test from "node:test";
 
-import { createLaqu } from "../src/index.js";
+import { createLaqu } from "../src/compat.js";
 import { packageVersion } from "../src/package-info.js";
 import {
   createUpdateNotifier,

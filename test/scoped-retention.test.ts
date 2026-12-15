@@ -1,7 +1,7 @@
 import { deepStrictEqual, rejects, strictEqual } from "node:assert";
 import test from "node:test";
 
-import { createLaqu } from "../src/index.js";
+import { createLaqu } from "../src/compat.js";
 import type { LaquEvent, LaquTaskEvent } from "../src/events.js";
 import { TaskStore } from "../src/task-store.js";
 import type { StreamTarget } from "../src/types.js";

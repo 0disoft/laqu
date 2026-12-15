@@ -102,6 +102,8 @@ export async function runWorkflow<Context>(
   parent: TaskHandle,
   run: ScopeRunner,
   metricsClock?: () => number,
+  journal?: import("./journal.js").Journal,
+  planSequence?: number,
 ): Promise<readonly WorkflowTaskResult[]> {
   const workflowSignal = options.signal ?? new AbortController().signal;
   const activeSteps =
@@ -131,7 +133,11 @@ export async function runWorkflow<Context>(
     const workflowStep =
       options.recordingKey === undefined || definition.id === undefined
         ? undefined
-        : { workflowKey: options.recordingKey, stepId: definition.id };
+        : {
+            workflowKey: options.recordingKey,
+            stepId: definition.id,
+            ...(planSequence !== undefined && { planSequence }),
+          };
     const metrics = metricsClock === undefined ? undefined : new StepMetrics(metricsClock);
     const eligible = readyAt?.get(index) ?? started;
     const waits =
@@ -174,6 +180,7 @@ export async function runWorkflow<Context>(
               state,
               metrics,
               (error) => markFailure(index, error),
+              journal,
             );
           } catch (error) {
             // Stop dispatch before scoped output cleanup yields to another step.
@@ -288,6 +295,7 @@ async function runAttempts<Context>(
   state: { attempts: number },
   metrics: StepMetrics | undefined,
   fail: (error: unknown) => void,
+  journal?: import("./journal.js").Journal,
 ): Promise<WorkflowTaskResult> {
   try {
     const task = controlledHandle(handle);
@@ -296,6 +304,9 @@ async function runAttempts<Context>(
       state.attempts++;
       try {
         let value: unknown;
+        const info = { id: handle.id, attempt: state.attempts };
+        journal?.emit({ type: "attempt.started", ...info });
+        let ok = false;
         metrics?.start("executionMs");
         try {
           value = await definition.task({
@@ -304,8 +315,14 @@ async function runAttempts<Context>(
             signal,
             attempt: state.attempts,
           });
+          ok = true;
         } finally {
           metrics?.stop();
+          journal?.emit({
+            type: "attempt.finished",
+            ...info,
+            outcome: signal.aborted ? "cancelled" : ok ? "succeeded" : "failed",
+          });
         }
         signal.throwIfAborted();
         return { status: "succeeded", attempts: state.attempts, value };

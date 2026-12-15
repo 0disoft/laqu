@@ -38,6 +38,7 @@ export interface RuntimeOptions {
   readonly stderr?: StreamTarget;
   readonly statusStream?: StreamTarget;
   readonly format?: OutputFormat;
+  readonly recordingManifest?: import("./journal.js").Manifest;
   /** Include a final zero-task summary when NDJSON output is enabled. */
   readonly emitEmptySummary?: boolean;
   readonly streamCapability?: StreamCapability;
@@ -207,6 +208,8 @@ export type WorkflowOptions<Context = undefined> = {
   readonly concurrency?: number;
   /** Stable name for recording steps that declare an id. */
   readonly recordingKey?: string;
+  readonly workflowPath?: readonly string[];
+  readonly invocationKey?: string;
   /** Include attempt and timing metrics in terminal NDJSON step events. Defaults to false. */
   readonly recordStepMetrics?: boolean;
   /** Include dependency and dispatch queue waits. Implies recordStepMetrics. */ readonly recordWaitMetrics?: boolean;

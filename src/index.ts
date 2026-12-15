@@ -20,19 +20,14 @@ export {
   type AnsiToken,
   type WidthOptions,
 } from "./width.js";
-export {
-  LAQU_EVENT_SCHEMA,
-  LAQU_EVENT_SCHEMA_VERSION,
-  type LaquEvent,
-  type LaquEventBase,
-  type LaquEventProgress,
-  type LaquEventOwnProgress,
-  type LaquLogEvent,
-  type LaquSummaryEvent,
-  type LaquTaskEvent,
-  type LaquWorkflowStepIdentity,
-  type LaquWorkflowStepMetrics,
-} from "./events.js";
+export const LAQU_EVENT_SCHEMA_VERSION = 2;
+export { LAQU_EVENT_SCHEMA } from "./events.js";
+export type {
+  JournalEvent as LaquEvent,
+  Envelope as LaquEventBase,
+  Manifest as RecordingManifest,
+  Plan as WorkflowDeclaration,
+} from "./journal.js";
 export type {
   WorkflowOptions,
   WorkflowRetryContext,

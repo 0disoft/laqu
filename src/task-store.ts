@@ -117,6 +117,7 @@ export class TaskStore {
   readonly #maxLogs: number;
   readonly #maxTerminalTasks: number;
   readonly #recordOutput: boolean;
+  journal?: import("./journal.js").Journal;
   readonly #recordLiveLogs: boolean;
   readonly #outputBudget: PendingOutputBudget | undefined;
   readonly #trackTiming: boolean;
@@ -216,6 +217,7 @@ export class TaskStore {
     }
 
     this.#markChanged(node);
+    this.#capture(node);
     this.#recordTaskOutput(node);
 
     return id;
@@ -237,6 +239,7 @@ export class TaskStore {
 
   releaseScope(id: string): void {
     if (this.#activeScopes.delete(id)) {
+      this.#capture(this.#requireNode(id));
       this.#enqueuePruneCandidate(this.#requireNode(id));
     }
   }
@@ -251,6 +254,7 @@ export class TaskStore {
 
   addLog(message: string): void {
     assertString(message, "message");
+    this.journal?.emit({ type: "log.recorded", message });
     if (this.#maxLogs === 0) {
       this.#nextLogSequence += 1;
       return;
@@ -270,17 +274,18 @@ export class TaskStore {
 
   needsOutputDrain(): boolean {
     return (
+      this.journal?.drain === true ||
       this.#outputRecords.length >= 1_024 ||
       (this.#outputBudget !== undefined && this.#outputRecordBytes >= this.#outputBudget.limit / 2)
     );
   }
 
   get outputOverflowed(): boolean {
-    return this.#outputOverflow !== undefined;
+    return this.outputOverflow !== undefined;
   }
 
   get outputOverflow(): "records" | "bytes" | undefined {
-    return this.#outputOverflow;
+    return this.journal?.overflow ?? this.#outputOverflow;
   }
   snapshot(mode: boolean | "live" = false): RuntimeSnapshot {
     if (this.#trackTiming) {
@@ -456,6 +461,7 @@ export class TaskStore {
     node.timing?.update(node.progress, isTerminalStatus(node.status));
     this.#markChanged(node);
     this.#recordStatusTransition(node, previousStatus);
+    this.#capture(node);
   }
 
   #recordStatusTransition(node: TaskNode, previousStatus: TaskStatus): void {
@@ -477,6 +483,10 @@ export class TaskStore {
     this.#recordTaskOutput(node);
   }
 
+  #capture(node: TaskNode) {
+    if (this.journal && !this.journal.overflow)
+      this.journal.task(this.#snapshotTasks([node.id])[0]!, this.#activeScopes.has(node.id));
+  }
   #recordTaskOutput(node: TaskNode): void {
     if (!this.#recordOutput || this.outputOverflowed) {
       return;

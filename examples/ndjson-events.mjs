@@ -1,4 +1,4 @@
-import { createLaqu } from "@0disoft/laqu";
+import { createLaqu } from "@0disoft/laqu/compat/v1";
 
 const progress = createLaqu({ format: "ndjson" });
 

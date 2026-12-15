@@ -18,6 +18,7 @@ export interface LaquEventBase {
 export interface LaquWorkflowStepIdentity {
   readonly workflowKey: string;
   readonly stepId: string;
+  readonly planSequence?: number;
 }
 
 export interface LaquWorkflowStepMetrics {

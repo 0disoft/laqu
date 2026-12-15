@@ -136,7 +136,7 @@ export async function createTimingBaseline(
   };
 }
 
-function median(values: number[]): number {
+export function median(values: number[]): number {
   values.sort((a, b) => a - b);
   const middle = Math.floor(values.length / 2);
   const upper = values[middle]!;

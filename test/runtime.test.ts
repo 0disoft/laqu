@@ -7,7 +7,7 @@ import test from "node:test";
 import { setImmediate as turn } from "node:timers/promises";
 
 import type { LaquEvent } from "../src/events.js";
-import { createLaqu } from "../src/index.js";
+import { createLaqu } from "../src/compat.js";
 import { unknownToRejectionError } from "../src/runtime.js";
 import type { StreamTarget } from "../src/types.js";
 

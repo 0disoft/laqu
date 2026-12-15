@@ -15,7 +15,10 @@ export type Frame =
       readonly lines: readonly string[];
     }
   | { readonly kind: "plain"; readonly lines: readonly string[] }
-  | { readonly kind: "json"; readonly events: readonly LaquEvent[] }
+  | {
+      readonly kind: "json";
+      readonly events: readonly (LaquEvent | import("./journal.js").JournalEvent)[];
+    }
   | { readonly kind: "none" };
 
 export interface Renderer {

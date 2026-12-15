@@ -1,5 +1,13 @@
 # Public API
 
+## Laqu 3 recording contract
+
+Machine output defaults to laqu.event v2. Use the root createLaqu and /events readEventRecords
+for lifecycle NDJSON. JSON arrays use the same events. Supply recordingKey and unique step IDs
+on recorded workflows, with distinct invocationKey values for repeats. See docs/library/v3.md.
+For the v1 snapshot examples, policies, reports and decoders below, import from
+`@0disoft/laqu/compat/v1` instead of the root or /events. The testing helpers retain snapshot mode.
+
 This document summarizes the public package surface for `@0disoft/laqu`.
 
 Version 2.18.0 includes recording comparison policies, bounded step evidence, policy explanations,

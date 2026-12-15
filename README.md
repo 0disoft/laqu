@@ -1,5 +1,13 @@
 # laqu
 
+## Laqu 3 recording contract
+
+Machine output defaults to laqu.event v2. Use the root createLaqu and /events readEventRecords
+for lifecycle NDJSON. JSON arrays use the same events. Supply recordingKey and unique step IDs
+on recorded workflows, with distinct invocationKey values for repeats. See docs/library/v3.md.
+For the v1 snapshot examples, policies, reports and decoders below, import from
+`@0disoft/laqu/compat/v1` instead of the root or /events. The testing helpers retain snapshot mode.
+
 [![npm version](https://img.shields.io/npm/v/@0disoft/laqu?logo=npm)](https://www.npmjs.com/package/@0disoft/laqu)
 [![Node.js 22+](https://img.shields.io/badge/Node.js-22%2B-5FA04E?logo=nodedotjs&logoColor=white)](package.json)
 [![MIT license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)

@@ -1,0 +1,218 @@
+import { createHash, randomUUID } from "node:crypto";
+import { taskEvent, type LaquTaskEvent, type LaquSummaryEvent, type LaquEvent } from "./events.js";
+import type { Frame } from "./renderer.js";
+import type { TaskSnapshot, RuntimeSnapshot } from "./task-store.js";
+import type { PendingOutputBudget } from "./output-budget.js";
+import { isTerminalStatus } from "./task-status.js";
+import type { RecordingEnvironment } from "./recording-environment.js";
+export type TaskData = LaquTaskEvent["task"];
+export type Counts = LaquSummaryEvent["tasks"];
+export type Manifest = {
+  runId: string;
+  producerId: string;
+  producers: readonly string[];
+  causes?: readonly { producerId: string; sequence: number }[];
+};
+export type Plan = {
+  workflowKey: string;
+  workflowPath: readonly string[];
+  invocationKey: string;
+  steps: readonly { id: string; dependsOn: readonly string[] }[];
+};
+export type Envelope = {
+  schema: "laqu.event";
+  version: 2;
+  runId: string;
+  producerId: string;
+  sequence: number;
+  createdAt: number;
+  elapsedMs: number;
+};
+export type Payload =
+  | {
+      type: "run.started";
+      producers: readonly string[];
+      causes?: NonNullable<Manifest["causes"]>;
+      environment?: RecordingEnvironment;
+      legacy?: true;
+    }
+  | ({ type: "workflow.declared" } & Plan)
+  | { type: "task.started"; task: TaskData; occurrenceId: number; planSequence?: number }
+  | { type: "task.updated"; id: string; changes: Partial<TaskData>; removed: string[] }
+  | { type: "task.finished"; task: TaskData }
+  | { type: "attempt.started"; id: string; attempt: number }
+  | {
+      type: "attempt.finished";
+      id: string;
+      attempt: number;
+      outcome: "succeeded" | "failed" | "cancelled";
+    }
+  | { type: "log.recorded"; message: string }
+  | { type: "legacy.snapshot"; event: LaquEvent }
+  | {
+      type: "run.finished";
+      tasks: Counts;
+      outcome: ReturnType<typeof outcome>;
+      eventCount: number;
+      contentDigest: string;
+    };
+export type JournalEvent = Envelope & Payload;
+export function outcome(c: Counts) {
+  return c.running ? "incomplete" : c.failed ? "failed" : c.cancelled ? "cancelled" : "succeeded";
+}
+export function key(v: unknown): asserts v is string {
+  if (typeof v !== "string" || !v.trim()) throw new Error("expected nonblank recording key");
+}
+export function manifest(m: Manifest) {
+  key(m.runId);
+  key(m.producerId);
+  if (
+    !Array.isArray(m.producers) ||
+    !m.producers.includes(m.producerId) ||
+    new Set(m.producers).size !== m.producers.length
+  )
+    throw new Error("invalid producer manifest");
+  m.producers.forEach(key);
+  if (m.causes !== undefined) {
+    if (!Array.isArray(m.causes)) throw new Error("invalid causes");
+    for (const ref of m.causes)
+      if (
+        !m.producers.includes(ref.producerId) ||
+        ref.producerId === m.producerId ||
+        !Number.isSafeInteger(ref.sequence) ||
+        ref.sequence < 1
+      )
+        throw new Error("invalid causal reference");
+  }
+  return m;
+}
+export function canonical(value: unknown): string {
+  return (
+    JSON.stringify(value, (_, v) =>
+      v && typeof v === "object" && !Array.isArray(v)
+        ? Object.fromEntries(
+            Object.keys(v)
+              .sort()
+              .map((k) => [k, v[k]]),
+          )
+        : v,
+    ) + "\n"
+  );
+}
+export class Journal {
+  private hash = createHash("sha256");
+  private pending: JournalEvent[] = [];
+  private seq = 0;
+  private bytes = 0;
+  private start: number;
+  private active = new Map<string, TaskData>();
+  private plans = new Set<string>();
+  private readonly ids: Manifest;
+  overflow: "bytes" | "records" | undefined;
+  get drain() {
+    return this.pending.length >= 1024 || (!!this.budget && this.bytes >= this.budget.limit / 2);
+  }
+  constructor(
+    private now: () => number,
+    private wall: () => number,
+    private budget?: PendingOutputBudget,
+    env?: RecordingEnvironment,
+    ids?: Manifest,
+    legacy = false,
+  ) {
+    this.start = now();
+    this.ids = manifest(
+      structuredClone(ids ?? { runId: randomUUID(), producerId: "main", producers: ["main"] }),
+    );
+    this.emit({
+      type: "run.started",
+      producers: this.ids.producers,
+      ...(this.ids.causes && { causes: this.ids.causes }),
+      ...(env && { environment: env }),
+      ...(legacy && { legacy: true }),
+    });
+  }
+  emit(payload: Payload) {
+    if (this.overflow) return;
+    const { runId, producerId } = this.ids;
+    const event: JournalEvent = {
+      schema: "laqu.event",
+      version: 2,
+      runId,
+      producerId,
+      sequence: ++this.seq,
+      createdAt: this.wall(),
+      elapsedMs: this.now() - this.start,
+      ...payload,
+    };
+    const line = canonical(event);
+    const size = Buffer.byteLength(line);
+    if (this.pending.length >= 4096) this.overflow = "records";
+    else if (this.budget && !this.budget.replace(0, size)) this.overflow = "bytes";
+    else {
+      this.bytes += size;
+      this.hash.update(line);
+      this.pending.push(event);
+    }
+  }
+  declare(plan: Plan) {
+    key(plan.workflowKey);
+    key(plan.invocationKey);
+    if (!Array.isArray(plan.workflowPath)) throw new Error("invalid workflow path");
+    plan.workflowPath.forEach(key);
+    plan.steps.forEach((s) => key(s.id));
+    const id = JSON.stringify([plan.workflowKey, plan.workflowPath, plan.invocationKey]);
+    if (this.plans.has(id)) throw new Error("repeated workflow needs a distinct invocationKey");
+    this.plans.add(id);
+    this.emit({ type: "workflow.declared", ...structuredClone(plan) });
+    return this.seq;
+  }
+  task(snapshot: TaskSnapshot, scoped: boolean) {
+    const task = taskEvent(snapshot).task;
+    const { id } = task;
+    const old = this.active.get(id);
+    if (!old) {
+      const planSequence = task.workflowStep?.planSequence;
+      this.emit({
+        type: "task.started",
+        task,
+        occurrenceId: Number(id.slice(5)),
+        ...(planSequence !== undefined && { planSequence }),
+      });
+    } else if (isTerminalStatus(task.status)) {
+      if (scoped) return;
+      this.active.delete(id);
+      this.emit({ type: "task.finished", task });
+      return;
+    } else {
+      const changes = Object.fromEntries(
+        Object.entries(task).filter(
+          ([k, v]) => JSON.stringify(v) !== JSON.stringify(Reflect.get(old, k)),
+        ),
+      );
+      const removed = Object.keys(old).filter((k) => !Object.hasOwn(task, k));
+      if (removed.length || Object.keys(changes).length)
+        this.emit({ type: "task.updated", id, changes, removed });
+    }
+    this.active.set(id, task);
+  }
+  render(): Frame {
+    this.budget?.release(this.bytes);
+    this.bytes = 0;
+    const events = this.pending;
+    this.pending = [];
+    return events.length ? { kind: "json", events } : { kind: "none" };
+  }
+  finalize(snapshot: RuntimeSnapshot): Frame {
+    const tasks = snapshot.summary;
+    this.emit({
+      type: "run.finished",
+      tasks,
+      outcome: outcome(tasks),
+      eventCount: this.seq + 1,
+      contentDigest: this.hash.copy().digest("hex"),
+    });
+    if (this.overflow) throw new Error("recording output overflow");
+    return this.render();
+  }
+}

@@ -5,7 +5,36 @@ import { Readable, Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { setImmediate as nextTurn } from "node:timers/promises";
 
-import { createLaqu, formatBytes, LaquOutputError, LaquProcessError } from "@0disoft/laqu";
+import { createLaqu as nativeRuntime } from "@0disoft/laqu";
+import { inspectRecording as inspectNative } from "@0disoft/laqu/events";
+let nativeText = "";
+const native = nativeRuntime({
+  format: "ndjson",
+  env: {},
+  stderr: {
+    write(chunk) {
+      nativeText += chunk;
+      return true;
+    },
+  },
+});
+await native.close();
+assert.equal(
+  (
+    await inspectNative(
+      (async function* () {
+        yield nativeText;
+      })(),
+    )
+  ).integrity,
+  "verified",
+);
+import {
+  createLaqu,
+  formatBytes,
+  LaquOutputError,
+  LaquProcessError,
+} from "@0disoft/laqu/compat/v1";
 import {
   compareRecordings,
   evaluateRecordingComparison,
@@ -17,7 +46,7 @@ import {
   inspectRecording,
   LAQU_EVENT_SCHEMA_VERSION,
   readEventRecords,
-} from "@0disoft/laqu/events";
+} from "@0disoft/laqu/compat/v1";
 import { compileTheme } from "@0disoft/laqu/theme";
 import { displayWidth } from "@0disoft/laqu/width";
 import {

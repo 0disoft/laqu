@@ -2,7 +2,7 @@ import { rejects, strictEqual } from "node:assert";
 import test from "node:test";
 
 import type { LaquEvent, LaquTaskEvent } from "../src/events.js";
-import { createLaqu } from "../src/index.js";
+import { createLaqu } from "../src/compat.js";
 import { unknownToRejectionError } from "../src/runtime.js";
 
 function fixture() {

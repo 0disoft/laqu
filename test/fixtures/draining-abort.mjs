@@ -42,8 +42,10 @@ const events = chunks
   .trim()
   .split("\n")
   .map((line) => JSON.parse(line));
-const last = events.filter((event) => event.type === "task" && event.task.id === manual.id).at(-1);
+const last = events
+  .filter((event) => event.type === "task.finished" && event.task.id === manual.id)
+  .at(-1);
 assert.equal(last.task.status, "cancelled");
 assert.equal(last.task.message, "aborted");
-assert.equal(events.find((event) => event.type === "summary").tasks.running, 0);
+assert.equal(events.find((event) => event.type === "run.finished").tasks.running, 0);
 process.stdout.write(JSON.stringify({ cancelled: true }));

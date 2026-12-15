@@ -3,7 +3,7 @@ import { getEventListeners } from "node:events";
 import { setImmediate } from "node:timers/promises";
 import test from "node:test";
 
-import { createLaqu } from "../src/index.js";
+import { createLaqu } from "../src/compat.js";
 import type { LaquEvent, LaquTaskEvent } from "../src/events.js";
 import { parseEvents } from "../src/testing-events.js";
 import type { StreamTarget } from "../src/types.js";

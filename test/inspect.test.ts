@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { PassThrough, Readable } from "node:stream";
 import test from "node:test";
 
-import { createLaqu } from "../src/index.js";
+import { createLaqu } from "../src/compat.js";
 import { logEvent, summaryEvent, type LaquEvent, type LaquTaskEvent } from "../src/events.js";
 import {
   compareRecordings,
@@ -14,7 +14,7 @@ import {
   inspectRecording,
   readEventRecords,
   type RecordingComparisonDecision,
-} from "../src/events-entry.js";
+} from "../src/legacy-events.js";
 import { runCompareCommand, runInspectCommand } from "../src/inspect-cli.js";
 import { createTestStream } from "../src/testing-stream.js";
 import { runViewCommand } from "../src/view-cli.js";

@@ -1,0 +1,100 @@
+import { analyze } from "./journal-report.js";
+import type { Source } from "./verify.js";
+import { canonical, key } from "./journal.js";
+import { environment, type RecordingEnvironment } from "./recording-environment.js";
+import { median, timingProfile } from "./timing-baseline.js";
+export interface Sample {
+  runId: string;
+  producerId: string;
+  digest: string;
+  environment?: RecordingEnvironment;
+  measurements: { workflowKey: string; stepId: string; executionMs: number }[];
+}
+export function summarize(profile: string, rows: Sample[]) {
+  timingProfile(profile);
+  if (!rows.length) throw new Error("no samples");
+  const seen = new Map<string, Sample>();
+  const groups = new Map<string, number[]>();
+  for (const row of rows) {
+    key(row.runId);
+    key(row.producerId);
+    if (
+      typeof row.digest !== "string" ||
+      !/^[a-f0-9]{64}$/u.test(row.digest) ||
+      !Array.isArray(row.measurements)
+    )
+      throw new Error("invalid sample");
+    if (row.environment !== undefined) environment(row.environment);
+    if (canonical(row.environment) !== canonical(rows[0]?.environment))
+      throw new Error("different environments");
+    const id = JSON.stringify([row.runId, row.producerId]);
+    if (seen.has(id)) {
+      if (canonical(seen.get(id)) !== canonical(row)) throw new Error("conflicting sample");
+      continue;
+    }
+    seen.set(id, row);
+    const steps = new Set<string>();
+    for (const { workflowKey, stepId, executionMs } of row.measurements) {
+      key(workflowKey);
+      key(stepId);
+      const k = JSON.stringify([workflowKey, stepId]);
+      if (steps.has(k) || !Number.isFinite(executionMs) || executionMs < 0)
+        throw new Error("invalid measurement");
+      steps.add(k);
+      const values = groups.get(k) ?? [];
+      values.push(executionMs);
+      groups.set(k, values);
+    }
+  }
+  const steps = [...groups.keys()].sort().map((k) => {
+    const [workflowKey, stepId]: [string, string] = JSON.parse(k);
+    const values = groups.get(k)!;
+    const medianExecutionMs = median(values);
+    return {
+      workflowKey,
+      stepId,
+      sampleCount: values.length,
+      medianExecutionMs,
+      madExecutionMs: median(values.map((x) => Math.abs(x - medianExecutionMs))),
+    };
+  });
+  return {
+    schema: "laqu.timing-baseline" as const,
+    version: 2 as const,
+    measurement: "executionMs/v1" as const,
+    profile,
+    recordingCount: seen.size,
+    samples: [...seen.values()],
+    steps,
+  };
+}
+export type TimingBaseline = ReturnType<typeof summarize>;
+export function validateRecordingTimingBaseline(b: TimingBaseline) {
+  const checked = summarize(b.profile, b.samples);
+  if (canonical(checked) !== canonical(b)) throw new Error("invalid timing baseline");
+  return checked;
+}
+export async function createRecordingTimingBaseline(
+  inputs: Iterable<Source> | AsyncIterable<Source>,
+  options: { profile: string },
+) {
+  const rows: Sample[] = [];
+  for await (const source of inputs) {
+    const { report, steps } = await analyze(source, {});
+    if (report.integrity !== "verified" || steps.truncated)
+      throw new Error("verified complete evidence required");
+    const { runId, producerId, digest, recordingEnvironment } = report;
+    rows.push({
+      runId,
+      producerId,
+      digest,
+      ...(recordingEnvironment && { environment: recordingEnvironment }),
+      measurements: [...steps.entries.values()].flatMap((s) =>
+        s.status === "succeeded" && !s.ambiguous && s.metrics?.attempts
+          ? [{ ...s.identity, executionMs: s.metrics.executionMs }]
+          : [],
+      ),
+    });
+  }
+  return summarize(options.profile, rows);
+}

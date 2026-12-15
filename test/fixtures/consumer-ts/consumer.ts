@@ -30,7 +30,7 @@ import {
   type TimingColumn,
   type ProgressRuntime,
   type RenderableSegment,
-} from "@0disoft/laqu";
+} from "@0disoft/laqu/compat/v1";
 import {
   LAQU_EVENT_SCHEMA,
   LAQU_EVENT_SCHEMA_VERSION,
@@ -59,7 +59,7 @@ import {
   type RecordingPolicyExplanation,
   type RecordingStepComparison,
   type RecordingStepRetentionOptions,
-} from "@0disoft/laqu/events";
+} from "@0disoft/laqu/compat/v1";
 import { compileTheme, type CompiledTheme } from "@0disoft/laqu/theme";
 import { displayWidth, tokenizeAnsi, type AnsiToken, type WidthOptions } from "@0disoft/laqu/width";
 import {

@@ -1,0 +1,220 @@
+import { createHash } from "node:crypto";
+import {
+  canonical,
+  key,
+  manifest,
+  outcome,
+  type TaskData,
+  type JournalEvent,
+  type Plan,
+} from "./journal.js";
+import {
+  parseEvent,
+  scanLines,
+  defaultMaxEventLineBytes,
+  type EventFieldLimits,
+  type EventReaderOptions,
+} from "./event-decoder.js";
+import type { LaquEvent } from "./events.js";
+import { environment, type RecordingEnvironment } from "./recording-environment.js";
+import { prepareDependencies } from "./workflow-dependencies.js";
+import { isTerminalStatus } from "./task-status.js";
+function check(value: unknown, reason = "invalid event lifecycle"): asserts value {
+  if (!value) throw new Error(reason);
+}
+export class Verifier {
+  private hash = createHash("sha256");
+  private counts = { total: 0, running: 0, failed: 0, succeeded: 0, skipped: 0, cancelled: 0 };
+  private active = new Map<string, { task: TaskData; attempt: number; busy: boolean }>();
+  readonly plans = new Map<number, Plan>();
+  private declarations = new Set<string>();
+  private steps = new Set<string>();
+  runId = "";
+  producerId = "";
+  sequence = 0;
+  elapsedMs = 0;
+  legacy = false;
+  closed = false;
+  env?: RecordingEnvironment;
+  get integrity() {
+    return this.legacy ? "legacy" : this.closed && !this.counts.running ? "verified" : "partial";
+  }
+  get digest() {
+    return this.hash.copy().digest("hex");
+  }
+  apply(e: JournalEvent, limits: EventFieldLimits = {}): LaquEvent | undefined {
+    check(
+      e?.schema === "laqu.event" && e.version === 2 && !this.closed,
+      "invalid envelope or closed run",
+    );
+    check(e.sequence === this.sequence + 1, "expected sequence " + (this.sequence + 1));
+    check(
+      Number.isFinite(e.createdAt) &&
+        e.createdAt >= 0 &&
+        Number.isFinite(e.elapsedMs) &&
+        e.elapsedMs >= this.elapsedMs,
+      "invalid event clock",
+    );
+    check(
+      !this.sequence
+        ? e.type === "run.started"
+        : e.runId === this.runId && e.producerId === this.producerId && e.type !== "run.started",
+      "invalid run identity",
+    );
+    const base = { schema: e.schema, version: 1, createdAt: e.createdAt };
+    const decode = (data: object) => parseEvent(JSON.stringify({ ...base, ...data }), limits);
+    let projected: LaquEvent | undefined;
+    if (e.type === "run.started") {
+      manifest({ ...e });
+      this.runId = e.runId;
+      this.producerId = e.producerId;
+      if (e.environment !== undefined) this.env = environment(e.environment);
+      if (e.legacy !== undefined) {
+        check(e.legacy === true);
+        this.legacy = true;
+      }
+    } else if (this.legacy) {
+      check(e.type === "legacy.snapshot");
+      projected = parseEvent(JSON.stringify(e.event), limits);
+    } else
+      switch (e.type) {
+        case "workflow.declared": {
+          key(e.workflowKey);
+          key(e.invocationKey);
+          check(Array.isArray(e.workflowPath) && Array.isArray(e.steps));
+          e.workflowPath.forEach(key);
+          for (const s of e.steps) {
+            key(s.id);
+            check(Array.isArray(s.dependsOn));
+          }
+          prepareDependencies(e.steps);
+          const id = JSON.stringify([e.workflowKey, e.workflowPath, e.invocationKey]);
+          check(!this.declarations.has(id), "duplicate invocation");
+          this.declarations.add(id);
+          this.plans.set(e.sequence, e);
+          break;
+        }
+        case "task.started": {
+          projected = decode({ type: "task", task: e.task });
+          check(
+            e.occurrenceId === this.counts.total + 1 &&
+              e.task.id === "task-" + e.occurrenceId &&
+              e.task.status === "running",
+            "invalid task creation",
+          );
+          const step = e.task.workflowStep;
+          if (step || e.planSequence !== undefined) {
+            check(step && e.planSequence !== undefined && step.planSequence === e.planSequence);
+            const plan = this.plans.get(e.planSequence);
+            const id = JSON.stringify([e.planSequence, step.stepId]);
+            check(
+              plan &&
+                plan.workflowKey === step.workflowKey &&
+                plan.steps.some((s) => s.id === step.stepId) &&
+                !this.steps.has(id),
+              "undeclared or repeated step",
+            );
+            this.steps.add(id);
+          }
+          this.active.set(e.task.id, { task: e.task, attempt: 0, busy: false });
+          this.counts.total++;
+          this.counts.running++;
+          break;
+        }
+        case "task.updated":
+        case "task.finished": {
+          const id = e.type === "task.updated" ? e.id : e.task.id;
+          const state = this.active.get(id);
+          check(state, "inactive task");
+          const task = e.type === "task.finished" ? e.task : { ...state.task, ...e.changes };
+          if (e.type === "task.updated") {
+            check(Array.isArray(e.removed) && e.changes && typeof e.changes === "object");
+            for (const k of e.removed) {
+              check(typeof k === "string");
+              Reflect.deleteProperty(task, k);
+            }
+            check(task.status === "running");
+          } else {
+            check(!state.busy && isTerminalStatus(task.status));
+            if (task.workflowStep)
+              check(task.workflowStepMetrics?.attempts === state.attempt, "attempt count mismatch");
+            this.active.delete(id);
+            this.counts.running--;
+            this.counts[task.status]++;
+          }
+          for (const k of ["id", "parentId", "depth", "title", "workflowStep"] as const)
+            check(canonical(state.task[k]) === canonical(task[k]), "changed task identity");
+          projected = decode({ type: "task", task });
+          state.task = task;
+          break;
+        }
+        case "attempt.started":
+        case "attempt.finished": {
+          const state = this.active.get(e.id);
+          check(state?.task.workflowStep && Number.isSafeInteger(e.attempt));
+          if (e.type === "attempt.started") {
+            check(!state.busy && e.attempt === state.attempt + 1);
+            state.attempt++;
+            state.busy = true;
+          } else {
+            check(
+              state.busy &&
+                e.attempt === state.attempt &&
+                ["succeeded", "failed", "cancelled"].includes(e.outcome),
+            );
+            state.busy = false;
+          }
+          break;
+        }
+        case "log.recorded":
+          projected = decode({ type: "log", message: e.message });
+          break;
+        case "run.finished":
+          check(
+            e.eventCount === e.sequence &&
+              e.outcome === outcome(this.counts) &&
+              canonical(e.tasks) === canonical(this.counts),
+            "summary mismatch",
+          );
+          check(e.contentDigest === this.digest, "digest mismatch");
+          projected = decode({ type: "summary", tasks: e.tasks, recordingEnvironment: this.env });
+          this.closed = true;
+          break;
+        default:
+          throw new Error("unknown journal event");
+      }
+    this.hash.update(canonical(e));
+    this.sequence = e.sequence;
+    this.elapsedMs = e.elapsedMs;
+    return projected;
+  }
+}
+export type Source = AsyncIterable<string | Uint8Array>;
+export async function* readEventRecords(
+  source: Source,
+  options: EventReaderOptions = {},
+  state = new Verifier(),
+) {
+  const { maxLineBytes = defaultMaxEventLineBytes, maxFieldChars, maxTaskDepth } = options;
+  for (const n of [maxLineBytes - 1, maxFieldChars, maxTaskDepth])
+    if (n !== undefined && (!Number.isSafeInteger(n) || n < 0))
+      throw new Error("invalid record limit");
+  for await (const { line, bytes, text } of scanLines(source, maxLineBytes)) {
+    try {
+      const event: JournalEvent = JSON.parse(text);
+      const projection = state.apply(event, { text: maxFieldChars, depth: maxTaskDepth });
+      yield { event, line, bytes, projection };
+    } catch (error) {
+      throw new Error(
+        "line " +
+          line +
+          ": " +
+          (error instanceof SyntaxError
+            ? "invalid JSON"
+            : error instanceof Error
+              ? error.message
+              : "invalid event"),
+      );
+    }
+  }
+}

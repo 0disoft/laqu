@@ -4,6 +4,7 @@ import { runCompareCommand, runInspectCommand } from "./inspect-cli.js";
 import { runPolicyCommand } from "./policy-cli.js";
 import { runViewCommand } from "./view-cli.js";
 
+import { nativeFile, journalCommand } from "./journal-cli.js";
 const controller = new AbortController();
 let interrupted = 0;
 const onInterrupt = () => {
@@ -34,6 +35,12 @@ try {
       run = runBaselineCommand;
       break;
   }
+  if (
+    args[0] === "migrate" ||
+    (["inspect", "compare"].includes(args[0] ?? "") &&
+      (args.includes("--v2") || (await nativeFile(args[1]))))
+  )
+    run = journalCommand;
   const code = await run(args, {
     stdin: process.stdin,
     stdout: process.stdout,

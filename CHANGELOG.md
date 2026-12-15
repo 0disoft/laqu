@@ -5,6 +5,10 @@ Notable user-facing changes to `@0disoft/laqu` are recorded here. The project fo
 
 ## [Unreleased]
 
+- 3.0.0 introduces lifecycle recordings, verified reports, sample provenance and /compat/v1. See docs/library/v3.md.
+
+### Earlier 2.x work
+
 - Use `compare --policy FILE --summary-file NEW_FILE` for Markdown, `--summary-format text` for plain text, or `--github-summary` for GitHub Step Summary. Import `formatRecordingPolicyExplanation` from `/events` for custom integrations.
 
 - Set `executionTime.madMultiplier` for an additional strict MAD threshold or `maxRelativeMad` for a MAD/median stability limit. Both require a timing baseline. Repeated comparisons also check candidate stability.
