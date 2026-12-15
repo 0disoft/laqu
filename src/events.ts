@@ -25,6 +25,9 @@ export interface LaquWorkflowStepIdentity {
 
 export interface LaquWorkflowStepMetrics {
   readonly attempts: number;
+  readonly firstAttemptMs?: number;
+  readonly failedAttemptTimeMs?: number;
+  readonly failedAttempts?: number;
   readonly executionMs: number;
   readonly retryWaitMs: number;
   readonly queueWaitMs?: number;

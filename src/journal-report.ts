@@ -16,10 +16,26 @@ import {
   type RecordingInspectionOptions,
 } from "./recording-inspection.js";
 export type { RecordingInspectionOptions };
-export type RecordingComparisonPolicy = { version: 2; rules: readonly RecordingPolicyRule[] };
+export type RecordingComparisonPolicy = {
+  version: 2;
+  attemptPolicy?: { maxFailedAttemptTimeMs?: number; maxFirstAttemptIncreasePercent?: number };
+  rules: readonly RecordingPolicyRule[];
+};
 export function policyV1(policy: RecordingComparisonPolicy) {
   if (policy.version !== 2) throw new Error("expected policy version 2");
-  const result = { ...policy, version: 1 as const };
+  const { attemptPolicy, ...base } = policy;
+  if (attemptPolicy !== undefined) {
+    if (!attemptPolicy || typeof attemptPolicy !== "object" || !Object.keys(attemptPolicy).length)
+      throw new Error("invalid attempt policy");
+    for (const [name, n] of Object.entries(attemptPolicy))
+      if (
+        !["maxFailedAttemptTimeMs", "maxFirstAttemptIncreasePercent"].includes(name) ||
+        !Number.isFinite(n) ||
+        n < 0
+      )
+        throw new Error("invalid attempt threshold");
+  }
+  const result = { ...base, version: 1 as const };
   compileRecordingPolicy(result);
   return result;
 }
@@ -34,6 +50,10 @@ export async function analyze(source: Source, options: RecordingComparisonOption
     maxStepTasks = defaultStepRetention.maxTasks,
     maxStepBytes = defaultStepRetention.maxBytes,
   } = options;
+  const attempts = new Map<
+    string,
+    { start: number; firstAttemptMs?: number; failedAttemptTimeMs: number; failedAttempts: number }
+  >();
   const entries = new Map<string, ObservedStep>();
   let bytesUsed = 0,
     peakActive = 0;
@@ -51,7 +71,28 @@ export async function analyze(source: Source, options: RecordingComparisonOption
         bytes: Buffer.byteLength(JSON.stringify(projection)),
       });
     peakActive = Math.max(peakActive, verifier.activeTasks);
-    if (event.type === "task.finished" && event.task.workflowStep && !reason) {
+    if (event.type === "attempt.started") {
+      const stats = attempts.get(event.id) ?? {
+        start: 0,
+        failedAttemptTimeMs: 0,
+        failedAttempts: 0,
+      };
+      stats.start = event.elapsedMs;
+      attempts.set(event.id, stats);
+    }
+    if (event.type === "attempt.finished") {
+      const stats = attempts.get(event.id)!;
+      const elapsed = event.elapsedMs - stats.start;
+      if (event.attempt === 1) stats.firstAttemptMs = elapsed;
+      if (event.outcome === "failed") {
+        stats.failedAttemptTimeMs += elapsed;
+        stats.failedAttempts++;
+      }
+    }
+    if (event.type === "task.finished" && event.task.workflowStep) {
+      const stats = attempts.get(event.task.id);
+      attempts.delete(event.task.id);
+      if (reason) continue;
       const { workflowKey, stepId } = event.task.workflowStep;
       if (options.includeStep && !options.includeStep(workflowKey, stepId)) continue;
       const { workflowPath, invocationKey } = verifier.plans.get(
@@ -71,7 +112,12 @@ export async function analyze(source: Source, options: RecordingComparisonOption
         entries.set(id, {
           identity,
           status: event.task.status,
-          metrics: event.task.workflowStepMetrics,
+          metrics: {
+            ...event.task.workflowStepMetrics!,
+            failedAttempts: stats?.failedAttempts ?? 0,
+            failedAttemptTimeMs: stats?.failedAttemptTimeMs ?? 0,
+            ...(stats?.firstAttemptMs !== undefined && { firstAttemptMs: stats.firstAttemptMs }),
+          },
           ambiguous: false,
         });
         bytesUsed += size;
@@ -155,8 +201,58 @@ export function evaluateRecordingPolicy(
   r: RecordingComparisonReport,
   policy: RecordingComparisonPolicy,
 ) {
+  const decision = decide(evidence(r), policyV1(policy));
+  const attemptChecks = [];
+  if (policy.attemptPolicy && decision.status !== "indeterminate") {
+    const { maxFailedAttemptTimeMs: budget, maxFirstAttemptIncreasePercent: pct } =
+      policy.attemptPolicy;
+    for (const { workflowKey, workflowPath, invocationKey, stepId, metrics } of r.steps.matched) {
+      if (
+        !policy.rules.some(
+          (rule) =>
+            rule.workflowKey === workflowKey &&
+            (rule.stepId === undefined || rule.stepId === stepId),
+        )
+      )
+        continue;
+      const a = metrics?.baseline?.firstAttemptMs,
+        b = metrics?.candidate?.firstAttemptMs,
+        failed = metrics?.candidate?.failedAttemptTimeMs;
+      const scope = { workflowKey, workflowPath, invocationKey, stepId };
+      if (budget !== undefined)
+        attemptChecks.push({
+          ...scope,
+          check: "failed-attempt-time",
+          value: failed,
+          limit: budget,
+          status: failed === undefined ? "indeterminate" : failed > budget ? "regression" : "pass",
+        });
+      if (pct !== undefined) {
+        const limit = a === undefined ? undefined : a * (1 + pct / 100);
+        attemptChecks.push({
+          ...scope,
+          check: "first-attempt",
+          value: b,
+          limit,
+          status:
+            limit === undefined || b === undefined
+              ? "indeterminate"
+              : b > limit
+                ? "regression"
+                : "pass",
+        });
+      }
+    }
+  }
+  const status = attemptChecks.some((x) => x.status === "indeterminate")
+    ? "indeterminate"
+    : attemptChecks.some((x) => x.status === "regression")
+      ? "regression"
+      : decision.status;
   return {
-    ...decide(evidence(r), policyV1(policy)),
+    ...decision,
+    status,
+    attemptChecks,
     version: 2 as const,
     integrity: [r.baseline.integrity, r.candidate.integrity],
   };

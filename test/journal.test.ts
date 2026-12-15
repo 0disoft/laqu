@@ -172,3 +172,25 @@ test("critical path accounts for queue and retry waits without doubling dependen
   );
   assert.equal(longestPath(plan, new Map()).complete, false);
 });
+
+import { evaluateRecordingPolicy } from "../src/events-entry.js";
+test("failed-attempt budget catches a recovered failure", async () => {
+  const text = await sample();
+  const r = await compareRecordings(source(text), source(text));
+  const rules = [{ workflowKey: "build", failOnNewFailure: true }];
+  assert.equal(evaluateRecordingPolicy(r, { version: 2, rules }).status, "pass");
+  const d = evaluateRecordingPolicy(r, {
+    version: 2,
+    rules,
+    attemptPolicy: { maxFailedAttemptTimeMs: 0, maxFirstAttemptIncreasePercent: 0 },
+  });
+  assert.equal(d.status, "regression");
+  assert.equal(d.attemptChecks.filter((x) => x.status === "regression").length, 1);
+  assert.throws(() =>
+    evaluateRecordingPolicy(r, {
+      version: 2,
+      rules,
+      attemptPolicy: { maxFailedAttemptTimeMs: -1 },
+    }),
+  );
+});

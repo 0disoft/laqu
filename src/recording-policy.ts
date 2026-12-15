@@ -373,7 +373,15 @@ export function evaluateCompiledRecordingPolicy(
     for (const step of unresolved) {
       const rule = ruleFor(step);
       if (rule === undefined) continue;
-      const scope = { rule: rule.number, workflowKey: step.workflowKey, stepId: step.stepId };
+      const scope = {
+        rule: rule.number,
+        workflowKey: step.workflowKey,
+        stepId: step.stepId,
+        ...(step.invocationKey !== undefined && {
+          invocationKey: step.invocationKey,
+          workflowPath: step.workflowPath ?? [],
+        }),
+      };
       issues.push({ ...scope, reason: "unresolved-step" });
       details?.unresolvedSteps.push({
         ...scope,
@@ -410,7 +418,15 @@ function checkMatchedStep(
   environmentMismatch: boolean,
   checks?: CheckWithTiming[],
 ): void {
-  const scope = { rule: rule.number, workflowKey: step.workflowKey, stepId: step.stepId };
+  const scope = {
+    rule: rule.number,
+    workflowKey: step.workflowKey,
+    stepId: step.stepId,
+    ...(step.invocationKey !== undefined && {
+      invocationKey: step.invocationKey,
+      workflowPath: step.workflowPath ?? [],
+    }),
+  };
   if (rule.failOnNewFailure) {
     const regression = isNewStepFailure(step);
     if (regression)
