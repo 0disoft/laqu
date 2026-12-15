@@ -24,6 +24,8 @@ export interface LaquWorkflowStepMetrics {
   readonly attempts: number;
   readonly executionMs: number;
   readonly retryWaitMs: number;
+  readonly queueWaitMs?: number;
+  readonly dependencyWaitMs?: number;
 }
 
 export interface LaquTaskEvent extends Omit<LaquEventBase, "type"> {

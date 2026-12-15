@@ -87,9 +87,10 @@ export class WorkflowReadySteps {
     return first;
   }
 
-  release(settled: number): void {
+  release(settled: number, onReady?: (index: number) => void): void {
     for (const dependent of this.dependencies.dependents[settled]!) {
       if (--this.#remaining[dependent]! !== 0) continue;
+      onReady?.(dependent);
       let index = this.#ready.length;
       while (index > 0) {
         const parent = Math.floor((index - 1) / 2);

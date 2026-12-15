@@ -45,7 +45,7 @@ type StepObservation =
 interface StepMetricsComparison {
   baseline: LaquWorkflowStepMetrics | null;
   candidate: LaquWorkflowStepMetrics | null;
-  delta: { attempts: number; executionMs: number; retryWaitMs: number } | null;
+  delta: LaquWorkflowStepMetrics | null;
 }
 
 export interface RecordingStepComparison {
@@ -253,6 +253,12 @@ function compareStepMetrics(
             attempts: candidate.attempts - baseline.attempts,
             executionMs: candidate.executionMs - baseline.executionMs,
             retryWaitMs: candidate.retryWaitMs - baseline.retryWaitMs,
+            ...(baseline.queueWaitMs === undefined || candidate.queueWaitMs === undefined
+              ? {}
+              : { queueWaitMs: candidate.queueWaitMs - baseline.queueWaitMs }),
+            ...(baseline.dependencyWaitMs === undefined || candidate.dependencyWaitMs === undefined
+              ? {}
+              : { dependencyWaitMs: candidate.dependencyWaitMs - baseline.dependencyWaitMs }),
           },
   };
 }

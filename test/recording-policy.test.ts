@@ -624,3 +624,32 @@ test("diagnostics identify the first step loss per input", async (t) => {
     strictEqual(inputs.candidate.option, option);
   }
 });
+
+test("wait policies require recorded data and respect equality", async () => {
+  const rules = policy({
+    workflowKey: "build",
+    maxQueueWaitIncreaseMs: 3,
+    maxRetryWaitIncreaseMs: 1,
+  });
+  const run = (q?: number) =>
+    input(
+      recording([
+        step("a", "succeeded", {
+          ...metrics(1),
+          retryWaitMs: q ?? 0,
+          ...(q === undefined ? {} : { queueWaitMs: q }),
+        }),
+      ]),
+    );
+  const compare = async (q?: number) =>
+    explainRecordingPolicy(await compareRecordings(run(0), run(q), { stepMetrics: true }), rules);
+  strictEqual((await compare()).decision.status, "indeterminate");
+  deepStrictEqual(
+    (await compare(3)).decision.violations.map((v) => v.check),
+    ["retry-wait"],
+  );
+  deepStrictEqual(
+    (await compare(4)).decision.violations.map((v) => v.check),
+    ["queue-wait", "retry-wait"],
+  );
+});

@@ -15,6 +15,8 @@ export interface RecordingPolicyRule {
   readonly stepId?: string;
   readonly failOnNewFailure?: boolean;
   readonly maxAdditionalAttempts?: number;
+  readonly maxQueueWaitIncreaseMs?: number;
+  readonly maxRetryWaitIncreaseMs?: number;
   readonly executionTime?: {
     readonly maxIncreaseMs: number;
     readonly maxIncreasePercent: number;
@@ -53,7 +55,7 @@ export type RecordingPolicyViolation = LaquWorkflowStepIdentity & { readonly rul
         readonly candidate: "failed";
       }
     | {
-        readonly check: "additional-attempts" | "execution-time";
+        readonly check: "additional-attempts" | "execution-time" | "queue-wait" | "retry-wait";
         readonly baseline: number;
         readonly candidate: number;
       }
@@ -86,6 +88,11 @@ export type RecordingPolicyCheck = RuleStep &
             readonly check: "additional-attempts";
             readonly increase: number | null;
             readonly maxAdditionalAttempts: number;
+          }
+        | {
+            readonly check: "queue-wait" | "retry-wait";
+            readonly increaseMs: number | null;
+            readonly maxIncreaseMs: number;
           }
         | {
             readonly check: "execution-time";
@@ -390,15 +397,36 @@ function checkMatchedStep(
   }
 
   const { maxAdditionalAttempts, executionTime } = rule;
-  if (maxAdditionalAttempts === undefined && executionTime === undefined) return;
+  const waitRules = [
+    ["queue-wait", "queueWaitMs", rule.maxQueueWaitIncreaseMs],
+    ["retry-wait", "retryWaitMs", rule.maxRetryWaitIncreaseMs],
+  ] as const;
   const baseline = step.metrics?.baseline ?? null;
   const candidate = step.metrics?.candidate ?? null;
   const measured = baseline !== null && candidate !== null;
-  if (
-    candidate === null ||
-    (baseline === null && (maxAdditionalAttempts !== undefined || timing === undefined))
-  )
-    issues.push({ ...scope, reason: "missing-metrics" });
+  let missing =
+    (maxAdditionalAttempts !== undefined && !measured) ||
+    (executionTime !== undefined && (candidate === null || (!timing && baseline === null)));
+  for (const [check, field, limit] of waitRules) {
+    if (limit === undefined) continue;
+    const left = baseline?.[field] ?? null,
+      right = candidate?.[field] ?? null;
+    const increaseMs = left === null || right === null ? null : right - left;
+    missing ||= increaseMs === null;
+    const regression = increaseMs !== null && increaseMs > limit;
+    if (regression && left !== null && right !== null)
+      violations.push({ ...scope, check, baseline: left, candidate: right });
+    checks?.push({
+      ...scope,
+      check,
+      status: increaseMs === null ? "blocked" : regression ? "regression" : "pass",
+      baseline: left,
+      candidate: right,
+      increaseMs,
+      maxIncreaseMs: limit,
+    });
+  }
+  if (missing) issues.push({ ...scope, reason: "missing-metrics" });
 
   if (maxAdditionalAttempts !== undefined) {
     const increase = measured ? candidate.attempts - baseline.attempts : null;
@@ -485,6 +513,8 @@ export function compileRecordingPolicy(value: unknown): CompiledPolicy {
       "stepId",
       "failOnNewFailure",
       "maxAdditionalAttempts",
+      "maxQueueWaitIncreaseMs",
+      "maxRetryWaitIncreaseMs",
       "executionTime",
     ]);
     const workflowKey = policyIdentity(item["workflowKey"], `${path}.workflowKey`);
@@ -498,6 +528,10 @@ export function compileRecordingPolicy(value: unknown): CompiledPolicy {
       attempts === undefined
         ? undefined
         : policyThreshold(attempts, `${path}.maxAdditionalAttempts`, true);
+    const waits: { maxQueueWaitIncreaseMs?: number; maxRetryWaitIncreaseMs?: number } = {};
+    for (const name of ["maxQueueWaitIncreaseMs", "maxRetryWaitIncreaseMs"] as const)
+      if (item[name] !== undefined) waits[name] = policyThreshold(item[name], path + "." + name);
+    const hasWait = Object.keys(waits).length > 0;
     let executionTime: RecordingPolicyRule["executionTime"];
     if (item["executionTime"] !== undefined) {
       const timePath = `${path}.executionTime`;
@@ -514,6 +548,7 @@ export function compileRecordingPolicy(value: unknown): CompiledPolicy {
       };
     }
     if (
+      !hasWait &&
       failOnNewFailure !== true &&
       maxAdditionalAttempts === undefined &&
       executionTime === undefined
@@ -522,6 +557,7 @@ export function compileRecordingPolicy(value: unknown): CompiledPolicy {
 
     const rule: CompiledRule = {
       number: index + 1,
+      ...waits,
       workflowKey,
       ...(stepId === undefined ? {} : { stepId }),
       ...(failOnNewFailure === undefined ? {} : { failOnNewFailure }),
@@ -541,7 +577,8 @@ export function compileRecordingPolicy(value: unknown): CompiledPolicy {
       workflow.steps.set(stepId, rule);
     }
     rules.push(rule);
-    requiresMetrics ||= maxAdditionalAttempts !== undefined || executionTime !== undefined;
+    requiresMetrics ||=
+      hasWait || maxAdditionalAttempts !== undefined || executionTime !== undefined;
   }
   return { rules, workflows, requiresMetrics };
 }

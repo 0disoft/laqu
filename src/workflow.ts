@@ -63,6 +63,8 @@ export function prepareWorkflow<Context>(
     throw new TypeError("workflow cancelRunningOnError must be a boolean");
   if (options.cancelRunningOnError === true && options.exitOnError === false)
     throw new TypeError("workflow cancelRunningOnError requires exitOnError");
+  if (options.recordWaitMetrics !== undefined && typeof options.recordWaitMetrics !== "boolean")
+    throw new TypeError("workflow recordWaitMetrics must be a boolean");
   validateTaskOptions(options.signal === undefined ? {} : { signal: options.signal });
   const steps = Array.from(tasks, (definition): PreparedStep<Context> => {
     if (
@@ -107,6 +109,10 @@ export async function runWorkflow<Context>(
   const concurrency = options.concurrency ?? 1;
   const ready = dependencies === undefined ? undefined : new WorkflowReadySteps(dependencies);
   const results: WorkflowTaskResult[] = [];
+  const started = options.recordWaitMetrics ? metricsClock?.() : undefined;
+  const readyAt = started === undefined ? undefined : new Map<number, number>();
+  const onReady =
+    readyAt && metricsClock ? (i: number) => readyAt.set(i, metricsClock()) : undefined;
   let next = 0;
   let failure: { error: unknown } | undefined;
   const markFailure = (index: number, error: unknown): void => {
@@ -127,6 +133,11 @@ export async function runWorkflow<Context>(
         ? undefined
         : { workflowKey: options.recordingKey, stepId: definition.id };
     const metrics = metricsClock === undefined ? undefined : new StepMetrics(metricsClock);
+    const eligible = readyAt?.get(index) ?? started;
+    const waits =
+      started !== undefined && eligible !== undefined && metricsClock
+        ? { dependencyWaitMs: eligible - started, queueWaitMs: metricsClock() - eligible }
+        : {};
     const state = { attempts: 0 };
     try {
       let signal = workflowSignal;
@@ -173,7 +184,7 @@ export async function runWorkflow<Context>(
           }
         },
         workflowStep,
-        metrics === undefined ? undefined : () => metrics.finish(state.attempts),
+        metrics === undefined ? undefined : () => ({ ...metrics.finish(state.attempts), ...waits }),
       );
     } catch (error) {
       markFailure(index, error);
@@ -198,7 +209,7 @@ export async function runWorkflow<Context>(
         void execute(index)
           .then((result) => {
             results[index] = result;
-            ready?.release(index);
+            ready?.release(index, onReady);
             active--;
             dispatch();
           })

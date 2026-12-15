@@ -277,6 +277,17 @@ function workflowStepMetrics(
     attempts: integer(source["attempts"], "workflowStepMetrics.attempts"),
     executionMs: number(source["executionMs"], "workflowStepMetrics.executionMs"),
     retryWaitMs: number(source["retryWaitMs"], "workflowStepMetrics.retryWaitMs"),
+    ...(source["queueWaitMs"] === undefined
+      ? {}
+      : { queueWaitMs: number(source["queueWaitMs"], "workflowStepMetrics.queueWaitMs") }),
+    ...(source["dependencyWaitMs"] === undefined
+      ? {}
+      : {
+          dependencyWaitMs: number(
+            source["dependencyWaitMs"],
+            "workflowStepMetrics.dependencyWaitMs",
+          ),
+        }),
   };
 }
 

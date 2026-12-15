@@ -328,7 +328,9 @@ class LaquRuntime implements ProgressRuntime {
               workflowStep,
               readStepMetrics,
             ),
-          settings.recordStepMetrics === true ? this.workflowMetricsClock : undefined,
+          settings.recordWaitMetrics === true || settings.recordStepMetrics === true
+            ? this.workflowMetricsClock
+            : undefined,
         ),
     );
   }

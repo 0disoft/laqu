@@ -1088,3 +1088,28 @@ test("retry predicates and delays use the failed attempt and preserve the final 
   );
   await runtime.close();
 });
+
+test("wait metrics separate dependency and ready queue time", async () => {
+  const { runtime, clock, events, close } = createTestProgress();
+  await runtime.workflow(
+    [
+      { id: "a", title: "a", task: () => clock.advance(5) },
+      { id: "b", title: "b", task: () => clock.advance(3) },
+      { id: "c", title: "c", dependsOn: ["a"], task: () => clock.advance(1) },
+    ],
+    { recordWaitMetrics: true, recordingKey: "build" },
+  );
+  await close();
+  deepStrictEqual(
+    events().flatMap((e) =>
+      e.type === "task" && e.task.workflowStepMetrics
+        ? [[e.task.workflowStepMetrics.dependencyWaitMs, e.task.workflowStepMetrics.queueWaitMs]]
+        : [],
+    ),
+    [
+      [0, 0],
+      [0, 5],
+      [5, 3],
+    ],
+  );
+});
