@@ -253,15 +253,23 @@ class LiveTaskRows {
   }
 
   remove(ids: readonly string[], seenFailures: Map<string, string>): void {
+    // Evictions follow retained insertion order. Coalesce adjacent rows in each priority group.
+    const ranges = new Map<LiveRow[], { start: number; count: number }>();
     for (const id of ids) {
       const row = this.#rows.get(id);
       if (row === undefined) throw new Error(`Live task removal is missing its row: ${id}`);
       this.#rows.delete(id);
       const group = this.#groups[taskPriority(row.task)];
-      group.splice(rowIndex(group, row.order), 1);
+      const range = ranges.get(group);
+      if (range && group[range.start + range.count] === row) range.count++;
+      else {
+        if (range) group.splice(range.start, range.count);
+        ranges.set(group, { start: rowIndex(group, row.order), count: 1 });
+      }
       if (row.task.status === "pending") this.#pending--;
       seenFailures.delete(id);
     }
+    for (const [group, { start, count }] of ranges) group.splice(start, count);
   }
 
   update(

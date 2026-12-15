@@ -243,7 +243,7 @@ test("live replay deltas preserve screen and scrollback through resize, relinkin
       replay.apply(event);
     }
   }
-  function compare(mode: "full" | "changed", changed?: string[]) {
+  function compare(mode: "full" | "changed" | "structure", changed?: string[]) {
     const snapshot = replay.snapshot("live");
     strictEqual(snapshot.liveTasks, mode);
     if (changed !== undefined)
@@ -288,7 +288,8 @@ test("live replay deltas preserve screen and scrollback through resize, relinkin
   apply(task("child", "succeeded", child));
   compare("changed", ["child"]);
   apply(task("extra"));
-  const evicted = compare("full").snapshot;
+  const evicted = compare("structure", ["extra"]).snapshot;
+  deepStrictEqual(evicted.removedTaskIds, ["old"]);
   strictEqual(evicted.summary.total, 5);
   strictEqual(evicted.summary.succeeded, 1);
   apply(task("old", "succeeded", { title: "old task returns" }));
@@ -833,3 +834,25 @@ test(
     }
   },
 );
+
+test("mixed trees batch independent root evictions across priority groups", () => {
+  const live = new ViewState({ maxTasks: 100, live: true }),
+    full = new ViewState({ maxTasks: 100 });
+  const theme = compileTheme({ useColor: false });
+  const a = new AnsiLiveRenderer(theme, 90, 10),
+    b = new AnsiLiveRenderer(theme, 90, 10);
+  function apply(event: LaquEvent) {
+    live.apply(event);
+    full.apply(event);
+  }
+  apply(task("root"));
+  apply(task("child", "running", { parentId: "root", depth: 1 }));
+  for (let i = 0; i < 98; i++) apply(task(String(i), i % 3 ? "succeeded" : "failed"));
+  deepStrictEqual(a.render(live.snapshot("live")), b.render(full.snapshot()));
+  for (let i = 98; i < 130; i++) apply(task(String(i), "succeeded"));
+  const delta = live.snapshot("live");
+  strictEqual(delta.liveTasks, "structure");
+  strictEqual(delta.tasks.length, 32);
+  strictEqual(delta.removedTaskIds?.length, 32);
+  deepStrictEqual(a.render(delta), b.render(full.snapshot()));
+});

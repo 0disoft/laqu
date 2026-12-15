@@ -3,6 +3,10 @@
 - Status: Active
 - Owner: Maintainers
 
+## Upgrading to 2.22.0
+
+Live replay batches adjacent evictions and updates independent roots incrementally alongside nested tasks.
+
 ## Upgrading to 2.21.0
 
 Import `createRecordingTimingBaseline` and `validateRecordingTimingBaseline` from `@0disoft/laqu/events`. Pass `{ timingBaseline, profile }` as the third argument to either policy evaluator.

@@ -117,10 +117,6 @@ export class RecordingState {
     return this.#taskTreeRevision;
   }
 
-  get hasTaskLinks(): boolean {
-    return this.#children.size !== 0;
-  }
-
   tasks(): IterableIterator<RecordedTask> {
     return this.#tasks.values();
   }

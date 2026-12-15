@@ -43,7 +43,6 @@ export class ViewState {
     if (
       parentId !== undefined ||
       hasChildren ||
-      this.#recording.hasTaskLinks ||
       structure.changes >= maxLiveStructureChanges ||
       (kind === "add" && structure.removed.has(id))
     ) {
