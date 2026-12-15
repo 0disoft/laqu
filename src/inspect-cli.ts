@@ -25,11 +25,12 @@ import {
   defaultStepIdentityLimits,
   type RecordingStepRetentionOptions,
   type WorkflowStepScope,
+  type WorkflowSteps,
 } from "./workflow-comparison.js";
 
 const reportFlags = `[--json] ${recordingLimitUsage}`;
 export const inspectUsage = `laqu inspect [file|-] ${reportFlags} [--require-summary]`;
-export const compareUsage = `laqu compare <baseline|-> <candidate|-> ${reportFlags} [--by-step] [--step-metrics] [--fail-on-new-failure | --policy FILE [--decision-json | --explain-json] [--timing-baseline FILE --profile NAME]] [--retain-steps] [--max-step-tasks N] [--max-step-bytes N] [--scoped-evidence [--max-step-identities N] [--max-step-identity-bytes N]]`;
+export const compareUsage = `laqu compare <baseline|-> <candidate|-> ${reportFlags} [--by-step] [--step-metrics] [--fail-on-new-failure | --policy FILE [--decision-json | --explain-json | --diagnostics-json] [--timing-baseline FILE --profile NAME]] [--retain-steps] [--max-step-tasks N] [--max-step-bytes N] [--scoped-evidence [--max-step-identities N] [--max-step-identity-bytes N]]`;
 
 export function runInspectCommand(args: readonly string[], io: CliIO): Promise<number> {
   return runReportCommand("inspect", args, io);
@@ -57,6 +58,7 @@ function runReportCommand(
     let policyOutput: "--decision-json" | "--explain-json" | undefined;
     let timingPath: string | undefined;
     let profile: string | undefined;
+    let diagnostics = false;
     let scopedEvidence = false;
     let maxIdentities: number | undefined;
     let maxIdentityBytes: number | undefined;
@@ -141,6 +143,10 @@ function runReportCommand(
             profile = profileOption(profile, args[++index]);
             continue;
           }
+          case "--diagnostics-json":
+            if (!compare) throw new Error("unknown option " + arg);
+            diagnostics = true;
+            continue;
           case "--decision-json":
           case "--explain-json":
             if (!compare) throw new Error(`unknown option ${arg}`);
@@ -156,12 +162,17 @@ function runReportCommand(
       paths.push(arg);
     }
 
+    if (diagnostics && policyOutput) throw new Error("choose only one comparison output");
+    const inputs: Partial<Record<"baseline" | "candidate", WorkflowSteps["diagnostics"]>> = {};
     if (compare && paths.length !== 2) throw new Error(compareInputs);
     if (policyOutput !== undefined && policyPath === undefined)
       throw new Error(`${policyOutput} requires --policy`);
     if (policyPath !== undefined && failOnNewFailure)
       throw new Error("--policy cannot be combined with --fail-on-new-failure");
-    if (scopedEvidence && (policyPath === undefined || policyOutput === undefined))
+    if (
+      scopedEvidence &&
+      (policyPath === undefined || (!diagnostics && policyOutput === undefined))
+    )
       throw new Error("--scoped-evidence requires --policy with --decision-json or --explain-json");
     if (!scopedEvidence && (maxIdentities !== undefined || maxIdentityBytes !== undefined))
       throw new Error("step identity limits require --scoped-evidence");
@@ -192,11 +203,12 @@ function runReportCommand(
           io,
           {
             ...options,
-            byStep: byStep || failOnNewFailure || policy !== undefined,
+            byStep: diagnostics || byStep || failOnNewFailure || policy !== undefined,
             stepMetrics: stepMetrics || policy?.requiresMetrics === true,
             retainSteps: stepRetention ?? scopedEvidence,
           },
           stepScope,
+          diagnostics ? inputs : undefined,
         )
       : (await inspectInput(paths[0], io, options)).report;
     io.signal?.throwIfAborted();
@@ -216,7 +228,18 @@ function runReportCommand(
       (policyOutput === "--decision-json" && policyDecision !== undefined
         ? policyDecision
         : report);
-    await writeJsonReport(io.stdout, output);
+    await writeJsonReport(
+      io.stdout,
+      diagnostics
+        ? {
+            schema: "laqu.compare-diagnostics",
+            version: 1,
+            inputs,
+            report,
+            ...(policyDecision ? { decision: policyDecision } : {}),
+          }
+        : output,
+    );
     if (policyDecision !== undefined) {
       io.signal?.throwIfAborted();
       if (policyDecision.status === "regression") return 1;
@@ -247,18 +270,19 @@ async function comparePaths(
   io: CliIO,
   options: RecordingComparisonOptions,
   stepScope?: WorkflowStepScope,
+  inputs?: Partial<Record<"baseline" | "candidate", WorkflowSteps["diagnostics"]>>,
 ) {
   if (baselinePath === "-" && candidatePath === "-")
     throw new Error("compare accepts stdin for only one input");
-  return compareRecordingInputs(
-    (side, byStep, stepRetention) =>
-      inspectInput(
-        side === "baseline" ? baselinePath : candidatePath,
-        io,
-        options,
-        { byStep, stepRetention, stepScope },
-        side,
-      ),
-    options,
-  );
+  return compareRecordingInputs(async (side, byStep, stepRetention) => {
+    const result = await inspectInput(
+      side === "baseline" ? baselinePath : candidatePath,
+      io,
+      options,
+      { byStep, stepRetention, stepScope },
+      side,
+    );
+    if (inputs && result.steps) inputs[side] = result.steps.diagnostics;
+    return result;
+  }, options);
 }

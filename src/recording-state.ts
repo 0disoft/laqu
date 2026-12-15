@@ -93,6 +93,14 @@ export class RecordingState {
     return this.#summary !== undefined;
   }
 
+  get retention() {
+    return {
+      tasks: this.#tasks.size,
+      bytes: this.#bytes,
+      maxTasks: this.#maxTasks,
+      maxBytes: this.#maxBytes,
+    };
+  }
   get tasksTruncated(): boolean {
     return this.#pruned;
   }

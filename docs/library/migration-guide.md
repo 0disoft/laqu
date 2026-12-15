@@ -3,6 +3,10 @@
 - Status: Active
 - Owner: Maintainers
 
+## Upgrading to 2.20.0
+
+Use `compare --diagnostics-json` for the first evidence loss, relevant limit option and usage per input.
+
 ## Upgrading to 2.19.0
 
 Use `laqu baseline validate FILE [--profile NAME]` to inspect sample counts and profile compatibility. Add `--require-ready` to exit 2 for empty, mismatched or undersampled baselines.

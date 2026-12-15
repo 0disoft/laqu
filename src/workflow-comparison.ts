@@ -11,7 +11,28 @@ interface ObservedStep {
   ambiguous: boolean;
 }
 
+const remedies = {
+  "step-task-limit": "--max-step-tasks",
+  "step-byte-limit": "--max-step-bytes",
+  "identity-count-limit": "--max-step-identities",
+  "identity-byte-limit": "--max-step-identity-bytes",
+  "identity-reused": null,
+  "keyed-task-evicted": "--retain-steps",
+};
+type Loss = keyof typeof remedies;
 export interface WorkflowSteps {
+  readonly diagnostics: {
+    reason: Loss | null;
+    option: string | null;
+    tasks: number;
+    bytes: number;
+    maxTasks: number;
+    maxBytes: number;
+    identities?: number;
+    identityBytes?: number;
+    maxIdentities?: number;
+    maxIdentityBytes?: number;
+  };
   readonly final: boolean;
   readonly truncated: boolean;
   readonly entries: ReadonlyMap<string, ObservedStep>;
@@ -68,7 +89,7 @@ export class WorkflowStepEvidence {
   #taskCount = 0;
   #bytes = 0;
   #identityBytes = 0;
-  #truncated = false;
+  #loss: Loss | null = null;
 
   constructor(
     private readonly limits: Required<RecordingStepRetentionOptions>,
@@ -76,7 +97,7 @@ export class WorkflowStepEvidence {
   ) {}
 
   observe(task: LaquTaskEvent["task"], wasRetained: boolean): void {
-    if (this.#truncated) return;
+    if (this.#loss) return;
     const scope = this.scope;
     const identity =
       task.workflowStep !== undefined && (scope === undefined || scope.includes(task.workflowStep))
@@ -86,7 +107,7 @@ export class WorkflowStepEvidence {
     if (previous !== undefined || this.#tasks.has(task.id)) {
       // After eviction, a keyed ID can no longer be verified as the same task occurrence.
       if (!wasRetained && (previous !== undefined || identity !== undefined)) {
-        this.#truncated = true;
+        this.#loss = "identity-reused";
       } else if (previous !== undefined && !previous.ambiguous) {
         previous.status = task.status;
         previous.metrics = task.workflowStepMetrics;
@@ -100,7 +121,8 @@ export class WorkflowStepEvidence {
       (this.#tasks.size >= scope.maxIdentities ||
         idBytes > scope.maxIdentityBytes - this.#identityBytes)
     ) {
-      this.#truncated = true;
+      this.#loss =
+        this.#tasks.size >= scope.maxIdentities ? "identity-count-limit" : "identity-byte-limit";
       return;
     }
     const key = identity === undefined ? undefined : stepKey(identity);
@@ -109,7 +131,8 @@ export class WorkflowStepEvidence {
       const bytes =
         idBytes + (key !== undefined && entry === undefined ? Buffer.byteLength(key) : 0);
       if (this.#taskCount >= this.limits.maxTasks || bytes > this.limits.maxBytes - this.#bytes) {
-        this.#truncated = true;
+        this.#loss =
+          this.#taskCount >= this.limits.maxTasks ? "step-task-limit" : "step-byte-limit";
         return;
       }
       this.#taskCount++;
@@ -127,7 +150,26 @@ export class WorkflowStepEvidence {
   }
 
   result(final: boolean): WorkflowSteps {
-    return { final, truncated: this.#truncated, entries: this.#steps };
+    return {
+      final,
+      truncated: this.#loss !== null,
+      diagnostics: {
+        reason: this.#loss,
+        option: this.#loss ? remedies[this.#loss] : null,
+        tasks: this.#taskCount,
+        bytes: this.#bytes,
+        ...this.limits,
+        ...(this.scope
+          ? {
+              identities: this.#tasks.size,
+              identityBytes: this.#identityBytes,
+              maxIdentities: this.scope.maxIdentities,
+              maxIdentityBytes: this.scope.maxIdentityBytes,
+            }
+          : {}),
+      },
+      entries: this.#steps,
+    };
   }
 }
 
@@ -144,6 +186,11 @@ export function collectWorkflowSteps(recording: RecordingState): WorkflowSteps {
   return {
     final: recording.hasFinalSummary,
     truncated: recording.workflowStepsTruncated,
+    diagnostics: {
+      ...recording.retention,
+      reason: recording.workflowStepsTruncated ? "keyed-task-evicted" : null,
+      option: recording.workflowStepsTruncated ? "--retain-steps" : null,
+    },
     entries,
   };
 }

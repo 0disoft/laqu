@@ -601,3 +601,26 @@ test("policy validate accepts an exact-limit UTF-8 policy with no recording inpu
   strictEqual(aborted.stdout.text(), "");
   strictEqual(aborted.stderr.text(), "");
 });
+
+test("diagnostics identify the first step loss per input", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "laqu-diagnostics-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const file = join(directory, "base");
+  await writeFile(file, recording([step("a")]));
+  for (const [flags, reason, option] of [
+    [["--max-tasks", "1"], "keyed-task-evicted", "--retain-steps"],
+    [["--max-step-tasks", "1"], "step-task-limit", "--max-step-tasks"],
+    [["--max-step-bytes", "25"], "step-byte-limit", "--max-step-bytes"],
+    [["--max-tasks", "1", "--retain-steps"], "identity-reused", null],
+  ] as const) {
+    const target = io(recording([step("a"), step("b"), step("a")]));
+    strictEqual(
+      await runCompareCommand(["compare", file, "-", "--diagnostics-json", ...flags], target),
+      0,
+    );
+    const { inputs } = JSON.parse(target.stdout.text());
+    strictEqual(inputs.baseline.reason, null);
+    strictEqual(inputs.candidate.reason, reason);
+    strictEqual(inputs.candidate.option, option);
+  }
+});
