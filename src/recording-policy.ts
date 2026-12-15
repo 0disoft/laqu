@@ -1,6 +1,8 @@
 import type { LaquWorkflowStepIdentity } from "./events.js";
 import type { RecordingComparisonReport } from "./recording-inspection.js";
 import {
+  compileTimingBaseline,
+  timingProfile,
   minTimingSamples,
   type TimingBaselineEvaluation,
   type TimingStepStats,
@@ -117,13 +119,16 @@ type TimingIssue = RuleStep & {
     | "insufficient-timing-samples";
 };
 
-type PolicyDecisionWithTiming = Omit<RecordingPolicyDecision, "issues"> & {
+export type PolicyDecisionWithTiming = Omit<RecordingPolicyDecision, "issues"> & {
   readonly issues: readonly (RecordingPolicyIssue | TimingIssue)[];
 };
 
 type CheckWithTiming = RecordingPolicyCheck & { readonly timingBaseline?: TimingStepStats | null };
 
-type PolicyExplanationWithTiming = Omit<RecordingPolicyExplanation, "checks" | "decision"> & {
+export type PolicyExplanationWithTiming = Omit<
+  RecordingPolicyExplanation,
+  "checks" | "decision"
+> & {
   readonly decision: PolicyDecisionWithTiming;
   readonly checks: readonly CheckWithTiming[];
   readonly timingBaseline?: Omit<TimingBaselineEvaluation, "byStep">;
@@ -170,20 +175,62 @@ export function policyTimesStep(
   return ruleForStep(policy.workflows.get(workflowKey), stepId)?.executionTime !== undefined;
 }
 
+export interface RecordingTimingOptions {
+  readonly timingBaseline: unknown;
+  readonly profile: string;
+}
 /** Apply a policy to a comparison report without modifying it or reading recordings again. */
 export function evaluateRecordingPolicy(
   report: RecordingComparisonReport,
   policy: RecordingComparisonPolicy,
-): RecordingPolicyDecision {
-  return evaluateCompiledRecordingPolicy(report, compileRecordingPolicy(policy));
+): RecordingPolicyDecision;
+export function evaluateRecordingPolicy(
+  report: RecordingComparisonReport,
+  policy: RecordingComparisonPolicy,
+  options: RecordingTimingOptions,
+): PolicyDecisionWithTiming;
+export function evaluateRecordingPolicy(
+  report: RecordingComparisonReport,
+  policy: RecordingComparisonPolicy,
+  options?: RecordingTimingOptions,
+): PolicyDecisionWithTiming {
+  const compiled = compileRecordingPolicy(policy);
+  if (options && !compiled.rules.some((rule) => rule.executionTime))
+    throw new Error("timing baseline requires at least one execution-time rule");
+  return evaluateCompiledRecordingPolicy(
+    report,
+    compiled,
+    options === undefined
+      ? undefined
+      : compileTimingBaseline(options.timingBaseline, timingProfile(options.profile)),
+  );
 }
 
 /** Explain policy checks and input evidence using the same verdict as evaluateRecordingPolicy. */
 export function explainRecordingPolicy(
   report: RecordingComparisonReport,
   policy: RecordingComparisonPolicy,
-): RecordingPolicyExplanation {
-  return explainCompiledRecordingPolicy(report, compileRecordingPolicy(policy));
+): RecordingPolicyExplanation;
+export function explainRecordingPolicy(
+  report: RecordingComparisonReport,
+  policy: RecordingComparisonPolicy,
+  options: RecordingTimingOptions,
+): PolicyExplanationWithTiming;
+export function explainRecordingPolicy(
+  report: RecordingComparisonReport,
+  policy: RecordingComparisonPolicy,
+  options?: RecordingTimingOptions,
+): PolicyExplanationWithTiming {
+  const compiled = compileRecordingPolicy(policy);
+  if (options && !compiled.rules.some((rule) => rule.executionTime))
+    throw new Error("timing baseline requires at least one execution-time rule");
+  return explainCompiledRecordingPolicy(
+    report,
+    compiled,
+    options === undefined
+      ? undefined
+      : compileTimingBaseline(options.timingBaseline, timingProfile(options.profile)),
+  );
 }
 
 export function explainCompiledRecordingPolicy(

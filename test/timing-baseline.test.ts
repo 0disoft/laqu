@@ -386,3 +386,25 @@ test("baseline validation distinguishes structural validity from readiness", asy
     strictEqual(JSON.parse(mismatch.stdout.text()).profileMatches, false);
   }
 });
+
+test("public timing API builds, validates and evaluates the same baseline", async () => {
+  const api = await import("../src/events-entry.js");
+  const policy = { version: 1, rules: [{ ...key, executionTime }] } as const;
+  const timingBaseline = await api.createRecordingTimingBaseline(
+    [1, 2, 3, 4, 5, 5].map((ms) => Readable.from([recording(step(ms, ms))])),
+    { profile, policy },
+  );
+  strictEqual(timingBaseline.duplicatesIgnored, 1);
+  strictEqual(api.validateRecordingTimingBaseline(timingBaseline, { profile }).ready, true);
+  const report = await api.compareRecordings(
+    Readable.from([recording(step(0, 100))]),
+    Readable.from([recording(step(1, 30))]),
+    { stepMetrics: true },
+  );
+  const decision = api.evaluateRecordingPolicy(report, policy, { timingBaseline, profile });
+  strictEqual(decision.status, "regression");
+  deepStrictEqual(
+    api.explainRecordingPolicy(report, policy, { timingBaseline, profile }).decision,
+    decision,
+  );
+});

@@ -3,6 +3,10 @@
 - Status: Active
 - Owner: Maintainers
 
+## Upgrading to 2.21.0
+
+Import `createRecordingTimingBaseline` and `validateRecordingTimingBaseline` from `@0disoft/laqu/events`. Pass `{ timingBaseline, profile }` as the third argument to either policy evaluator.
+
 ## Upgrading to 2.20.0
 
 Use `compare --diagnostics-json` for the first evidence loss, relevant limit option and usage per input.

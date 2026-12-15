@@ -40,3 +40,15 @@ export {
   type LaquWorkflowStepIdentity,
   type LaquWorkflowStepMetrics,
 } from "./events.js";
+
+export {
+  createRecordingTimingBaseline,
+  validateRecordingTimingBaseline,
+  type RecordingBaselineOptions,
+} from "./recording-baseline.js";
+export type { TimingBaseline, TimingStepStats } from "./timing-baseline.js";
+export type {
+  RecordingTimingOptions,
+  PolicyDecisionWithTiming,
+  PolicyExplanationWithTiming,
+} from "./recording-policy.js";

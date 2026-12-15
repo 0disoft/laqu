@@ -1,5 +1,5 @@
 import { profileOption, fileOption, isRecordingLimit, recordingLimit } from "./cli-options.js";
-import { createHash } from "node:crypto";
+import { timingSample } from "./recording-baseline.js";
 import {
   message,
   readCliJsonFile,
@@ -11,7 +11,7 @@ import {
 import { readPolicyFile } from "./policy-cli.js";
 import { inspectInput } from "./recording-input-cli.js";
 import type { RecordingInspectionOptions } from "./recording-inspection.js";
-import { policyTimesStep } from "./recording-policy.js";
+
 import {
   baselineReadiness,
   compileTimingBaseline,
@@ -19,7 +19,6 @@ import {
   maxTimingArtifactBytes,
   maxTimingRecordings,
 } from "./timing-baseline.js";
-import { defaultStepIdentityLimits, defaultStepRetention } from "./workflow-comparison.js";
 
 export const baselineUsage = `laqu baseline create --profile NAME [--policy FILE] ${recordingLimitUsage} <recording|->...`;
 export const validateUsage = "laqu baseline validate FILE [--profile NAME] [--require-ready]";
@@ -116,30 +115,10 @@ export function runBaselineCommand(args: readonly string[], io: CliIO): Promise<
 
     async function* readSamples() {
       for (const [index, path] of paths.entries()) {
-        const hash = createHash("sha256");
-        const label = `recording ${index + 1}`;
-        const { steps } = await inspectInput(
-          path,
-          io,
-          options,
-          {
-            stepRetention: defaultStepRetention,
-            stepScope:
-              policy === undefined
-                ? undefined
-                : {
-                    ...defaultStepIdentityLimits,
-                    includes: (step) => policyTimesStep(policy, step),
-                  },
-            onEvent: (event) => {
-              hash.update(JSON.stringify(event)).update("\n");
-            },
-          },
-          label,
+        const label = "recording " + (index + 1);
+        yield await timingSample(label, policy, (analysis) =>
+          inspectInput(path, io, options, analysis, label),
         );
-        if (steps?.final !== true) throw new Error(`${label}: missing final summary`);
-        if (steps.truncated) throw new Error(`${label}: truncated step evidence`);
-        yield { digest: hash.digest("hex"), steps };
       }
     }
   });
