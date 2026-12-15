@@ -43,6 +43,14 @@ export function timingProfile(value: unknown): string {
   return value;
 }
 
+export interface SampleQuality extends LaquWorkflowStepIdentity {
+  observed: number;
+  accepted: number;
+  failed: number;
+  ambiguous: number;
+  missingMetrics: number;
+  notExecuted: number;
+}
 export async function createTimingBaseline(
   profile: string,
   recordings: AsyncIterable<{
@@ -50,10 +58,12 @@ export async function createTimingBaseline(
     steps: WorkflowSteps;
     environment?: RecordingEnvironment | undefined;
   }>,
+  quality?: Map<string, SampleQuality>,
 ): Promise<TimingBaseline> {
   const seen = new Set<string>();
   const samples = new Map<string, { identity: LaquWorkflowStepIdentity; values: number[] }>();
   let duplicatesIgnored = 0;
+  let qualityBytes = 0;
   let keyBytes = 0;
   let conditions: RecordingEnvironment | undefined;
   for await (const { digest, steps, environment: current } of recordings) {
@@ -69,6 +79,30 @@ export async function createTimingBaseline(
     }
     seen.add(digest);
     for (const [key, { identity, status, ambiguous, metrics }] of steps.entries) {
+      if (quality) {
+        let counts = quality.get(key);
+        if (!counts) {
+          qualityBytes += Buffer.byteLength(key);
+          if (qualityBytes > maxTimingKeyBytes || quality.size >= defaultStepRetention.maxTasks)
+            throw new Error("timing diagnostic limit exceeded");
+          counts = {
+            ...identity,
+            observed: 0,
+            accepted: 0,
+            failed: 0,
+            ambiguous: 0,
+            missingMetrics: 0,
+            notExecuted: 0,
+          };
+          quality.set(key, counts);
+        }
+        counts.observed++;
+        if (ambiguous) counts.ambiguous++;
+        else if (status === "failed") counts.failed++;
+        else if (status !== "succeeded" || metrics?.attempts === 0) counts.notExecuted++;
+        else if (!metrics) counts.missingMetrics++;
+        else counts.accepted++;
+      }
       if (status !== "succeeded" || ambiguous || metrics === undefined || metrics.attempts === 0)
         continue;
       let sample = samples.get(key);

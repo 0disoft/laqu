@@ -165,7 +165,7 @@ export interface CompiledPolicy {
   readonly requiresMetrics: boolean;
 }
 
-function ruleForStep(
+export function ruleForStep(
   workflow: WorkflowRules | undefined,
   stepId: string,
 ): CompiledRule | undefined {
@@ -488,16 +488,11 @@ function checkMatchedStep(
       else referenceMs = stats.medianExecutionMs;
     }
     const candidateMs = candidate?.executionMs ?? null;
-    const increaseMs =
-      referenceMs !== null && candidateMs !== null ? candidateMs - referenceMs : null;
-    const relativeIncrease =
-      increaseMs !== null && referenceMs !== null && referenceMs !== 0
-        ? increaseMs / referenceMs
-        : null;
-    const regression =
-      increaseMs !== null &&
-      increaseMs > executionTime.maxIncreaseMs &&
-      (relativeIncrease === null || relativeIncrease > executionTime.maxIncreasePercent / 100);
+    const { increaseMs, relativeIncrease, regression } = executionIncrease(
+      referenceMs,
+      candidateMs,
+      executionTime,
+    );
     if (referenceMs !== null && candidateMs !== null && regression)
       violations.push({
         ...scope,
@@ -637,4 +632,22 @@ function policyThreshold(value: unknown, field: string, integer = false): number
       `${field} must be a non-negative ${integer ? "safe integer" : "finite number"}`,
     );
   return value;
+}
+
+export function executionIncrease(
+  referenceMs: number | null,
+  candidateMs: number | null,
+  executionTime: NonNullable<RecordingPolicyRule["executionTime"]>,
+) {
+  const increaseMs =
+    referenceMs !== null && candidateMs !== null ? candidateMs - referenceMs : null;
+  const relativeIncrease =
+    increaseMs !== null && referenceMs !== null && referenceMs !== 0
+      ? increaseMs / referenceMs
+      : null;
+  const regression =
+    increaseMs !== null &&
+    increaseMs > executionTime.maxIncreaseMs &&
+    (relativeIncrease === null || relativeIncrease > executionTime.maxIncreasePercent / 100);
+  return { increaseMs, relativeIncrease, regression };
 }

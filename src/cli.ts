@@ -29,6 +29,7 @@ try {
     case "policy":
       run = runPolicyCommand;
       break;
+    case "compare-timing":
     case "baseline":
       run = runBaselineCommand;
       break;

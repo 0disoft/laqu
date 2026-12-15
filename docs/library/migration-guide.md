@@ -3,6 +3,10 @@
 - Status: Active
 - Owner: Maintainers
 
+## Upgrading to 2.26.0
+
+Run `laqu compare-timing --baseline FILE --profile NAME --policy FILE run1.ndjson ...` to compare repeated timing samples. Each selected step needs five distinct successful samples and complete candidate coverage.
+
 ## Upgrading to 2.25.0
 
 Set `recordingEnvironment` on the runtime to record explicit workload and platform fields. Use `baseline validate --environment FILE --policy FILE` to check compatibility and required timing scopes.

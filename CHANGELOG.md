@@ -5,6 +5,8 @@ Notable user-facing changes to `@0disoft/laqu` are recorded here. The project fo
 
 ## [Unreleased]
 
+- Run `laqu compare-timing --baseline FILE --profile NAME --policy FILE run1.ndjson ...` to compare repeated timing samples. Each selected step needs five distinct successful samples and complete candidate coverage.
+
 - Set `recordingEnvironment` on the runtime to record explicit workload and platform fields. Use `baseline validate --environment FILE --policy FILE` to check compatibility and required timing scopes.
 
 - Set `recordWaitMetrics: true` to include dependency and queue times. Policy rules accept `maxQueueWaitIncreaseMs` and `maxRetryWaitIncreaseMs`. Missing measurements block those checks.

@@ -1,3 +1,5 @@
+import { compareRepeatedTiming } from "./repeated-timing.js";
+import type { SampleQuality } from "./timing-baseline.js";
 import { environment } from "./recording-environment.js";
 import { profileOption, fileOption, isRecordingLimit, recordingLimit } from "./cli-options.js";
 import { timingSample } from "./recording-baseline.js";
@@ -24,11 +26,15 @@ import {
 export const baselineUsage = `laqu baseline create --profile NAME [--policy FILE] ${recordingLimitUsage} <recording|->...`;
 export const validateUsage =
   "laqu baseline validate FILE [--profile NAME] [--require-ready] [--environment FILE] [--policy FILE]";
-const usage = `Usage: ${baselineUsage}\n       ${validateUsage}\n\nBuild a JSON timing baseline from up to ${maxTimingRecordings} complete NDJSON recordings. Use --policy to collect only steps with execution-time rules.`;
+export const repeatedUsage =
+  "laqu compare-timing --baseline FILE --profile NAME --policy FILE <recording|->...";
+const usage = `Usage: ${baselineUsage}\n       ${validateUsage}\n       ${repeatedUsage}\n\nBuild a JSON timing baseline from up to ${maxTimingRecordings} complete NDJSON recordings. Use --policy to collect only steps with execution-time rules.`;
 
 export function runBaselineCommand(args: readonly string[], io: CliIO): Promise<number> {
   return runRecordingCommand(io, "timing baseline creation failed", async () => {
-    const command = args[1];
+    const repeated = args[0] === "compare-timing";
+    const command = repeated ? "create" : args[1];
+    let baselinePath: string | undefined;
     if (command === undefined || command === "--help" || command === "-h") {
       await message(io.stdout, usage);
       return;
@@ -96,7 +102,7 @@ export function runBaselineCommand(args: readonly string[], io: CliIO): Promise<
     let literal = false;
     const paths: string[] = [];
     let options: RecordingInspectionOptions = io.signal === undefined ? {} : { signal: io.signal };
-    for (let index = 2; index < args.length; index++) {
+    for (let index = repeated ? 1 : 2; index < args.length; index++) {
       const arg = args[index]!;
       if (!literal) {
         if (isRecordingLimit(arg)) {
@@ -115,6 +121,10 @@ export function runBaselineCommand(args: readonly string[], io: CliIO): Promise<
             profile = profileOption(profile, args[++index]);
             continue;
           }
+          case "--baseline":
+            if (!repeated) throw new Error("unknown option " + arg);
+            baselinePath = fileOption(arg, baselinePath, args[++index]);
+            continue;
           case "--policy": {
             policyPath = fileOption(arg, policyPath, args[++index]);
             continue;
@@ -128,15 +138,30 @@ export function runBaselineCommand(args: readonly string[], io: CliIO): Promise<
         throw new Error(`baseline create accepts up to ${maxTimingRecordings} recordings`);
       paths.push(arg);
     }
+    if (repeated && (!baselinePath || !policyPath || !profile || !paths.length))
+      throw new Error("expected " + repeatedUsage);
     if (profile === undefined) throw new Error("baseline create requires --profile NAME");
     if (paths.length === 0) throw new Error("baseline create requires at least one recording");
     const policy =
       policyPath === undefined ? undefined : await readPolicyFile(policyPath, io.signal);
     if (policy !== undefined && !policy.rules.some((rule) => rule.executionTime !== undefined))
       throw new Error("baseline create --policy requires at least one execution-time rule");
-    const report = await createTimingBaseline(profile, readSamples());
+    const reference = baselinePath
+      ? await readTimingBaseline(baselinePath, profile, io.signal)
+      : undefined;
+    const quality = repeated ? new Map<string, SampleQuality>() : undefined;
+    const report = await createTimingBaseline(profile, readSamples(), quality);
     io.signal?.throwIfAborted();
+    if (reference && policy && quality) {
+      const result = compareRepeatedTiming(reference, report, policy, quality);
+      await writeJsonReport(io.stdout, result);
+      if (result.status === "indeterminate")
+        throw new Error("cannot evaluate repeated timing comparison");
+      if (result.status === "regression") return 1;
+      return;
+    }
     await writeJsonReport(io.stdout, report);
+    return undefined;
 
     async function* readSamples() {
       for (const [index, path] of paths.entries()) {

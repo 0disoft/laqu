@@ -429,3 +429,43 @@ test("recorded environment follows the baseline and guards comparisons", async (
   strictEqual(explained.decision.issues[0]?.reason, "timing-baseline-environment-mismatch");
   deepStrictEqual(explained.timingBaseline?.environmentDifferences, ["nodeMajor"]);
 });
+
+test("repeated candidates deduplicate and block on any excluded sample", async (t) => {
+  const dir = await workspace(t),
+    file = join(dir, "baseline"),
+    rules = join(dir, "policy");
+  await writeFile(rules, JSON.stringify({ version: 1, rules: [{ ...key, executionTime }] }));
+  const paths = [1, 2, 3, 4, 5].map((i) => join(dir, String(i)));
+  for (const [i, path] of paths.entries()) await writeFile(path, recording(step(i, 1)));
+  const base = io();
+  strictEqual(
+    await runBaselineCommand(["baseline", "create", "--profile", profile, ...paths], base),
+    0,
+  );
+  await writeFile(file, base.stdout.text());
+  const args = [
+    "compare-timing",
+    "--baseline",
+    file,
+    "--profile",
+    profile,
+    "--policy",
+    rules,
+    ...paths,
+    paths[0]!,
+  ];
+  for (const [ms, code] of [
+    [1, 0],
+    [100, 1],
+  ] as const) {
+    for (const [i, path] of paths.entries()) await writeFile(path, recording(step(i, ms)));
+    const target = io();
+    strictEqual(await runBaselineCommand(args, target), code, target.stderr.text());
+    strictEqual(JSON.parse(target.stdout.text()).duplicatesIgnored, 1);
+  }
+  const failed = io(recording(step(6, 1, "failed")));
+  strictEqual(await runBaselineCommand([...args, "-"], failed), 2);
+  const result = JSON.parse(failed.stdout.text());
+  strictEqual(result.status, "indeterminate");
+  strictEqual(result.checks[0].quality.failed, 1);
+});
