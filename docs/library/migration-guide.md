@@ -3,6 +3,10 @@
 - Status: Active
 - Owner: Maintainers
 
+## Upgrading to 2.23.0
+
+Workflow steps can use synchronous `shouldRetry` and `retryDelayMs` callbacks receiving `{ attempt, error, signal }` after each eligible failure. Fixed delays and the retry count still apply.
+
 ## Upgrading to 2.22.0
 
 Live replay batches adjacent evictions and updates independent roots incrementally alongside nested tasks.

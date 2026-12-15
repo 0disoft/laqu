@@ -26,7 +26,7 @@ type ScopeRunner = <T>(
 type PreparedStep<Context> = WorkflowTask<Context> & {
   options: NonNullable<WorkflowTask<Context>["options"]>;
   retry: number;
-  retryDelayMs: number;
+  retryDelayMs: NonNullable<WorkflowTask<Context>["retryDelayMs"]>;
 };
 
 interface WorkflowPlan<Context> {
@@ -78,8 +78,9 @@ export function prepareWorkflow<Context>(
         "workflow retry must be a non-negative safe integer below MAX_SAFE_INTEGER",
       );
     const retryDelayMs = definition.retryDelayMs === undefined ? 0 : definition.retryDelayMs;
-    if (!Number.isInteger(retryDelayMs) || retryDelayMs < 0 || retryDelayMs > 2_147_483_647)
-      throw new TypeError("workflow retryDelayMs must be an integer between 0 and 2147483647");
+    if (typeof retryDelayMs !== "function") validateDelay(retryDelayMs);
+    if (definition.shouldRetry !== undefined && typeof definition.shouldRetry !== "function")
+      throw new TypeError("workflow shouldRetry must be a function");
     if (
       definition.skip !== undefined &&
       !["boolean", "string", "function"].includes(typeof definition.skip)
@@ -126,7 +127,7 @@ export async function runWorkflow<Context>(
         ? undefined
         : { workflowKey: options.recordingKey, stepId: definition.id };
     const metrics = metricsClock === undefined ? undefined : new StepMetrics(metricsClock);
-    let attempts = 0;
+    const state = { attempts: 0 };
     try {
       let signal = workflowSignal;
       if (activeSteps !== undefined) {
@@ -154,39 +155,15 @@ export async function runWorkflow<Context>(
               handle.skip(message);
               return { status: "skipped", attempts: 0, message };
             }
-            const task = controlledHandle(handle);
-            for (;;) {
-              signal.throwIfAborted();
-              attempts++;
-              try {
-                let value: unknown;
-                metrics?.start("executionMs");
-                try {
-                  value = await definition.task({
-                    context: options.context as Context,
-                    task,
-                    signal,
-                    attempt: attempts,
-                  });
-                } finally {
-                  metrics?.stop();
-                }
-                signal.throwIfAborted();
-                return { status: "succeeded", attempts, value };
-              } catch (error) {
-                if (signal.aborted || attempts > definition.retry) throw error;
-                resetProgress(handle, definition.options);
-                handle.setMessage(`Retrying (attempt ${attempts + 1})`);
-                if (definition.retryDelayMs > 0) {
-                  metrics?.start("retryWaitMs");
-                  try {
-                    await delay(definition.retryDelayMs, undefined, { signal });
-                  } finally {
-                    metrics?.stop();
-                  }
-                }
-              }
-            }
+            return await runAttempts(
+              definition,
+              options.context as Context,
+              handle,
+              signal,
+              state,
+              metrics,
+              (error) => markFailure(index, error),
+            );
           } catch (error) {
             // Stop dispatch before scoped output cleanup yields to another step.
             markFailure(index, error);
@@ -196,11 +173,11 @@ export async function runWorkflow<Context>(
           }
         },
         workflowStep,
-        metrics === undefined ? undefined : () => metrics.finish(attempts),
+        metrics === undefined ? undefined : () => metrics.finish(state.attempts),
       );
     } catch (error) {
       markFailure(index, error);
-      return { status: "failed", attempts, error };
+      return { status: "failed", attempts: state.attempts, error };
     } finally {
       activeSteps?.delete(index);
     }
@@ -286,4 +263,70 @@ function resetProgress(handle: TaskHandle, options: TaskOptions): void {
     handle.setCompleted(options.completed ?? 0);
   if (options.ratio !== undefined) handle.setRatio(options.ratio);
   handle.setDetail(options.detail ?? "");
+}
+
+function validateDelay(ms: number) {
+  if (!Number.isInteger(ms) || ms < 0 || ms > 2147483647)
+    throw new TypeError("workflow retryDelayMs must be an integer between 0 and 2147483647");
+}
+async function runAttempts<Context>(
+  definition: PreparedStep<Context>,
+  context: Context,
+  handle: TaskHandle,
+  signal: AbortSignal,
+  state: { attempts: number },
+  metrics: StepMetrics | undefined,
+  fail: (error: unknown) => void,
+): Promise<WorkflowTaskResult> {
+  try {
+    const task = controlledHandle(handle);
+    for (;;) {
+      signal.throwIfAborted();
+      state.attempts++;
+      try {
+        let value: unknown;
+        metrics?.start("executionMs");
+        try {
+          value = await definition.task({
+            context: context,
+            task,
+            signal,
+            attempt: state.attempts,
+          });
+        } finally {
+          metrics?.stop();
+        }
+        signal.throwIfAborted();
+        return { status: "succeeded", attempts: state.attempts, value };
+      } catch (error) {
+        if (signal.aborted || state.attempts > definition.retry) throw error;
+        const failure = { attempt: state.attempts, error, signal };
+        if (definition.shouldRetry) {
+          const retry = definition.shouldRetry(failure);
+          if (typeof retry !== "boolean") throw new TypeError("shouldRetry must return a boolean");
+          if (!retry) throw error;
+          signal.throwIfAborted();
+        }
+        const wait =
+          typeof definition.retryDelayMs === "function"
+            ? definition.retryDelayMs(failure)
+            : definition.retryDelayMs;
+        validateDelay(wait);
+        signal.throwIfAborted();
+        resetProgress(handle, definition.options);
+        handle.setMessage(`Retrying (attempt ${state.attempts + 1})`);
+        if (wait > 0) {
+          metrics?.start("retryWaitMs");
+          try {
+            await delay(wait, undefined, { signal });
+          } finally {
+            metrics?.stop();
+          }
+        }
+      }
+    }
+  } catch (error) {
+    fail(error);
+    throw error;
+  }
 }

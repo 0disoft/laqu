@@ -5,6 +5,8 @@ Notable user-facing changes to `@0disoft/laqu` are recorded here. The project fo
 
 ## [Unreleased]
 
+- Workflow steps can use synchronous `shouldRetry` and `retryDelayMs` callbacks receiving `{ attempt, error, signal }` after each eligible failure. Fixed delays and the retry count still apply.
+
 - Live replay batches adjacent evictions and updates independent roots incrementally alongside nested tasks.
 
 - Import `createRecordingTimingBaseline` and `validateRecordingTimingBaseline` from `@0disoft/laqu/events`. Pass `{ timingBaseline, profile }` as the third argument to either policy evaluator.

@@ -1047,3 +1047,44 @@ test("workflow validates every definition before running application code", asyn
   deepStrictEqual(await runtime.workflow([]), []);
   await runtime.close();
 });
+
+test("retry predicates and delays use the failed attempt and preserve the final error", async () => {
+  const { runtime } = recorder();
+  const calls: number[] = [];
+  const failure = new Error("stop");
+  await rejects(
+    runtime.workflow([
+      {
+        title: "retry",
+        retry: 4,
+        shouldRetry: ({ attempt, error }) => {
+          strictEqual(error, failure);
+          return attempt < 2;
+        },
+        retryDelayMs: ({ attempt }) => {
+          calls.push(attempt);
+          return 0;
+        },
+        task: () => {
+          throw failure;
+        },
+      },
+    ]),
+    failure,
+  );
+  deepStrictEqual(calls, [1]);
+  await rejects(
+    runtime.workflow([
+      {
+        title: "invalid",
+        retry: 1,
+        retryDelayMs: () => -1,
+        task: () => {
+          throw failure;
+        },
+      },
+    ]),
+    /retryDelayMs/u,
+  );
+  await runtime.close();
+});

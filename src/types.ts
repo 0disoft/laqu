@@ -177,6 +177,11 @@ export interface WorkflowTaskContext<Context = undefined> {
   readonly attempt: number;
 }
 
+export interface WorkflowRetryContext {
+  readonly attempt: number;
+  readonly error: unknown;
+  readonly signal: AbortSignal;
+}
 export interface WorkflowTask<Context = undefined> {
   /** Unique dependency ID within the workflow. */
   readonly id?: string;
@@ -191,8 +196,9 @@ export interface WorkflowTask<Context = undefined> {
     | ((context: Context) => boolean | string | Promise<boolean | string>);
   /** Extra attempts after callback failure, default zero. */
   readonly retry?: number;
-  /** Fixed delay before each retry in milliseconds, default zero. */
-  readonly retryDelayMs?: number;
+  readonly shouldRetry?: (failure: WorkflowRetryContext) => boolean;
+  /** Fixed or calculated delay after a failed attempt. */
+  readonly retryDelayMs?: number | ((failure: WorkflowRetryContext) => number);
 }
 
 export type WorkflowOptions<Context = undefined> = {

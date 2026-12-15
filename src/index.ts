@@ -35,6 +35,7 @@ export {
 } from "./events.js";
 export type {
   WorkflowOptions,
+  WorkflowRetryContext,
   WorkflowTask,
   WorkflowTaskContext,
   WorkflowTaskHandle,
