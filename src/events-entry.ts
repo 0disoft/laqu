@@ -13,6 +13,7 @@ export {
   compareRecordings,
   evaluateRecordingComparison,
   evaluateRecordingPolicy,
+  type RecordingComparisonOptions,
   type RecordingInspectionOptions,
   type RecordingInspectionReport,
   type RecordingComparisonReport,

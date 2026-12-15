@@ -28,7 +28,10 @@ export class Verifier {
   private active = new Map<string, { task: TaskData; attempt: number; busy: boolean }>();
   readonly plans = new Map<number, Plan>();
   private declarations = new Set<string>();
-  private steps = new Set<string>();
+  private remaining = new Map<number, Set<string>>();
+  get activeTasks() {
+    return this.active.size;
+  }
   runId = "";
   producerId = "";
   sequence = 0;
@@ -92,6 +95,7 @@ export class Verifier {
           check(!this.declarations.has(id), "duplicate invocation");
           this.declarations.add(id);
           this.plans.set(e.sequence, e);
+          this.remaining.set(e.sequence, new Set(e.steps.map((s) => s.id)));
           break;
         }
         case "task.started": {
@@ -106,15 +110,13 @@ export class Verifier {
           if (step || e.planSequence !== undefined) {
             check(step && e.planSequence !== undefined && step.planSequence === e.planSequence);
             const plan = this.plans.get(e.planSequence);
-            const id = JSON.stringify([e.planSequence, step.stepId]);
+
             check(
               plan &&
                 plan.workflowKey === step.workflowKey &&
-                plan.steps.some((s) => s.id === step.stepId) &&
-                !this.steps.has(id),
+                this.remaining.get(e.planSequence)?.delete(step.stepId),
               "undeclared or repeated step",
             );
-            this.steps.add(id);
           }
           this.active.set(e.task.id, { task: e.task, attempt: 0, busy: false });
           this.counts.total++;

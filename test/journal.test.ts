@@ -102,3 +102,13 @@ test("recovery stops before a gap and never adds a footer", async () => {
   );
   assert.equal((await inspectIntegrity(source(lines[0] + "\n{"))).integrity, "inconsistent");
 });
+
+import { compareRecordings, evaluateRecordingComparison } from "../src/events-entry.js";
+test("independent step evidence survives task eviction and refuses truncated gates", async () => {
+  const text = await sample();
+  const r = await compareRecordings(source(text), source(text), { maxTasks: 2 });
+  assert.equal(r.steps.matched.length, 2);
+  assert.equal(r.candidate.evidence.peakActive, 2);
+  const limited = await compareRecordings(source(text), source(text), { maxStepTasks: 1 });
+  assert.equal(evaluateRecordingComparison(limited).status, "indeterminate");
+});

@@ -151,7 +151,13 @@ export async function journalCommand(args: readonly string[], io: CliIO) {
     const limits = {
       ...(io.signal && { signal: io.signal }),
       ...Object.fromEntries(
-        ["max-tasks", "max-line-bytes", "max-retained-bytes"].flatMap((k) => {
+        [
+          "max-tasks",
+          "max-line-bytes",
+          "max-retained-bytes",
+          "max-step-tasks",
+          "max-step-bytes",
+        ].flatMap((k) => {
           const v = option("--" + k);
           return v ? [[k.replace(/-([a-z])/gu, (_, c: string) => c.toUpperCase()), Number(v)]] : [];
         }),

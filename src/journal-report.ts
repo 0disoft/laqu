@@ -1,6 +1,12 @@
 import { Verifier, readEventRecords, type Source } from "./verify.js";
 import { RecordingState } from "./recording-state.js";
-import { compareWorkflowSteps, collectWorkflowSteps } from "./workflow-comparison.js";
+import {
+  compareWorkflowSteps,
+  defaultStepRetention,
+  stepKey,
+  type WorkflowSteps,
+  type ObservedStep,
+} from "./workflow-comparison.js";
 import {
   evaluateRecordingPolicy as decide,
   compileRecordingPolicy,
@@ -18,15 +24,57 @@ export function policyV1(policy: RecordingComparisonPolicy) {
   compileRecordingPolicy(result);
   return result;
 }
-export async function analyze(source: Source, options: RecordingInspectionOptions) {
+export interface RecordingComparisonOptions extends RecordingInspectionOptions {
+  maxStepTasks?: number;
+  maxStepBytes?: number;
+  includeStep?: (workflowKey: string, stepId: string) => boolean;
+}
+export async function analyze(source: Source, options: RecordingComparisonOptions) {
   const verifier = new Verifier();
+  const {
+    maxStepTasks = defaultStepRetention.maxTasks,
+    maxStepBytes = defaultStepRetention.maxBytes,
+  } = options;
+  const entries = new Map<string, ObservedStep>();
+  let bytesUsed = 0,
+    peakActive = 0;
+  let reason: WorkflowSteps["diagnostics"]["reason"] = null;
   const { maxTasks = 1000, maxRetainedBytes = 16777216, signal } = options;
-  for (const n of [maxTasks, maxRetainedBytes])
+  for (const n of [maxTasks, maxRetainedBytes, maxStepTasks, maxStepBytes])
     if (!Number.isSafeInteger(n) || n < 1) throw new Error("invalid retention limit");
   const state = new RecordingState({ maxTasks, maxBytes: maxRetainedBytes });
-  for await (const { projection, line, bytes } of readEventRecords(source, options, verifier)) {
+  for await (const { event, projection, line } of readEventRecords(source, options, verifier)) {
     signal?.throwIfAborted();
-    if (projection) state.applyRecord({ event: projection, line, bytes });
+    if (projection)
+      state.applyRecord({
+        event: projection,
+        line,
+        bytes: Buffer.byteLength(JSON.stringify(projection)),
+      });
+    peakActive = Math.max(peakActive, verifier.activeTasks);
+    if (event.type === "task.finished" && event.task.workflowStep && !reason) {
+      const { workflowKey, stepId } = event.task.workflowStep;
+      if (options.includeStep && !options.includeStep(workflowKey, stepId)) continue;
+      const identity = { workflowKey, stepId };
+      const id = stepKey(identity);
+      const previous = entries.get(id);
+      if (previous) {
+        previous.ambiguous = true;
+        continue;
+      }
+      const size = Buffer.byteLength(id);
+      if (entries.size >= maxStepTasks) reason = "step-task-limit";
+      else if (bytesUsed + size > maxStepBytes) reason = "step-byte-limit";
+      else {
+        entries.set(id, {
+          identity,
+          status: event.task.status,
+          metrics: event.task.workflowStepMetrics,
+          ambiguous: false,
+        });
+        bytesUsed += size;
+      }
+    }
   }
   if (!verifier.sequence) throw new Error("missing run.started");
   const report = {
@@ -38,7 +86,22 @@ export async function analyze(source: Source, options: RecordingInspectionOption
     digest: verifier.digest,
     sequence: verifier.sequence,
   };
-  return { report, steps: collectWorkflowSteps(state) };
+  const diagnostics = {
+    reason,
+    option: reason === "step-task-limit" ? "--max-step-tasks" : reason ? "--max-step-bytes" : null,
+    tasks: entries.size,
+    bytes: bytesUsed,
+    maxTasks: maxStepTasks,
+    maxBytes: maxStepBytes,
+    peakActive,
+  };
+  const steps: WorkflowSteps = {
+    final: verifier.integrity === "verified",
+    truncated: !!reason,
+    diagnostics,
+    entries,
+  };
+  return { report: { ...report, evidence: diagnostics }, steps };
 }
 export async function inspectRecording(source: Source, options: RecordingInspectionOptions = {}) {
   return (await analyze(source, options)).report;
@@ -47,7 +110,7 @@ export type RecordingInspectionReport = Awaited<ReturnType<typeof inspectRecordi
 export async function compareRecordings(
   left: Source,
   right: Source,
-  options: RecordingInspectionOptions = {},
+  options: RecordingComparisonOptions = {},
 ) {
   const a = await analyze(left, options),
     b = await analyze(right, options);

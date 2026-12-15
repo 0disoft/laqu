@@ -4,7 +4,7 @@ import { isTerminalStatus, type TerminalTaskStatus } from "./task-status.js";
 
 type Status = LaquTaskEvent["task"]["status"];
 
-interface ObservedStep {
+export interface ObservedStep {
   readonly identity: LaquWorkflowStepIdentity;
   status: Status;
   metrics: LaquWorkflowStepMetrics | undefined;
