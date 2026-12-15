@@ -3,7 +3,6 @@ import { RecordingState } from "./recording-state.js";
 import {
   compareWorkflowSteps,
   defaultStepRetention,
-  stepKey,
   type WorkflowSteps,
   type ObservedStep,
 } from "./workflow-comparison.js";
@@ -55,8 +54,11 @@ export async function analyze(source: Source, options: RecordingComparisonOption
     if (event.type === "task.finished" && event.task.workflowStep && !reason) {
       const { workflowKey, stepId } = event.task.workflowStep;
       if (options.includeStep && !options.includeStep(workflowKey, stepId)) continue;
-      const identity = { workflowKey, stepId };
-      const id = stepKey(identity);
+      const { workflowPath, invocationKey } = verifier.plans.get(
+        event.task.workflowStep.planSequence!,
+      )!;
+      const identity = { workflowKey, stepId, workflowPath, invocationKey };
+      const id = JSON.stringify([workflowKey, workflowPath, invocationKey, stepId]);
       const previous = entries.get(id);
       if (previous) {
         previous.ambiguous = true;

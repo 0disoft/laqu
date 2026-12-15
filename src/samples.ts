@@ -8,7 +8,13 @@ export interface Sample {
   producerId: string;
   digest: string;
   environment?: RecordingEnvironment;
-  measurements: { workflowKey: string; stepId: string; executionMs: number }[];
+  measurements: {
+    workflowKey: string;
+    stepId: string;
+    workflowPath?: readonly string[];
+    invocationKey?: string;
+    executionMs: number;
+  }[];
 }
 export function summarize(profile: string, rows: Sample[]) {
   timingProfile(profile);
@@ -34,10 +40,19 @@ export function summarize(profile: string, rows: Sample[]) {
     }
     seen.set(id, row);
     const steps = new Set<string>();
-    for (const { workflowKey, stepId, executionMs } of row.measurements) {
+    for (const {
+      workflowKey,
+      stepId,
+      workflowPath,
+      invocationKey,
+      executionMs,
+    } of row.measurements) {
       key(workflowKey);
       key(stepId);
-      const k = JSON.stringify([workflowKey, stepId]);
+      key(invocationKey);
+      if (!Array.isArray(workflowPath)) throw new Error("invalid path");
+      workflowPath.forEach(key);
+      const k = JSON.stringify([workflowKey, workflowPath, invocationKey, stepId]);
       if (steps.has(k) || !Number.isFinite(executionMs) || executionMs < 0)
         throw new Error("invalid measurement");
       steps.add(k);
@@ -47,12 +62,15 @@ export function summarize(profile: string, rows: Sample[]) {
     }
   }
   const steps = [...groups.keys()].sort().map((k) => {
-    const [workflowKey, stepId]: [string, string] = JSON.parse(k);
+    const [workflowKey, workflowPath, invocationKey, stepId]: [string, string[], string, string] =
+      JSON.parse(k);
     const values = groups.get(k)!;
     const medianExecutionMs = median(values);
     return {
       workflowKey,
       stepId,
+      workflowPath,
+      invocationKey,
       sampleCount: values.length,
       medianExecutionMs,
       madExecutionMs: median(values.map((x) => Math.abs(x - medianExecutionMs))),

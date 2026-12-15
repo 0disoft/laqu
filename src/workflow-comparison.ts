@@ -54,6 +54,8 @@ export interface RecordingStepComparison {
   matched: {
     workflowKey: string;
     stepId: string;
+    invocationKey?: string;
+    workflowPath?: readonly string[];
     baselineStatus: TerminalTaskStatus;
     candidateStatus: TerminalTaskStatus;
     metrics?: StepMetricsComparison;
@@ -61,6 +63,8 @@ export interface RecordingStepComparison {
   unresolved: {
     workflowKey: string;
     stepId: string;
+    invocationKey?: string;
+    workflowPath?: readonly string[];
     baseline: StepObservation;
     candidate: StepObservation;
   }[];

@@ -5,6 +5,8 @@ Notable user-facing changes to `@0disoft/laqu` are recorded here. The project fo
 
 ## [Unreleased]
 
+- 3.3.0 Match repeated workflow invocations by workflowKey, workflowPath, invocationKey and stepId.
+
 - 3.2.0 Retain selected terminal evidence independently of viewer eviction.
 
 - 3.1.0 Inspect integrity and recover a contiguous prefix.

@@ -112,3 +112,26 @@ test("independent step evidence survives task eviction and refuses truncated gat
   const limited = await compareRecordings(source(text), source(text), { maxStepTasks: 1 });
   assert.equal(evaluateRecordingComparison(limited).status, "indeterminate");
 });
+
+test("repeat matching ignores creation order but preserves invocation and path", async () => {
+  async function record(keys: string[]) {
+    const { runtime, finish } = await capture();
+    for (const invocationKey of keys)
+      await runtime.workflow([{ title: "step", id: "a", task: async () => {} }], {
+        recordingKey: "build",
+        workflowPath: ["ci"],
+        invocationKey,
+      });
+    return source(await finish());
+  }
+  const r = await compareRecordings(await record(["x", "y"]), await record(["y", "x"]));
+  assert.deepEqual(
+    r.steps.matched.map((s) => s.invocationKey),
+    ["x", "y"],
+  );
+  assert.deepEqual(r.steps.matched[0]?.workflowPath, ["ci"]);
+  assert.equal(
+    (await compareRecordings(await record(["x"]), await record(["z"]))).steps.unresolved.length,
+    2,
+  );
+});
