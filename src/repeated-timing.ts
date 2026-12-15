@@ -1,5 +1,10 @@
 import { environmentDifferences } from "./recording-environment.js";
-import { ruleForStep, executionIncrease, type CompiledPolicy } from "./recording-policy.js";
+import {
+  unstableTiming,
+  ruleForStep,
+  executionIncrease,
+  type CompiledPolicy,
+} from "./recording-policy.js";
 import {
   minTimingSamples,
   type TimingBaseline,
@@ -37,10 +42,14 @@ export function compareRepeatedTiming(
       reason = "incomplete-candidate-samples";
     else if (!right || left.sampleCount < minTimingSamples || right.sampleCount < minTimingSamples)
       reason = "insufficient-timing-samples";
+    else if (unstableTiming(left, rule.executionTime.maxRelativeMad)) reason = "unstable-baseline";
+    else if (unstableTiming(right, rule.executionTime.maxRelativeMad))
+      reason = "unstable-candidate";
     const { regression, increaseMs } = executionIncrease(
       left?.medianExecutionMs ?? null,
       right?.medianExecutionMs ?? null,
       rule.executionTime,
+      left,
     );
     checks.push({
       workflowKey,

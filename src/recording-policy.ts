@@ -21,6 +21,8 @@ export interface RecordingPolicyRule {
   readonly executionTime?: {
     readonly maxIncreaseMs: number;
     readonly maxIncreasePercent: number;
+    readonly madMultiplier?: number;
+    readonly maxRelativeMad?: number;
   };
 }
 
@@ -39,7 +41,11 @@ export type RecordingPolicyIssue =
     }
   | (LaquWorkflowStepIdentity & {
       readonly rule: number;
-      readonly reason: "unresolved-step" | "missing-metrics";
+      readonly reason:
+        | "unresolved-step"
+        | "missing-metrics"
+        | "missing-timing-statistics"
+        | "unstable-baseline";
     });
 
 type MatchedStep = RecordingStepComparison["matched"][number];
@@ -101,6 +107,8 @@ export type RecordingPolicyCheck = RuleStep &
             readonly increasePercent: number | null;
             readonly maxIncreaseMs: number;
             readonly maxIncreasePercent: number;
+            readonly madMultiplier?: number;
+            readonly maxRelativeMad?: number;
           }
       ))
   );
@@ -485,13 +493,22 @@ function checkMatchedStep(
         issues.push({ ...scope, reason: "missing-timing-baseline-step" });
       else if (stats.sampleCount < minTimingSamples)
         issues.push({ ...scope, reason: "insufficient-timing-samples" });
+      else if (unstableTiming(stats, executionTime.maxRelativeMad))
+        issues.push({ ...scope, reason: "unstable-baseline" });
       else referenceMs = stats.medianExecutionMs;
+    } else if (
+      executionTime.madMultiplier !== undefined ||
+      executionTime.maxRelativeMad !== undefined
+    ) {
+      issues.push({ ...scope, reason: "missing-timing-statistics" });
+      referenceMs = null;
     }
     const candidateMs = candidate?.executionMs ?? null;
     const { increaseMs, relativeIncrease, regression } = executionIncrease(
       referenceMs,
       candidateMs,
       executionTime,
+      stats,
     );
     if (referenceMs !== null && candidateMs !== null && regression)
       violations.push({
@@ -558,8 +575,18 @@ export function compileRecordingPolicy(value: unknown): CompiledPolicy {
       const time = policyObject(item["executionTime"], timePath, [
         "maxIncreaseMs",
         "maxIncreasePercent",
+        "madMultiplier",
+        "maxRelativeMad",
       ]);
       executionTime = {
+        ...(time["madMultiplier"] === undefined
+          ? {}
+          : { madMultiplier: policyThreshold(time["madMultiplier"], timePath + ".madMultiplier") }),
+        ...(time["maxRelativeMad"] === undefined
+          ? {}
+          : {
+              maxRelativeMad: policyThreshold(time["maxRelativeMad"], timePath + ".maxRelativeMad"),
+            }),
         maxIncreaseMs: policyThreshold(time["maxIncreaseMs"], `${timePath}.maxIncreaseMs`),
         maxIncreasePercent: policyThreshold(
           time["maxIncreasePercent"],
@@ -638,6 +665,7 @@ export function executionIncrease(
   referenceMs: number | null,
   candidateMs: number | null,
   executionTime: NonNullable<RecordingPolicyRule["executionTime"]>,
+  stats?: TimingStepStats,
 ) {
   const increaseMs =
     referenceMs !== null && candidateMs !== null ? candidateMs - referenceMs : null;
@@ -648,6 +676,15 @@ export function executionIncrease(
   const regression =
     increaseMs !== null &&
     increaseMs > executionTime.maxIncreaseMs &&
+    (executionTime.madMultiplier === undefined ||
+      (stats !== undefined && increaseMs > stats.madExecutionMs * executionTime.madMultiplier)) &&
     (relativeIncrease === null || relativeIncrease > executionTime.maxIncreasePercent / 100);
   return { increaseMs, relativeIncrease, regression };
+}
+
+export function unstableTiming(stats: TimingStepStats, maxRelativeMad: number | undefined) {
+  if (maxRelativeMad === undefined) return false;
+  return stats.medianExecutionMs === 0
+    ? stats.madExecutionMs > 0
+    : stats.madExecutionMs / stats.medianExecutionMs > maxRelativeMad;
 }

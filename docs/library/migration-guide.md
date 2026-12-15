@@ -3,6 +3,10 @@
 - Status: Active
 - Owner: Maintainers
 
+## Upgrading to 2.27.0
+
+Set `executionTime.madMultiplier` for an additional strict MAD threshold or `maxRelativeMad` for a MAD/median stability limit. Both require a timing baseline. Repeated comparisons also check candidate stability.
+
 ## Upgrading to 2.26.0
 
 Run `laqu compare-timing --baseline FILE --profile NAME --policy FILE run1.ndjson ...` to compare repeated timing samples. Each selected step needs five distinct successful samples and complete candidate coverage.

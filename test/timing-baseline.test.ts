@@ -469,3 +469,34 @@ test("repeated candidates deduplicate and block on any excluded sample", async (
   strictEqual(result.status, "indeterminate");
   strictEqual(result.checks[0].quality.failed, 1);
 });
+
+test("MAD thresholds require stable statistics and strict increases", async () => {
+  const api = await import("../src/events-entry.js");
+  const runs = [80, 90, 100, 110, 120].map((ms) => Readable.from([recording(step(ms, ms))]));
+  const timingBaseline = await api.createRecordingTimingBaseline(runs, { profile });
+  for (const [ms, limit, status] of [
+    [130, 0.1, "pass"],
+    [131, 0.1, "regression"],
+    [150, 0.09, "indeterminate"],
+  ] as const) {
+    const report = await api.compareRecordings(
+      Readable.from([recording(step(0, 100))]),
+      Readable.from([recording(step(1, ms))]),
+      { stepMetrics: true },
+    );
+    const policy = {
+      version: 1,
+      rules: [
+        { ...key, executionTime: { ...executionTime, madMultiplier: 3, maxRelativeMad: limit } },
+      ],
+    } as const;
+    strictEqual(
+      api.evaluateRecordingPolicy(report, policy, { timingBaseline, profile }).status,
+      status,
+    );
+    strictEqual(
+      api.evaluateRecordingPolicy(report, policy).issues[0]?.reason,
+      "missing-timing-statistics",
+    );
+  }
+});
