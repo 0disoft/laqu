@@ -218,3 +218,39 @@ export async function* readEventRecords(
     }
   }
 }
+
+export async function inspectIntegrity(
+  source: Source,
+  accept?: (event: JournalEvent) => Promise<void>,
+) {
+  const state = new Verifier();
+  let sequence = 0;
+  let failure: string | undefined;
+  let gap: { from: number; to: number } | undefined;
+  for await (const record of scanLines(source, defaultMaxEventLineBytes)) {
+    let event: JournalEvent;
+    try {
+      event = JSON.parse(record.text);
+      if (Number.isSafeInteger(event?.sequence) && event.sequence > sequence + 1)
+        gap = { from: sequence + 1, to: event.sequence - 1 };
+      state.apply(event);
+    } catch (error) {
+      failure =
+        "line " +
+        record.line +
+        ": " +
+        (error instanceof Error && !(error instanceof SyntaxError)
+          ? error.message
+          : "invalid event");
+      break;
+    }
+    await accept?.(event);
+    sequence = event.sequence;
+  }
+  return {
+    integrity: gap ? "gap" : failure || !sequence ? "inconsistent" : state.integrity,
+    sequence,
+    gap,
+    failure,
+  };
+}

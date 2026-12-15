@@ -84,6 +84,32 @@ export async function journalCommand(args: readonly string[], io: CliIO) {
       name === "-" ? io.stdin : createReadStream(name, io.signal ? { signal: io.signal } : {});
     flag("--v2");
     flag("--json");
+    if (command === "recover" || (command === "inspect" && flag("--integrity"))) {
+      const { inspectIntegrity } = await import("./verify.js");
+      if (command === "recover") {
+        const path = output();
+        const [name] = files(1);
+        const file = await open(path, "wx", 0o600);
+        try {
+          const result = await inspectIntegrity(input(name), async (e) => {
+            await file.writeFile(canonical(e));
+          });
+          if (!result.sequence) throw new Error("no recoverable prefix");
+          await report(result);
+        } catch (error) {
+          await file.close();
+          await import("node:fs/promises").then((fs) => fs.unlink(path));
+          throw error;
+        } finally {
+          await file.close();
+        }
+      } else {
+        const result = await inspectIntegrity(input(rest.length ? files(1)[0] : "-"));
+        await report(result);
+        if (result.integrity !== "verified") return 1;
+      }
+      return;
+    }
     if (command === "migrate") {
       const mode = rest.shift();
       if (mode === "check") {

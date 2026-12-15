@@ -5,6 +5,8 @@ Notable user-facing changes to `@0disoft/laqu` are recorded here. The project fo
 
 ## [Unreleased]
 
+- 3.1.0 Inspect integrity and recover a contiguous prefix.
+
 - 3.0.0 introduces lifecycle recordings, verified reports, sample provenance and /compat/v1. See docs/library/v3.md.
 
 ### Earlier 2.x work

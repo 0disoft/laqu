@@ -85,3 +85,20 @@ test("scoped failure supersedes early success and updates are captured", async (
   assert.equal(events(text).filter((e) => e.type === "task.finished").length, 1);
   assert.ok(events(text).some((e) => e.type === "task.updated"));
 });
+
+import { inspectIntegrity } from "../src/events-entry.js";
+test("recovery stops before a gap and never adds a footer", async () => {
+  const lines = (await sample()).trim().split("\n");
+  lines.splice(3, 2);
+  const prefix: LaquEvent[] = [];
+  const result = await inspectIntegrity(source(lines.join("\n")), async (e) => {
+    prefix.push(e);
+  });
+  assert.deepEqual(result.gap, { from: 4, to: 5 });
+  assert.equal(prefix.length, 3);
+  assert.equal(
+    (await inspectIntegrity(source(prefix.map((e) => JSON.stringify(e)).join("\n")))).integrity,
+    "partial",
+  );
+  assert.equal((await inspectIntegrity(source(lines[0] + "\n{"))).integrity, "inconsistent");
+});

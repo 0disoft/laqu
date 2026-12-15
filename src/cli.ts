@@ -36,6 +36,8 @@ try {
       break;
   }
   if (
+    args[0] === "recover" ||
+    args.includes("--integrity") ||
     args[0] === "migrate" ||
     (["inspect", "compare"].includes(args[0] ?? "") &&
       (args.includes("--v2") || (await nativeFile(args[1]))))

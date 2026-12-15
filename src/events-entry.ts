@@ -24,3 +24,5 @@ export {
   type TimingBaseline,
   type Sample,
 } from "./samples.js";
+
+export { inspectIntegrity } from "./verify.js";
