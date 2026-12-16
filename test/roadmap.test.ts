@@ -367,6 +367,50 @@ test("timing trends keep provenance and distinguish incomplete windows", async (
   assert.equal(api.timingTrend(b, "build", "a", 3)[0]?.trend, "insufficient");
 });
 
+test("concurrency estimates wait for every branch and stop at the critical path", async () => {
+  const t = createTestRecording();
+  const step = (id: string, ms: number, dependsOn: string[] = []) => ({
+    id,
+    title: id,
+    dependsOn,
+    task() {
+      t.clock.advance(ms);
+    },
+  });
+  await t.runtime.workflow(
+    [
+      step("join", 5, ["left", "right", "long"]),
+      step("left", 6, ["start"]),
+      step("right", 6, ["start"]),
+      step("long", 9, ["start"]),
+      step("start", 4),
+    ],
+    { recordingKey: "pipeline", concurrency: 1 },
+  );
+  await t.close();
+  const [plan] = await api.simulateConcurrency(source(t.stderr.text()), [1, 2, 3, 8]);
+  assert.ok(plan?.available);
+  // At two slots both 6 ms branches finish at t=10, then the 9 ms branch runs.
+  // At three or more slots the longest branch runs from t=4 to t=13.
+  assert.deepEqual(
+    plan.estimates.map((e) => [e.concurrency, e.elapsedMs]),
+    [
+      [1, 30],
+      [2, 24],
+      [3, 18],
+      [8, 18],
+    ],
+  );
+  const failed = await run(true);
+  const [incomplete] = await api.simulateConcurrency(source(failed), [2]);
+  assert.equal(incomplete?.available, false);
+  assert.ok(incomplete && !("estimates" in incomplete));
+  await assert.rejects(
+    api.simulateConcurrency(source(failed.trim().split("\n").slice(0, -1).join("\n")), [2]),
+    /complete verified evidence required/,
+  );
+});
+
 test("simulation includes retry occupancy without counting queue twice", async () => {
   async function trial() {
     const t = createTestRecording();
