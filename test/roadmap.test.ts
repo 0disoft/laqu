@@ -106,6 +106,73 @@ test("first-attempt policy allows the exact percentage limit", async () => {
   }
 });
 
+test("policy specificity isolates path, invocation and step regardless of declaration order", async () => {
+  async function record(ms: number) {
+    const t = createTestRecording();
+    const scopes = [
+      ["ci", "linux"],
+      ["ci", "win"],
+      ["local", "linux"],
+    ] as const;
+    for (const [path, invocationKey] of scopes) {
+      await t.runtime.workflow(
+        ["a", "b"].map((id) => ({
+          id,
+          title: id,
+          task() {
+            t.clock.advance(ms);
+          },
+        })),
+        { recordingKey: "build", workflowPath: [path], invocationKey },
+      );
+    }
+    await t.close();
+    return source(t.stderr.text());
+  }
+  const comparison = await api.compareRecordings(await record(10), await record(20));
+  const threshold = (maxIncreaseMs: number) => ({
+    workflowKey: "build",
+    executionTime: { maxIncreaseMs, maxIncreasePercent: 0 },
+  });
+  const path = { workflowPath: ["ci"] },
+    invocation = { ...path, invocationKey: "linux" };
+  const rules = [
+    threshold(11),
+    { ...path, ...threshold(1) },
+    { ...invocation, ...threshold(12) },
+    { ...invocation, stepId: "a", ...threshold(2) },
+  ];
+  for (const ordered of [rules, [...rules].reverse()]) {
+    const result = api.explainRecordingPolicy(comparison, { version: 2, rules: ordered });
+    assert.equal(result.decision.status, "regression");
+    assert.deepEqual(result.decision.issues, []);
+    assert.equal(result.checks.length, 6);
+    for (const [pathName, invocationKey, stepId, limit, status] of [
+      ["ci", "linux", "a", 2, "regression"],
+      ["ci", "linux", "b", 12, "pass"],
+      ["ci", "win", "a", 1, "regression"],
+      ["ci", "win", "b", 1, "regression"],
+      ["local", "linux", "a", 11, "pass"],
+      ["local", "linux", "b", 11, "pass"],
+    ] as const) {
+      const check = result.checks.find(
+        (c) =>
+          c.workflowPath?.[0] === pathName &&
+          c.invocationKey === invocationKey &&
+          c.stepId === stepId,
+      );
+      assert.ok(check?.check === "execution-time");
+      assert.equal(check.maxIncreaseMs, limit);
+      assert.equal(
+        check.rule,
+        ordered.findIndex((r) => r.executionTime.maxIncreaseMs === limit) + 1,
+      );
+      assert.equal(check.status, status);
+    }
+    assert.equal(result.decision.violations.length, 3);
+  }
+});
+
 test("preflight respects exact selectors and optional strict coverage", async () => {
   const text = await run(true);
   const rule = { workflowKey: "build", failOnNewFailure: true };
