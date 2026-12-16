@@ -104,6 +104,28 @@ test("editing emitted decisions cannot change subsequent scopes or the returned 
   assert.deepEqual(result.issues, []);
 });
 
+test("both sides of a comparison use the limits supplied at invocation", async () => {
+  const text = (await fixture()).stderr.text();
+  const options = { maxStepTasks: 2 };
+  const policy = {
+    version: 2 as const,
+    rules: [{ workflowKey: "ci", failOnNewFailure: true }],
+  };
+  const comparison = compareRecordings(source(text), source(text), options);
+  const pending = incrementalDecisions(source(text), source(text), policy, async () => {}, options);
+  options.maxStepTasks = 1;
+  const [report, decision] = await Promise.all([comparison, pending]);
+  assert.equal(report.baseline.evidence.maxTasks, 2);
+  assert.equal(report.candidate.evidence.maxTasks, 2);
+  assert.equal(report.steps.candidateTruncated, false);
+  assert.equal(report.steps.matched.length, 2);
+  assert.equal(decision.status, "pass");
+  assert.deepEqual(decision, evaluateRecordingPolicy(report, policy));
+  const next = await compareRecordings(source(text), source(text), options);
+  assert.equal(next.steps.baselineTruncated, true);
+  assert.equal(next.steps.candidateTruncated, true);
+});
+
 test("incremental and aggregate decisions agree and timing data is not reread per step", async () => {
   const text = (await fixture()).stderr.text();
   const baseline = await createRecordingTimingBaseline([source(text)], { profile: "local" });

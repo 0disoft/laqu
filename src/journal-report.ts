@@ -240,8 +240,9 @@ export async function compareRecordings(
   right: Source,
   options: RecordingComparisonOptions = {},
 ) {
-  const a = await analyze(left, options),
-    b = await analyze(right, options);
+  const settings = { ...options };
+  const a = await analyze(left, settings),
+    b = await analyze(right, settings);
   return comparison(a, b);
 }
 export function comparison(a: Analysis, b: Analysis) {
@@ -393,10 +394,11 @@ export async function incrementalDecisions(
   options: RecordingComparisonOptions = {},
   timing?: { timingBaseline: TimingBaseline; profile: string },
 ) {
+  const settings = { ...options };
   const session = preparePolicy(policy, timing);
-  const a = await analyze(left, options);
+  const a = await analyze(left, settings);
   if (a.report.integrity !== "verified") throw new Error("verified baseline required");
-  const b = await analyze(right, options, async (id, entry, sealed, state) => {
+  const b = await analyze(right, settings, async (id, entry, sealed, state) => {
     const rule = selectRule(session.compiled, entry.identity);
     if (!rule) return;
     const match = a.steps.entries.get(id);
