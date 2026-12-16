@@ -193,3 +193,21 @@ test("simulation includes retry occupancy without counting queue twice", async (
   });
   assert.ok(api.baselineStability(b).steps.some((s) => s.repeatedRetries));
 });
+
+import { exportTraceBatches } from "../src/export-entry.js";
+test("OTLP request limits and merged origin survive export", async () => {
+  const text = await run();
+  const merged = (await api.mergeRecordings([() => source(text)]))
+    .map((e) => JSON.stringify(e))
+    .join("\n");
+  let count = 0;
+  for await (const b of exportTraceBatches(source(merged), { maxSpans: 2, maxBytes: 2000 })) {
+    assert.ok(Buffer.byteLength(JSON.stringify(b)) <= 2000);
+    const spans = b.resourceSpans[0]!.scopeSpans[0]!.spans;
+    assert.ok(spans.length <= 2);
+    assert.ok(spans.every((s) => s.attributes.some((a) => a.key === "laqu.timeline")));
+    count += spans.length;
+  }
+  assert.equal(count, 8);
+  await assert.rejects(exportTraceBatches(source(text), { maxBytes: 1 }).next(), /span exceeds/);
+});

@@ -42,6 +42,7 @@ export async function* exportTraceRecords(
   const starts = new Map<string, string>();
   const steps = new Map<string, string>();
   const deps = new Map<string, readonly string[]>();
+  let synthetic = false;
   let anchor = 0n,
     traceId = "";
   for await (const { event: e } of readEventRecords(source, {}, state, "native")) {
@@ -50,6 +51,7 @@ export async function* exportTraceRecords(
       anchor = ns(e.createdAt) - ns(e.elapsedMs);
       traceId = hex([e.runId], 32);
     }
+    if (e.origin) synthetic = true;
     const time = anchor + ns(e.elapsedMs);
     if (time < 0n || time > 18446744073709551615n) throw new Error("timestamp outside OTLP range");
     const now = time.toString();
@@ -68,7 +70,15 @@ export async function* exportTraceRecords(
         attr("laqu.status", status),
         attr("laqu.producer", e.origin?.producerId ?? e.producerId),
       );
-      if (e.origin) attributes.push(attr("laqu.origin.sequence", e.origin.sequence));
+      if (synthetic) attributes.push(attr("laqu.timeline", "synthetic"));
+      if (e.origin) {
+        attributes.push(
+          attr("laqu.origin.sequence", e.origin.sequence),
+          attr("laqu.origin.elapsed_ms", e.origin.elapsedMs),
+        );
+        if (e.origin.causes?.length)
+          attributes.push(attr("laqu.origin.causes", JSON.stringify(e.origin.causes)));
+      }
       return {
         traceId,
         spanId: id(key),
@@ -176,4 +186,44 @@ export async function* traceJson(source: Source, options: TraceOptions) {
     }
   }
   yield buffer + "] }]}]}\n";
+}
+
+export interface TraceBatchOptions extends TraceOptions {
+  maxSpans?: number;
+  maxBytes?: number;
+}
+function request(spans: TraceSpan[]) {
+  return {
+    resourceSpans: [
+      {
+        resource: { attributes: [attr("service.name", "laqu")] },
+        scopeSpans: [{ scope: { name: "@0disoft/laqu" }, spans }],
+      },
+    ],
+  };
+}
+export async function* exportTraceBatches(source: Source, options: TraceBatchOptions = {}) {
+  const { maxSpans = 1000, maxBytes = 1048576 } = options;
+  if (
+    !Number.isSafeInteger(maxSpans) ||
+    maxSpans < 1 ||
+    !Number.isSafeInteger(maxBytes) ||
+    maxBytes < 1
+  )
+    throw new Error("invalid batch limits");
+  const overhead = Buffer.byteLength(JSON.stringify(request([])));
+  let spans: TraceSpan[] = [],
+    bytes = overhead;
+  for await (const span of exportTraceRecords(source, options)) {
+    const size = Buffer.byteLength(JSON.stringify(span));
+    if (size + overhead > maxBytes) throw new Error("single span exceeds byte limit");
+    if (spans.length && (spans.length === maxSpans || bytes + 1 + size > maxBytes)) {
+      yield request(spans);
+      spans = [];
+      bytes = overhead;
+    }
+    bytes += size + Number(spans.length > 0);
+    spans.push(span);
+  }
+  if (spans.length) yield request(spans);
 }
