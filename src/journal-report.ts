@@ -74,6 +74,7 @@ export async function analyze(
   source: Source,
   options: RecordingComparisonOptions,
   onStep?: (id: string, entry: ObservedStep, sealed: boolean, state: Verifier) => Promise<void>,
+  observe?: (event: import("./journal.js").JournalEvent) => void,
 ) {
   const verifier = new Verifier();
   const {
@@ -99,6 +100,7 @@ export async function analyze(
     "analysis",
   )) {
     signal?.throwIfAborted();
+    observe?.(event);
     if (projection)
       state.applyRecord({
         event: projection,
@@ -219,7 +221,7 @@ export async function compareRecordings(
     b = await analyze(right, options);
   return comparison(a, b);
 }
-function comparison(a: Analysis, b: Analysis) {
+export function comparison(a: Analysis, b: Analysis) {
   const baseline = a.report,
     candidate = b.report;
   const verified = baseline.integrity === "verified" && candidate.integrity === "verified";

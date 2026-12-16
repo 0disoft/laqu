@@ -211,3 +211,31 @@ test("OTLP request limits and merged origin survive export", async () => {
   assert.equal(count, 8);
   await assert.rejects(exportTraceBatches(source(text), { maxBytes: 1 }).next(), /span exceeds/);
 });
+
+test("suite consumes each input once and preserves decisions and provenance", async () => {
+  const a = await run(),
+    b = await run(false, "linux", 20);
+  let opens = 0;
+  function once(text: string) {
+    return {
+      [Symbol.asyncIterator]() {
+        opens++;
+        return source(text)[Symbol.asyncIterator]();
+      },
+    };
+  }
+  const policy = {
+    version: 2 as const,
+    rules: [{ workflowKey: "build", executionTime: { maxIncreaseMs: 1, maxIncreasePercent: 5 } }],
+  };
+  const report = await api.analyzeRecordingSuite({ baseline: once(a), candidate: once(b), policy });
+  assert.equal(opens, 2);
+  assert.deepEqual(report.criticalPath, await api.compareCriticalPaths(source(a), source(b)));
+  assert.deepEqual(
+    report.explanation?.decision,
+    api.evaluateRecordingPolicy(await api.compareRecordings(source(a), source(b)), policy),
+  );
+  assert.equal(report.explanation?.decision.status, "regression");
+  assert.equal(report.provenance.policyDigest?.length, 64);
+  assert.match(api.formatRecordingSuite(report), /Laqu CI report/);
+});

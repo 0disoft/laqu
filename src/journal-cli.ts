@@ -413,6 +413,41 @@ export async function journalCommand(args: readonly string[], io: CliIO) {
         }),
       ),
     };
+    if (command === "report") {
+      const path = option("--output"),
+        format = option("--format") ?? "json",
+        policy = option("--policy"),
+        timing = option("--timing-baseline"),
+        profile = option("--profile");
+      const [a, b] = files(2);
+      if (
+        (a === "-" && b === "-") ||
+        (format !== "json" && format !== "text" && format !== "markdown")
+      )
+        throw new Error("invalid report inputs");
+      const { analyzeRecordingSuite, formatRecordingSuite } = await import("./suite.js");
+      const result = await analyzeRecordingSuite({
+        baseline: input(a),
+        candidate: input(b),
+        limits,
+        ...(policy && { policy: await rulesFile(policy) }),
+        ...(timing && { timingBaseline: await timingFile(timing) }),
+        ...(profile && { profile }),
+      });
+      if (format === "json" && !path) await report(result);
+      else {
+        const body = format === "json" ? canonical(result) : formatRecordingSuite(result, format);
+        if (path) await publish(path, [body], true);
+        else {
+          const { writeLines } = await import("./cli-io.js");
+          await writeLines(io.stdout, body.trimEnd().split("\n"));
+        }
+      }
+      if (result.explanation?.decision.status === "regression") return 1;
+      if (result.explanation?.decision.status === "indeterminate")
+        throw new Error("indeterminate comparison");
+      return;
+    }
     if (command === "inspect") {
       const strict = flag("--require-summary");
       const r = await inspectRecording(input(files(rest.length ? 1 : 0)[0] ?? "-"), limits);

@@ -43,10 +43,9 @@ interface Group {
   queue: number;
   retry: number;
 }
-export async function workflowProfiles(source: Source) {
-  const state = new Verifier(),
-    groups = new Map<number, Group>();
-  for await (const { event: e } of readEventRecords(source, {}, state, "native")) {
+export function profileCollector() {
+  const groups = new Map<number, Group>();
+  function observe(e: import("./journal.js").JournalEvent) {
     if (e.type === "workflow.declared")
       groups.set(e.sequence, {
         metrics: new Map(),
@@ -74,27 +73,37 @@ export async function workflowProfiles(source: Source) {
       }
     }
   }
+  function finish(plans: Verifier["plans"]) {
+    return [...plans].map(([seq, plan]) => {
+      const { workflowKey, workflowPath, invocationKey } = plan;
+      const g = groups.get(seq)!;
+      const elapsedMs = g.last - (g.start ?? g.last);
+      const path = longestPath(plan, g.metrics);
+      return {
+        workflowKey,
+        workflowPath,
+        invocationKey,
+        ...path,
+        parallelism: {
+          elapsedMs,
+          peak: g.peak,
+          mean: elapsedMs ? g.area / elapsedMs : null,
+          queueRatio: path.complete && g.area + g.queue ? g.queue / (g.area + g.queue) : null,
+          retryWaitMs: g.retry,
+        },
+        steps: [...g.metrics].map(([id, m]) => ({ id, ...m })),
+      };
+    });
+  }
+  return { observe, finish };
+}
+export async function workflowProfiles(source: Source) {
+  const state = new Verifier(),
+    collector = profileCollector();
+  for await (const { event } of readEventRecords(source, {}, state, "native"))
+    collector.observe(event);
   if (state.integrity !== "verified") throw new Error("complete verified recording required");
-  return [...state.plans].map(([seq, plan]) => {
-    const { workflowKey, workflowPath, invocationKey } = plan;
-    const g = groups.get(seq)!;
-    const elapsedMs = g.last - (g.start ?? g.last);
-    const path = longestPath(plan, g.metrics);
-    return {
-      workflowKey,
-      workflowPath,
-      invocationKey,
-      ...path,
-      parallelism: {
-        elapsedMs,
-        peak: g.peak,
-        mean: elapsedMs ? g.area / elapsedMs : null,
-        queueRatio: path.complete && g.area + g.queue ? g.queue / (g.area + g.queue) : null,
-        retryWaitMs: g.retry,
-      },
-      steps: [...g.metrics].map(([id, m]) => ({ id, ...m })),
-    };
-  });
+  return collector.finish(state.plans);
 }
 type Profile = Awaited<ReturnType<typeof workflowProfiles>>[number];
 export async function criticalPaths(source: Source) {
@@ -116,12 +125,15 @@ function totals(profile: Profile) {
 }
 export async function compareCriticalPaths(before: Source, after: Source, limit = 5) {
   if (!Number.isSafeInteger(limit) || limit < 1) throw new Error("expected positive ranking limit");
+  return compareProfiles(await workflowProfiles(before), await workflowProfiles(after), limit);
+}
+export function compareProfiles(before: Profile[], after: Profile[], limit = 5) {
   const index = (profiles: Profile[]) =>
     new Map(
       profiles.map((p) => [JSON.stringify([p.workflowKey, p.workflowPath, p.invocationKey]), p]),
     );
-  const a = index(await workflowProfiles(before)),
-    b = index(await workflowProfiles(after));
+  const a = index(before),
+    b = index(after);
   const regressions = [];
   const workflows = [];
   for (const key of new Set([...a.keys(), ...b.keys()])) {

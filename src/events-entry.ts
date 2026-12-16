@@ -48,3 +48,10 @@ export { workflowProfiles, compareCriticalPaths } from "./critical-path.js";
 export { baselineSamples, timingTrend } from "./samples.js";
 
 export { retryCost, baselineStability, simulateConcurrency } from "./optimization.js";
+
+export {
+  analyzeRecordingSuite,
+  formatRecordingSuite,
+  type RecordingSuite,
+  type SuiteOptions,
+} from "./suite.js";
