@@ -148,6 +148,22 @@ test("iterate checks abort before pulling and between delivered items", async ()
   }
 });
 
+test("iterate propagates an abort during the final pull even when it reports done", async () => {
+  const { runtime, last } = recorder();
+  const controller = new AbortController();
+  const reason = new Error("stop before completion");
+  async function* source() {
+    yield 1;
+    controller.abort(reason);
+  }
+  const iterator = runtime.iterate(source(), { signal: controller.signal });
+  deepStrictEqual(await iterator.next(), { done: false, value: 1 });
+  await rejects(iterator.next(), (error) => error === reason);
+  await runtime.close();
+  strictEqual(last().status, "cancelled");
+  deepStrictEqual(last().ownProgress, { kind: "counter", current: 1 });
+});
+
 test("iterator cleanup after runtime close does not replace the original failure", async () => {
   const { runtime } = recorder();
   const iterator = runtime.iterate([1, 2]);

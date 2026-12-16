@@ -21,6 +21,7 @@ export async function* iterateProgress<T>(
       yield item;
       options.signal?.throwIfAborted();
     }
+    options.signal?.throwIfAborted();
     task.succeed();
     finished = true;
   } catch (error) {
