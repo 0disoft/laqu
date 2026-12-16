@@ -307,13 +307,21 @@ export async function inspectIndex(path: string) {
   if (!file) return { status: "missing" };
   try {
     const size = (await file.stat()).size;
-    const read = async (start: number, n: number) => {
-      if (!Number.isSafeInteger(n) || n < 0 || n > 67108864 || start < 0 || start + n > size)
+    const readBytes = async (start: number, n: number) => {
+      if (
+        !Number.isSafeInteger(start) ||
+        !Number.isSafeInteger(n) ||
+        n < 0 ||
+        n > 67108864 ||
+        start < 0 ||
+        start + n > size
+      )
         throw new Error("invalid index range");
       const b = Buffer.alloc(n);
       if ((await file.read(b, 0, n, start)).bytesRead !== n) throw new Error("short read");
-      return b.toString();
+      return b;
     };
+    const read = async (start: number, n: number) => (await readBytes(start, n)).toString();
     const magic = await read(0, 4);
     if (magic !== "LQ3:") {
       if (magic === "LQ2:" || magic.startsWith("{")) {
@@ -335,9 +343,30 @@ export async function inspectIndex(path: string) {
     for (const page of root.pages) {
       const entries: Directory[] = JSON.parse(await read(page.start, page.size));
       if (checksum(entries) !== page.digest) throw new Error("invalid directory page");
-      for (const entry of entries)
-        if (checksum(JSON.parse(await read(entry.start, entry.size))) !== entry.digest)
-          throw new Error("invalid checkpoint");
+      for (let i = 0; i < entries.length;) {
+        const first = entries[i]!;
+        let end = i + 1;
+        let length = first.size;
+        while (end < entries.length) {
+          const next = entries[end]!;
+          if (
+            next.start !== first.start + length ||
+            !Number.isSafeInteger(next.size) ||
+            next.size < 0 ||
+            length + next.size > 262144
+          )
+            break;
+          length += next.size;
+          end++;
+        }
+        const bytes = await readBytes(first.start, length);
+        for (; i < end; i++) {
+          const entry = entries[i]!;
+          const offset = entry.start - first.start;
+          const text = bytes.toString("utf8", offset, offset + entry.size);
+          if (checksum(JSON.parse(text)) !== entry.digest) throw new Error("invalid checkpoint");
+        }
+      }
     }
     return { ...meta, status: "valid" };
   } catch {
