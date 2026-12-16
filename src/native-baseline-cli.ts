@@ -7,6 +7,7 @@ import { save } from "./artifacts.js";
 import { canonical } from "./journal.js";
 
 const nativeModes = [
+  "overview",
   "stability",
   "samples",
   "trend",
@@ -41,8 +42,17 @@ export async function runNativeBaseline(
 ): Promise<void | 1> {
   const report = (value: object) => writeJsonReport(io.stdout, value);
   const mode = rest.shift();
-  const { createRecordingTimingBaseline, mergeTimingBaselines, validateRecordingTimingBaseline } =
+  const { buildTimingBaseline, mergeTimingBaselines, validateRecordingTimingBaseline } =
     await import("./samples.js");
+  if (mode === "overview") {
+    done();
+    if (!rest.length) throw new Error("expected baselines");
+    const { inspectTimingBaseline } = await import("./samples.js");
+    const rows = [];
+    for (const file of rest) rows.push({ file, ...inspectTimingBaseline(await timingFile(file)) });
+    await report(rows);
+    return;
+  }
   if (mode === "stability") {
     const { baselineStability } = await import("./optimization.js");
     await report(baselineStability(await timingFile(files(1)[0])));
@@ -97,7 +107,8 @@ export async function runNativeBaseline(
     return;
   }
   const current = mode === "update" ? option("--baseline") : undefined;
-  const window = mode === "update" ? Number(option("--window")) : undefined;
+  const requested = option("--window");
+  const window = mode === "update" || requested !== undefined ? Number(requested) : undefined;
   if (mode === "update" ? !current : mode !== "create")
     throw new Error("expected create or update --baseline FILE --window N");
   const base = current ? await read(current) : undefined;
@@ -107,11 +118,7 @@ export async function runNativeBaseline(
   async function* sources() {
     for (const name of rest) yield input(name);
   }
-  const next = await createRecordingTimingBaseline(sources(), { profile });
-  const result = base ? mergeTimingBaselines([base, next], window) : next;
-  if (base && next.duplicatesIgnored !== undefined) {
-    result.duplicatesIgnored = (result.duplicatesIgnored ?? 0) + next.duplicatesIgnored;
-  }
+  const result = await buildTimingBaseline(sources(), profile, window, base);
   await emit(result);
   return;
 }

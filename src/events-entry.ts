@@ -58,3 +58,4 @@ export {
   type SuiteOptions,
 } from "./suite.js";
 export { recordingPolicyCoverage, diffRecordingPolicies } from "./policy-analysis.js";
+export { baselineOverview } from "./samples.js";

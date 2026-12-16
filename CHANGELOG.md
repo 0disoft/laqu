@@ -5,6 +5,8 @@ Notable user-facing changes to `@0disoft/laqu` are recorded here. The project fo
 
 ## [Unreleased]
 
+- 3.36.0 Build exact rolling baselines and list environment readiness.
+
 - 3.35.0 Show effective policy selectors and compare policy decisions.
 
 - 3.34.0 Load LQ3 checkpoint pages on demand.

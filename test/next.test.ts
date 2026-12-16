@@ -160,3 +160,34 @@ test("policy coverage and diff use actual selector priority on identical evidenc
   assert.equal(diff.steps.filter((s) => s.changed).length, 2);
   assert.equal(diff.after.status, "regression");
 });
+test("windowed baselines preserve order, duplicate counts and conflicts after eviction", async () => {
+  const a = await sample(11, "a"),
+    b = await sample(22, "b"),
+    c = await sample(33, "c");
+  const inputs = [a, b, c, a, c];
+  const result = await api.createRecordingTimingBaseline(inputs.map(source), {
+    profile: "ci",
+    window: 2,
+  });
+  const expected = await api.createRecordingTimingBaseline([b, c].map(source), { profile: "ci" });
+  assert.deepEqual(result, { ...expected, duplicatesIgnored: 2 });
+  assert.equal(api.baselineOverview([result, expected]).length, 2);
+  await assert.rejects(
+    api.createRecordingTimingBaseline([a, b, await sample(12, "a")].map(source), {
+      profile: "ci",
+      window: 1,
+    }),
+    /conflicting sample/,
+  );
+  const dir = await mkdtemp(join(tmpdir(), "laqu-base-"));
+  try {
+    const path = join(dir, "base");
+    await writeFile(
+      path,
+      cli(["baseline", "create", "--v2", "--window", "1", "--profile", "ci", "-"], a),
+    );
+    assert.equal(JSON.parse(cli(["baseline", "overview", path]))[0].recordingCount, 1);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

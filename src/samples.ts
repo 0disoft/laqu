@@ -1,6 +1,7 @@
 import { analyze, policyV1, type RecordingComparisonPolicy } from "./journal-report.js";
 import type { Source } from "./verify.js";
-import { key } from "./journal.js";
+import { createHash } from "node:crypto";
+import { key, canonical } from "./journal.js";
 import { stepKey } from "./workflow-comparison.js";
 import { median, minTimingSamples, type SampleQuality } from "./timing-baseline.js";
 import { compareRepeatedTiming } from "./repeated-timing.js";
@@ -22,15 +23,51 @@ export {
 
 export async function createRecordingTimingBaseline(
   inputs: Iterable<Source> | AsyncIterable<Source>,
-  options: { profile: string },
+  options: { profile: string; window?: number },
 ) {
+  return buildTimingBaseline(inputs, options.profile, options.window);
+}
+export async function buildTimingBaseline(
+  inputs: Iterable<Source> | AsyncIterable<Source>,
+  profile: string,
+  window?: number,
+  base?: TimingBaseline,
+) {
+  if (window !== undefined && (!Number.isSafeInteger(window) || window < 1))
+    throw new Error("invalid window");
   const rows: Sample[] = [];
+  const seen = new Map<string, string>();
+  let cursor = 0,
+    duplicates = 0;
+  function accept(row: Sample) {
+    if (window === undefined) {
+      rows.push(row);
+      return;
+    }
+    if (rows.length && canonical(rows[0]?.environment) !== canonical(row.environment))
+      throw new Error("different environments");
+    const id = JSON.stringify([row.runId, row.producerId]);
+    const hash = createHash("sha256").update(canonical(row)).digest("hex");
+    const previous = seen.get(id);
+    if (previous !== undefined) {
+      if (previous !== hash) throw new Error("conflicting sample");
+      duplicates++;
+      return;
+    }
+    seen.set(id, hash);
+    if (rows.length < window) rows.push(row);
+    else {
+      rows[cursor] = row;
+      cursor = (cursor + 1) % window;
+    }
+  }
+  if (base) for (const row of validateRecordingTimingBaseline(base).samples) accept(row);
   for await (const source of inputs) {
     const { report, steps, startedAt } = await analyze(source, { coverage: true });
     if (report.integrity !== "verified" || steps.truncated)
       throw new Error("verified complete evidence required");
     const { runId, producerId, digest, recordingEnvironment } = report;
-    rows.push({
+    accept({
       startedAt,
       retryEvidence: retryEvidence(steps),
       runId,
@@ -66,7 +103,12 @@ export async function createRecordingTimingBaseline(
       ),
     });
   }
-  return summarize(options.profile, rows);
+  const result = summarize(
+    profile,
+    cursor ? [...rows.slice(cursor), ...rows.slice(0, cursor)] : rows,
+  );
+  if (duplicates) result.duplicatesIgnored = duplicates;
+  return result;
 }
 
 export function mergeTimingBaselines(inputs: TimingBaseline[], window?: number) {
@@ -241,4 +283,8 @@ export function timingTrend(
                 : "flat",
       };
     });
+}
+export function baselineOverview(inputs: readonly TimingBaseline[]) {
+  if (!inputs.length) throw new Error("expected baselines");
+  return inputs.map(inspectTimingBaseline);
 }
