@@ -10,6 +10,7 @@ import {
 import {
   decideEvidence,
   ruleForStep,
+  type ExplanationDetails,
   recordingComparisonEvidence,
   compileRecordingPolicy,
   type RecordingPolicyRule,
@@ -263,19 +264,23 @@ function preparePolicy(
           byStep: new Map(baseline.steps.map((step) => [stepKey(step), step])),
         }
       : undefined;
-  function evaluate(r: RecordingComparisonReport) {
-    return apply(recordingComparisonEvidence(evidence(r)), r.candidate.recordingEnvironment, [
-      r.baseline.integrity,
-      r.candidate.integrity,
-    ]);
+  function evaluate(r: RecordingComparisonReport, details?: ExplanationDetails) {
+    return apply(
+      recordingComparisonEvidence(evidence(r)),
+      r.candidate.recordingEnvironment,
+      [r.baseline.integrity, r.candidate.integrity],
+      undefined,
+      details,
+    );
   }
   function apply(
     input: ReturnType<typeof recordingComparisonEvidence>,
     environment: Verifier["env"],
     integrity: string[],
     only?: (typeof compiled.rules)[number],
+    details?: ExplanationDetails,
   ) {
-    const decision = decideEvidence(input, environment, compiled, stats, undefined, only);
+    const decision = decideEvidence(input, environment, compiled, stats, details, only);
     const attemptChecks = [];
     if (policy.attemptPolicy && decision.status !== "indeterminate") {
       const { maxFailedAttemptTimeMs: budget, maxFirstAttemptIncreasePercent: pct } =
@@ -377,4 +382,42 @@ export async function incrementalDecisions(
   const decision = session.evaluate(comparison(a, b));
   await emit({ ...decision, phase: "final" });
   return decision;
+}
+
+export function explainRecordingPolicy(
+  report: RecordingComparisonReport,
+  policy: RecordingComparisonPolicy,
+  options?: { timingBaseline: TimingBaseline; profile: string },
+) {
+  const details: ExplanationDetails = { checks: [], unresolvedSteps: [] };
+  const decision = preparePolicy(policy, options).evaluate(report, details);
+  const input = (r: RecordingInspectionReport) => ({
+    runId: r.runId,
+    producerId: r.producerId,
+    digest: r.digest,
+    integrity: r.integrity,
+    analysis: r.analysis,
+  });
+  return {
+    schema: "laqu.compare-explanation" as const,
+    version: 2 as const,
+    inputs: { baseline: input(report.baseline), candidate: input(report.candidate) },
+    decision,
+    ...details,
+    ...(options && { profile: options.profile, baselineProfile: options.timingBaseline.profile }),
+  };
+}
+export async function preflightRecordingPolicy(
+  input: Source,
+  policy: RecordingComparisonPolicy,
+  options?: { timingBaseline: TimingBaseline; profile: string },
+) {
+  const data = await analyze(input, { coverage: true });
+  const explanation = explainRecordingPolicy(comparison(data, data), policy, options);
+  return {
+    ready: explanation.decision.status !== "indeterminate",
+    issues: explanation.decision.issues,
+    missingAttempts: explanation.decision.attemptChecks.filter((c) => c.status === "indeterminate"),
+    analysis: data.report.analysis,
+  };
 }

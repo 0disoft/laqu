@@ -10,7 +10,8 @@ import { compileRecordingPolicy } from "./recording-policy.js";
 import {
   compareRecordings,
   inspectRecording,
-  evaluateRecordingPolicy,
+  explainRecordingPolicy,
+  preflightRecordingPolicy,
   evaluateRecordingComparison,
 } from "./journal-report.js";
 import { readEventRecords } from "./verify.js";
@@ -142,10 +143,28 @@ export async function journalCommand(args: readonly string[], io: CliIO) {
     flag("--v2");
     flag("--json");
     if (command === "policy") {
+      const recording = option("--recording"),
+        base = option("--baseline"),
+        profile = option("--profile");
+      if (((base || profile) && !recording) || (profile && !base))
+        throw new Error("expected --recording and --baseline");
       const [mode, path] = files(2);
       if (mode !== "validate") throw new Error("expected policy validate");
       const value = await rulesFile(path);
-      const compiled = compileRecordingPolicy(policyV1(value));
+      const compiled = compileRecordingPolicy(policyV1(value, false));
+      if (recording) {
+        const timingBaseline = base ? await timingFile(base) : undefined;
+        const result = await preflightRecordingPolicy(
+          input(recording),
+          value,
+          timingBaseline
+            ? { timingBaseline, profile: profile ?? timingBaseline.profile }
+            : undefined,
+        );
+        await report(result);
+        if (!result.ready) throw new Error("insufficient evidence");
+        return;
+      }
       await report({
         schema: "laqu.policy-validation",
         version: 2,
@@ -339,6 +358,10 @@ export async function journalCommand(args: readonly string[], io: CliIO) {
       if (strict && r.integrity !== "verified") throw new Error("verified completion required");
       return;
     }
+    const explain = flag("--explain-json"),
+      summary = option("--summary-file"),
+      github = flag("--github-summary"),
+      format = option("--summary-format");
     const incremental = flag("--incremental-decisions");
     const timing = option("--timing-baseline"),
       profile = option("--profile");
@@ -348,6 +371,13 @@ export async function journalCommand(args: readonly string[], io: CliIO) {
     flag("--step-metrics");
     flag("--by-step");
     const [a, b] = files(2);
+    if (
+      ((explain || summary || github || format) && (!policy || incremental)) ||
+      (explain && decision) ||
+      (github && summary) ||
+      (format && ((!summary && !github) || !["text", "markdown"].includes(format)))
+    )
+      throw new Error("incompatible report arguments");
     if ((a === "-" && b === "-") || (gate && policy) || (decision && !policy))
       throw new Error("incompatible comparison arguments");
     if ((timing || profile) && !(timing && profile && policy))
@@ -364,17 +394,31 @@ export async function journalCommand(args: readonly string[], io: CliIO) {
       if (d.status === "regression") return 1;
       return;
     }
-    const r = await compareRecordings(input(a), input(b), limits);
-    const result = policy
-      ? evaluateRecordingPolicy(
+    const r = await compareRecordings(input(a), input(b), {
+      ...limits,
+      coverage: limits.coverage || explain || !!summary || github,
+    });
+    const explanation = policy
+      ? explainRecordingPolicy(
           r,
           await rulesFile(policy),
           timing && profile ? { timingBaseline: await timingFile(timing), profile } : undefined,
         )
-      : gate
-        ? evaluateRecordingComparison(r)
-        : undefined;
-    await report(decision && result ? result : r);
+      : undefined;
+    const result = explanation?.decision ?? (gate ? evaluateRecordingComparison(r) : undefined);
+    if (explanation && (summary || github)) {
+      const { formatRecordingPolicyExplanation } = await import("./native-format.js");
+      const body = formatRecordingPolicyExplanation(
+        explanation,
+        format === "text" ? "text" : format === "markdown" || github ? "markdown" : "text",
+      );
+      if (github) {
+        const path = io.env["GITHUB_STEP_SUMMARY"];
+        if (!path) throw new Error("GITHUB_STEP_SUMMARY required");
+        await import("node:fs/promises").then((fs) => fs.appendFile(path, "\n" + body + "\n"));
+      } else await save(summary!, [body]);
+    }
+    await report(explain && explanation ? explanation : decision && result ? result : r);
     if (result?.status === "indeterminate") throw new Error("indeterminate comparison");
     if (result?.status === "regression") return 1;
     return;

@@ -153,7 +153,7 @@ export type PolicyExplanationWithTiming = Omit<
   };
 };
 
-interface ExplanationDetails {
+export interface ExplanationDetails {
   readonly checks: CheckWithTiming[];
   readonly unresolvedSteps: UnresolvedEvidence[];
 }

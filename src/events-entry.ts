@@ -39,3 +39,6 @@ export { incrementalDecisions } from "./journal-report.js";
 export { mergeRecordingStreams } from "./merge.js";
 
 export { inspectTimingBaseline, compareTimingBaselines } from "./samples.js";
+
+export { explainRecordingPolicy, preflightRecordingPolicy } from "./journal-report.js";
+export { formatRecordingPolicyExplanation } from "./native-format.js";

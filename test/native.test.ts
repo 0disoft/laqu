@@ -191,3 +191,26 @@ test("repeated timing requires qualified samples, reports failures and checks ea
   assert.equal(compareTimingBaselines(a, b, policy).status, "indeterminate");
   assert.equal(mergeTimingBaselines([a, b], 2).recordingCount, 2);
 });
+
+import {
+  explainRecordingPolicy,
+  formatRecordingPolicyExplanation,
+  preflightRecordingPolicy,
+} from "../src/events-entry.js";
+test("explanation matches decision and preflight detects absent rules", async () => {
+  const text = (await fixture()).stderr.text(),
+    r = await compareRecordings(source(text), source(text));
+  const p = { version: 2 as const, rules: [{ workflowKey: "ci", failOnNewFailure: true }] };
+  const explanation = explainRecordingPolicy(r, p);
+  assert.deepEqual(explanation.decision, evaluateRecordingPolicy(r, p));
+  assert.match(formatRecordingPolicyExplanation(explanation, "markdown"), /ci \/ default/);
+  assert.equal(
+    (
+      await preflightRecordingPolicy(source(text), {
+        ...p,
+        rules: [{ workflowKey: "missing", failOnNewFailure: true }],
+      })
+    ).ready,
+    false,
+  );
+});

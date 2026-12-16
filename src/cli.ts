@@ -62,7 +62,7 @@ try {
   if (
     args[0] === "recover" ||
     (args[0] === "inspect" && args.includes("--integrity")) ||
-    (args[0] === "policy" && args.includes("--v2")) ||
+    (args[0] === "policy" && (args.includes("--v2") || args.includes("--recording"))) ||
     args[0] === "analyze" ||
     args[0] === "index" ||
     args[0] === "merge" ||
