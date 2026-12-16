@@ -17,8 +17,10 @@ export async function* iterateProgress<T>(
     options.signal?.throwIfAborted();
     for await (const item of source) {
       options.signal?.throwIfAborted();
+      const value = await item;
+      options.signal?.throwIfAborted();
       task.advance(1);
-      yield item;
+      yield value;
       options.signal?.throwIfAborted();
     }
     options.signal?.throwIfAborted();

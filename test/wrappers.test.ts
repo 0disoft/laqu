@@ -97,6 +97,29 @@ test("breaking or throwing in the consumer closes the source and cancels the tas
   }
 });
 
+test("iterate counts only delivered promise values from an async iterator", async () => {
+  const { runtime, last } = recorder();
+  const original = new Error("rejected item");
+  const source: AsyncIterable<Promise<number>> = {
+    [Symbol.asyncIterator]() {
+      let first = true;
+      return {
+        async next() {
+          const value = first ? Promise.resolve(42) : Promise.reject(original);
+          first = false;
+          return { done: false, value };
+        },
+      };
+    },
+  };
+  const iterator = runtime.iterate(source);
+  deepStrictEqual(await iterator.next(), { done: false, value: 42 });
+  await rejects(iterator.next(), (error) => error === original);
+  await runtime.close();
+  strictEqual(last().status, "failed");
+  deepStrictEqual(last().ownProgress, { kind: "counter", current: 1 });
+});
+
 test("source errors preserve identity and fail the task", async () => {
   const { runtime, last } = recorder();
   const original = new Error("source failed");
