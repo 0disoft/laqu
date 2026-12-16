@@ -108,6 +108,10 @@ export async function runNativeBaseline(
     for (const name of rest) yield input(name);
   }
   const next = await createRecordingTimingBaseline(sources(), { profile });
-  await emit(base ? mergeTimingBaselines([base, next], window) : next);
+  const result = base ? mergeTimingBaselines([base, next], window) : next;
+  if (base && next.duplicatesIgnored !== undefined) {
+    result.duplicatesIgnored = (result.duplicatesIgnored ?? 0) + next.duplicatesIgnored;
+  }
+  await emit(result);
   return;
 }

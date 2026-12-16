@@ -694,6 +694,23 @@ test("report CLI, bounded spooling, index and baseline commands", async () => {
       JSON.parse(await readFile(join(dir, "unescaped"), "utf8")),
       JSON.parse(stdout),
     );
+    execute("baseline create a --profile ci --output initial");
+    const update = "baseline update --baseline initial --window 3";
+    for (const [files, duplicates] of [
+      ["b b", 1],
+      ["b a b a", 3],
+    ] as const) {
+      const updated = JSON.parse(execute(update + " " + files));
+      assert.equal(updated.duplicatesIgnored, duplicates);
+      assert.deepEqual(
+        updated,
+        JSON.parse(execute("baseline create --v2 --profile ci a " + files)),
+      );
+    }
+    execute("baseline update --baseline initial --window 1 b b --output rolling");
+    const rolling = JSON.parse(execute("baseline inspect rolling --quality"));
+    assert.equal(rolling.recordingCount, 1);
+    assert.equal(rolling.duplicatesIgnored, 1);
     execute("baseline create a b --profile ci --output base");
     assert.equal(JSON.parse(execute("baseline samples base")).length, 2);
     assert.equal(
