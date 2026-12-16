@@ -634,7 +634,7 @@ export function compileRecordingPolicy(value: unknown, native = false): Compiled
       if (item["workflowPath"] !== undefined) {
         const parts = item["workflowPath"];
         if (!Array.isArray(parts)) throw new Error("invalid workflow path");
-        rule.workflowPath = parts.map((v) => policyIdentity(v, path + ".workflowPath"));
+        rule.workflowPath = Array.from(parts, (v) => policyIdentity(v, path + ".workflowPath"));
       }
       if (item["invocationKey"] !== undefined)
         rule.invocationKey = policyIdentity(item["invocationKey"], path + ".invocationKey");

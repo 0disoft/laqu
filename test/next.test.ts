@@ -421,3 +421,18 @@ test("concurrency recommendation includes the exact 15 percent boundary", async 
     assert.equal(row.recommended, extra <= 15 ? 1 : 2);
   }
 });
+
+test("policy evaluation rejects a missing path segment before matching steps", async () => {
+  const text = await sample();
+  const report = await api.compareRecordings(source(text), source(text));
+  const workflowPath: string[] = [];
+  const policy = {
+    version: 2 as const,
+    rules: [{ workflowKey: "ci", workflowPath, failOnNewFailure: true }],
+  };
+  assert.equal(api.evaluateRecordingPolicy(report, policy).status, "pass");
+  workflowPath.length = 1;
+  assert.throws(() => api.evaluateRecordingPolicy(report, policy), {
+    message: "policy.rules[0].workflowPath must be a non-empty string",
+  });
+});
