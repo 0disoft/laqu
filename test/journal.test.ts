@@ -308,6 +308,67 @@ test("sealed scope decisions survive a partial run but never grant an overall pa
 
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+test("incremental CLI separates provisional scopes from a missing or corrupt final seal", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "laqu-scope-"));
+  try {
+    const cli = fileURLToPath(new URL("../src/cli.js", import.meta.url));
+    const text = await sample();
+    await writeFile(join(dir, "before"), text);
+    await writeFile(
+      join(dir, "policy"),
+      JSON.stringify({ version: 2, rules: [{ workflowKey: "build", failOnNewFailure: true }] }),
+    );
+    function compare(input: string) {
+      const child = spawnSync(
+        process.execPath,
+        [cli, "compare", "before", "-", "--policy", "policy", "--incremental-decisions"],
+        { cwd: dir, input, encoding: "utf8" },
+      );
+      assert.equal(child.status, 2, child.stderr);
+      const rows = child.stdout
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+      return { rows, stderr: child.stderr };
+    }
+    const lines = text.trim().split("\n");
+    const last = JSON.parse(lines.pop()!);
+    assert.equal(last.type, "run.finished");
+    const partial = compare(
+      lines
+        .map((line) => {
+          const event = JSON.parse(line);
+          delete event.scopeDigest;
+          return JSON.stringify(event);
+        })
+        .join("\n"),
+    );
+    assert.match(partial.stderr, /indeterminate comparison/);
+    assert.deepEqual(
+      partial.rows.map((row) => [row.schema, row.scope?.stepId, row.phase, row.status]),
+      [
+        ["laqu.scope-decision", "a", "provisional", "pass"],
+        ["laqu.scope-decision", "b", "provisional", "pass"],
+        ["laqu.compare-decision", undefined, "final", "indeterminate"],
+      ],
+    );
+    assert.equal(partial.rows[2].issues[0].reason, "missing-final-summary");
+    const corrupt = compare(
+      [...lines, JSON.stringify({ ...last, contentDigest: "0".repeat(64) })].join("\n"),
+    );
+    assert.match(corrupt.stderr, /digest mismatch/);
+    assert.deepEqual(
+      corrupt.rows.map((row) => [row.schema, row.scope?.stepId, row.phase, row.status]),
+      [
+        ["laqu.scope-decision", "a", "final", "pass"],
+        ["laqu.scope-decision", "b", "final", "pass"],
+      ],
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("native CLI chains migration, recovery, indexed replay, merge, sample updates and policy decisions", async () => {
   const dir = await mkdtemp(join(tmpdir(), "laqu-native-"));
   try {
