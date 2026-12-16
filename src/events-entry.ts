@@ -50,6 +50,8 @@ export { baselineSamples, timingTrend } from "./samples.js";
 export { retryCost, baselineStability, simulateConcurrency } from "./optimization.js";
 
 export {
+  analyzeRecording,
+  type AnalysisOptions,
   analyzeRecordingSuite,
   formatRecordingSuite,
   type RecordingSuite,

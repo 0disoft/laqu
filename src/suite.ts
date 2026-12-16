@@ -9,7 +9,7 @@ import {
   type RecordingComparisonOptions,
 } from "./journal-report.js";
 import { profileCollector, compareProfiles } from "./critical-path.js";
-import { retrySummary } from "./optimization.js";
+import { retrySummary, simulateEvidence } from "./optimization.js";
 import { formatRecordingPolicyExplanation } from "./native-format.js";
 import { defaultMaxEventLineBytes } from "./event-decoder.js";
 import { defaultStepRetention } from "./workflow-comparison.js";
@@ -35,6 +35,63 @@ export interface SuiteOptions {
   limits?: Omit<RecordingComparisonOptions, "coverage" | "includeStep">;
 }
 const digest = (v: unknown) => createHash("sha256").update(canonical(v)).digest("hex");
+export const singleSections = ["coverage", "criticalPath", "parallelism", "retryCost"] as const;
+export interface AnalysisOptions {
+  include?: readonly (typeof singleSections)[number][];
+  limits?: SuiteOptions["limits"];
+  concurrency?: readonly number[];
+}
+async function collect(
+  input: Source,
+  include: readonly string[],
+  settings: RecordingComparisonOptions,
+) {
+  const collector =
+    include.includes("criticalPath") || include.includes("parallelism")
+      ? profileCollector()
+      : undefined;
+  const data = await analyze(
+    input,
+    { ...settings, coverage: include.includes("coverage") },
+    undefined,
+    collector?.observe,
+  );
+  return {
+    data,
+    profiles: data.report.integrity === "verified" ? collector?.finish(data.plans) : undefined,
+  };
+}
+export async function analyzeRecording(input: Source, options: AnalysisOptions = {}) {
+  const include = [...(options.include ?? singleSections)];
+  if (include.some((k) => !singleSections.includes(k)))
+    throw new Error("invalid analysis sections");
+  const levels = options.concurrency && [...new Set(options.concurrency)];
+  if (levels && (!levels.length || levels.some((n) => !Number.isSafeInteger(n) || n < 1)))
+    throw new Error("positive concurrency levels required");
+  const { data, profiles } = await collect(input, include, options.limits ?? {});
+  return {
+    schema: "laqu.analysis" as const,
+    version: 1 as const,
+    integrity: data.report.integrity,
+    digest: data.report.digest,
+    ...(include.includes("coverage") && { coverage: data.report.analysis }),
+    ...(include.includes("criticalPath") && {
+      criticalPath:
+        profiles?.map(({ steps: _steps, parallelism: _parallelism, ...path }) => path) ?? null,
+    }),
+    ...(include.includes("parallelism") && {
+      parallelism:
+        profiles?.map(({ workflowKey, workflowPath, invocationKey, parallelism }) => ({
+          workflowKey,
+          workflowPath,
+          invocationKey,
+          ...parallelism,
+        })) ?? null,
+    }),
+    ...(include.includes("retryCost") && { retryCost: retrySummary(data.steps) }),
+    ...(levels && { simulation: simulateEvidence(data, levels) }),
+  };
+}
 export async function analyzeRecordingSuite(options: SuiteOptions) {
   const { baseline, candidate, limits = {}, include: requested = sections } = options;
   if (!Array.isArray(requested)) throw new Error("invalid report sections");
@@ -52,33 +109,21 @@ export async function analyzeRecordingSuite(options: SuiteOptions) {
     maxStepTasks: limits.maxStepTasks ?? defaultStepRetention.maxTasks,
     maxStepBytes: limits.maxStepBytes ?? defaultStepRetention.maxBytes,
   };
-  async function read(input: Source) {
-    const profiles = include.includes("criticalPath") ? profileCollector() : undefined;
-    const data = await analyze(
-      input,
-      {
-        ...effective,
-        ...(limits.signal && { signal: limits.signal }),
-        coverage: include.includes("coverage"),
-      },
-      undefined,
-      profiles?.observe,
-    );
-    return {
-      data,
-      profiles: data.report.integrity === "verified" ? profiles?.finish(data.plans) : undefined,
-    };
-  }
-  const a = await read(baseline),
-    b = await read(candidate);
-  const report = comparison(a.data, b.data);
-  const explanation = policy
-    ? explainRecordingPolicy(
-        report,
-        policy,
-        timingBaseline && profile ? { timingBaseline, profile } : undefined,
-      )
-    : undefined;
+  const settings = { ...effective, ...(limits.signal && { signal: limits.signal }) };
+  const a = await collect(baseline, include, settings),
+    b = await collect(candidate, include, settings);
+  const report =
+    policy || include.includes("comparison") || include.includes("timing")
+      ? comparison(a.data, b.data)
+      : undefined;
+  const explanation =
+    policy && report
+      ? explainRecordingPolicy(
+          report,
+          policy,
+          timingBaseline && profile ? { timingBaseline, profile } : undefined,
+        )
+      : undefined;
   const provenance = {
     version: packageVersion,
     baselineDigest: a.data.report.digest,
@@ -97,24 +142,25 @@ export async function analyzeRecordingSuite(options: SuiteOptions) {
     ...(include.includes("coverage") && {
       coverage: { baseline: a.data.report.analysis, candidate: b.data.report.analysis },
     }),
-    ...(include.includes("comparison") && { comparison: report }),
+    ...(report && include.includes("comparison") && { comparison: report }),
     ...(include.includes("criticalPath") && {
       criticalPath: a.profiles && b.profiles ? compareProfiles(a.profiles, b.profiles) : null,
     }),
     ...(include.includes("retryCost") && {
       retryCost: { baseline: retrySummary(a.data.steps), candidate: retrySummary(b.data.steps) },
     }),
-    ...(include.includes("timing") && {
-      timing: report.steps.matched.map(
-        ({ workflowKey, workflowPath, invocationKey, stepId, metrics }) => ({
-          workflowKey,
-          workflowPath,
-          invocationKey,
-          stepId,
-          metrics,
-        }),
-      ),
-    }),
+    ...(report &&
+      include.includes("timing") && {
+        timing: report.steps.matched.map(
+          ({ workflowKey, workflowPath, invocationKey, stepId, metrics }) => ({
+            workflowKey,
+            workflowPath,
+            invocationKey,
+            stepId,
+            metrics,
+          }),
+        ),
+      }),
     ...(explanation && { explanation }),
   };
 }

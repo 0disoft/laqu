@@ -74,7 +74,12 @@ export async function simulateConcurrency(input: Source, levels: readonly number
   const concurrencyLevels = [...new Set(levels)];
   if (!concurrencyLevels.length || concurrencyLevels.some((n) => !Number.isSafeInteger(n) || n < 1))
     throw new Error("positive concurrency levels required");
-  const { steps, plans } = await analyze(input, {});
+  return simulateEvidence(await analyze(input, {}), concurrencyLevels);
+}
+export function simulateEvidence(
+  { steps, plans }: Awaited<ReturnType<typeof analyze>>,
+  concurrencyLevels: readonly number[],
+) {
   if (!steps.final || steps.truncated) throw new Error("complete verified evidence required");
   return [...plans.values()].map((plan) => {
     const { workflowKey, workflowPath, invocationKey } = plan;

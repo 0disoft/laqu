@@ -23,6 +23,17 @@ export async function runAnalysis(
     return;
   }
   const levels = option("--simulate-concurrency");
+  const include = option("--include");
+  if (include) {
+    const { analyzeRecording, singleSections } = await import("./suite.js");
+    await report(
+      await analyzeRecording(input(files(1)[0]), {
+        include: sectionList(include, singleSections),
+        ...(levels && { concurrency: levels.split(",").map(Number) }),
+      }),
+    );
+    return;
+  }
   if (levels || flag("--retry-cost")) {
     const { simulateConcurrency, retryCost } = await import("./optimization.js");
     const file = input(files(1)[0]);

@@ -45,3 +45,24 @@ test("report details distinguish invocation keys", async () => {
   assert.match(cli(["report", "--help"]), /--include/);
   cli(["report", "a", "b", "--include", "bad"], "", 2);
 });
+test("combined analysis reads once and matches independent calculations", async () => {
+  const text = await sample();
+  let reads = 0;
+  const r = await api.analyzeRecording(
+    {
+      async *[Symbol.asyncIterator]() {
+        assert.equal(++reads, 1);
+        yield text;
+      },
+    },
+    { concurrency: [1, 2] },
+  );
+  assert.equal(reads, 1);
+  assert.deepEqual(r.criticalPath, await api.criticalPaths(source(text)));
+  assert.deepEqual(r.retryCost, await api.retryCost(source(text)));
+  assert.deepEqual(r.simulation, await api.simulateConcurrency(source(text), [1, 2]));
+  assert.equal(r.parallelism?.length, 2);
+  const result = JSON.parse(cli(["analyze", "-", "--include", "retry-cost,coverage"], text));
+  assert.equal(result.coverage.observed, 4);
+  assert.ok(!("criticalPath" in result));
+});
