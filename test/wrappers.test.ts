@@ -183,6 +183,27 @@ test("meter passes binary content through and counts UTF-8 bytes", async () => {
   });
 });
 
+test("object meters forward undefined chunks in order and count them", async () => {
+  const { runtime, last } = recorder();
+  const values = [1, undefined, 2];
+  const received: unknown[] = [];
+  await pipeline(
+    Readable.from(values),
+    runtime.meter(runtime.createTask("objects"), { objectMode: true, highWaterMark: 1 }),
+    new Writable({
+      objectMode: true,
+      write(chunk: unknown, _encoding, callback) {
+        received.push(chunk);
+        callback();
+      },
+    }),
+  );
+  await runtime.close();
+  deepStrictEqual(received, values);
+  strictEqual(last().status, "succeeded");
+  deepStrictEqual(last().ownProgress, { kind: "counter", current: 3 });
+});
+
 test("object meters preserve object identity and support custom sizes", async () => {
   for (const custom of [false, true]) {
     const { runtime, last } = recorder();

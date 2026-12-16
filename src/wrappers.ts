@@ -57,7 +57,11 @@ export function createMeter(task: TaskHandle, options: MeterOptions = {}): Trans
           throw new RangeError("chunk size must be a non-negative finite number");
         }
         task.advance(size);
-        callback(null, chunk);
+        if (chunk === undefined) {
+          // Transform callbacks treat undefined as no output, even in object mode.
+          this.push(chunk);
+          callback();
+        } else callback(null, chunk);
       } catch (error) {
         callback(asError(error));
       }
