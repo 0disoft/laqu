@@ -200,11 +200,13 @@ export async function journalCommand(args: readonly string[], io: CliIO) {
     if (command === "index") {
       const interval = Number(option("--interval") ?? 1024),
         budget = Number(option("--max-index-bytes") ?? Number.MAX_SAFE_INTEGER);
+      const mode = rest.length === 2 ? rest.shift() : "create";
       const [path] = files(1);
-      const { buildIndex, indexLines } = await import("./seek.js");
-      const index = await buildIndex(path, interval, budget);
-      await save(path + ".laqu-index", indexLines(index, budget));
-      await report({ checkpoints: index.data.points.length });
+      const { inspectIndex, writeIndex } = await import("./seek.js");
+      if (mode === "inspect") await report(await inspectIndex(path));
+      else if (mode === "create" || mode === "rebuild")
+        await report(await writeIndex(path, interval, budget, mode === "rebuild", io.signal));
+      else throw new Error("invalid index command");
       return;
     }
     if (command === "merge") {

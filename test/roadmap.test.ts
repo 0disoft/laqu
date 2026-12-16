@@ -107,7 +107,7 @@ test("recording detail preserves the terminal snapshot and messages", async () =
   );
 });
 
-import { mkdtemp, readFile, rm, readdir } from "node:fs/promises";
+import { mkdtemp, writeFile, readFile, rm, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { publish, withSpool } from "../src/artifacts.js";
@@ -125,5 +125,31 @@ test("portable publication is exclusive and one-shot inputs are bounded", async 
     assert.deepEqual(await readdir(dir), ["out"]);
   } finally {
     await rm(dir, { recursive: true, force: true });
+  }
+});
+
+import { inspectIndex, writeIndex, seekInput } from "../src/seek.js";
+test("streamed indexes cross pages, detect staleness and rebuild", async () => {
+  const d = await mkdtemp(join(tmpdir(), "laqu-index-"));
+  try {
+    const t = createTestRecording();
+    for (let i = 0; i < 300; i++) t.runtime.log("msg" + i);
+    await t.close();
+    const path = join(d, "run"),
+      text = t.stderr.text();
+    await writeFile(path, text);
+    await writeIndex(path, 1, 1000000);
+    assert.equal((await inspectIndex(path)).status, "valid");
+    const target = { field: "sequence" as const, value: 125, end: 134 };
+    assert.deepEqual(
+      await seekInput(path, source("bad"), target).toArray(),
+      await seekInput(undefined, source(text), target).toArray(),
+    );
+    await writeFile(path, text + "\n");
+    assert.equal((await inspectIndex(path)).status, "stale");
+    await writeIndex(path, 2, 1000000, true);
+    assert.equal((await inspectIndex(path)).status, "valid");
+  } finally {
+    await rm(d, { recursive: true, force: true });
   }
 });

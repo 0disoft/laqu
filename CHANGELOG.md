@@ -5,6 +5,8 @@ Notable user-facing changes to `@0disoft/laqu` are recorded here. The project fo
 
 ## [Unreleased]
 
+- 3.25.0 Stream index creation and page checkpoint directories.
+
 - 3.24.0 Support bounded stdin spooling and portable output publication.
 
 - 3.23.0 Choose full, balanced or lifecycle recording detail.

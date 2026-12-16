@@ -89,7 +89,7 @@ export function indexLines(index: Awaited<ReturnType<typeof buildIndex>>, maxByt
   if (start + length + 16 > maxBytes) throw new Error("index exceeds budget");
   return ["LQ2:" + String(length).padStart(12, "0"), header, ...blocks];
 }
-function locate(points: readonly Omit<Point, "active">[], target: Target) {
+function locate(points: readonly Pick<Point, "sequence" | "elapsedMs">[], target: Target) {
   let lo = 0,
     hi = points.length;
   while (lo < hi) {
@@ -115,6 +115,26 @@ async function cached(path: string, target: Target) {
         return b.toString();
       }
       const prefix = await read(0, 16);
+      if (prefix.startsWith("LQ3:")) {
+        const root = await directory(size, read);
+        if (root.stamp !== (await stamp(path))) return;
+        const page = locate(root.pages, target);
+        if (page < 0) return;
+        const points: Directory[] = [];
+        for (let j = page; j < root.pages.length; j++) {
+          const block = root.pages[j]!;
+          const entries: Directory[] = JSON.parse(await read(block.start, block.size));
+          if (checksum(entries) !== block.digest) return;
+          points.push(...entries);
+          if (target.end !== undefined && entries.at(-1)![target.field] > target.end) break;
+        }
+        const i = locate(points, target);
+        if (i < 0) return;
+        const first = points[i]!;
+        const active: TaskData[] = JSON.parse(await read(first.start, first.size));
+        if (checksum(active) !== first.digest) return;
+        return { points: points.slice(i), active };
+      }
       if (prefix.startsWith("LQ2:")) {
         const n = Number(prefix.slice(4));
         const {
@@ -256,4 +276,163 @@ export function seekInput(
   limit = defaultMaxEventLineBytes,
 ) {
   return Readable.from(seek(path, input, target, limit));
+}
+
+import { publish, save } from "./artifacts.js";
+import { rename, unlink } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+type Page = { sequence: number; elapsedMs: number; start: number; size: number; digest: string };
+type Root = { stamp: string; interval: number; checkpoints: number; pages: Page[] };
+async function directory(size: number, read: (offset: number, n: number) => Promise<string>) {
+  const n = Number(await read(size - 12, 12));
+  const { data, hash }: { data: Root; hash: string } = JSON.parse(await read(size - 12 - n, n));
+  if (checksum(data) !== hash) throw new Error("invalid index directory");
+  return data;
+}
+export async function inspectIndex(path: string) {
+  const name = path + ".laqu-index";
+  const file = await open(name, "r").catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return;
+    throw error;
+  });
+  if (!file) return { status: "missing" };
+  try {
+    const size = (await file.stat()).size;
+    const read = async (start: number, n: number) => {
+      if (!Number.isSafeInteger(n) || n < 0 || n > 67108864 || start < 0 || start + n > size)
+        throw new Error("invalid index range");
+      const b = Buffer.alloc(n);
+      if ((await file.read(b, 0, n, start)).bytesRead !== n) throw new Error("short read");
+      return b.toString();
+    };
+    const magic = await read(0, 4);
+    if (magic !== "LQ3:") {
+      if (magic === "LQ2:" || magic.startsWith("{")) {
+        const valid = await cached(path, { field: "sequence", value: Number.MAX_SAFE_INTEGER });
+        return { status: valid ? "valid" : "legacy-or-stale", format: "legacy", size };
+      }
+      return { status: "unknown" };
+    }
+    const root = await directory(size, read);
+    const meta = {
+      size,
+      format: "LQ3",
+      checkpoints: root.checkpoints,
+      interval: root.interval,
+      pages: root.pages.length,
+      sourceBytes: (await stat(path)).size,
+    };
+    if (root.stamp !== (await stamp(path))) return { ...meta, status: "stale" };
+    for (const page of root.pages) {
+      const entries: Directory[] = JSON.parse(await read(page.start, page.size));
+      if (checksum(entries) !== page.digest) throw new Error("invalid directory page");
+      for (const entry of entries)
+        if (checksum(JSON.parse(await read(entry.start, entry.size))) !== entry.digest)
+          throw new Error("invalid checkpoint");
+    }
+    return { ...meta, status: "valid" };
+  } catch {
+    return { status: "invalid" };
+  } finally {
+    await file.close();
+  }
+}
+export async function writeIndex(
+  path: string,
+  interval: number,
+  budget: number,
+  rebuild = false,
+  signal?: AbortSignal,
+) {
+  if (
+    !Number.isSafeInteger(interval) ||
+    interval < 1 ||
+    !Number.isSafeInteger(budget) ||
+    budget < 1
+  )
+    throw new Error("invalid index limits");
+  const root: Root = { stamp: await stamp(path), interval, checkpoints: 0, pages: [] };
+  const name = path + ".laqu-index";
+  async function* lines() {
+    const state = new Verifier();
+    let offsetBytes = 0;
+    function block(data: string) {
+      offsetBytes += Buffer.byteLength(data);
+      if (offsetBytes > budget) throw new Error("index exceeds budget");
+      return data;
+    }
+    yield block("LQ3:000000000000");
+    let pending: Directory | undefined,
+      hash = createHash("sha256");
+    const entries: Directory[] = [];
+    function page() {
+      const first = entries[0]!,
+        text = canonical(entries);
+      root.pages.push({
+        sequence: first.sequence,
+        elapsedMs: first.elapsedMs,
+        start: offsetBytes,
+        size: Buffer.byteLength(text),
+        digest: checksum(entries),
+      });
+      entries.length = 0;
+      return block(text);
+    }
+    for await (const { text, offset } of scanLines(
+      createReadStream(path, signal ? { signal } : {}),
+      defaultMaxEventLineBytes,
+    )) {
+      const event: JournalEvent = JSON.parse(text);
+      if (state.sequence % interval === 0) {
+        if (pending) {
+          pending.hash = hash.digest("hex");
+          entries.push(pending);
+          if (entries.length === 128) yield page();
+          hash = createHash("sha256");
+        }
+        const active = state.checkpoint(),
+          data = canonical(active);
+        pending = {
+          sequence: event.sequence,
+          elapsedMs: event.elapsedMs,
+          offset,
+          prefix: state.digest,
+          hash: "",
+          start: offsetBytes,
+          size: Buffer.byteLength(data),
+          digest: checksum(active),
+        };
+        if (pending.size > 67108864) throw new Error("checkpoint too large");
+        root.checkpoints++;
+        yield block(data);
+      }
+      hash.update(text).update("\n");
+      state.apply(event, viewerEventLimits, "native");
+    }
+    if (!pending || state.integrity !== "verified" || root.stamp !== (await stamp(path)))
+      throw new Error("index requires stable verified input");
+    pending.hash = hash.digest("hex");
+    entries.push(pending);
+    yield page();
+    const footer = canonical({ data: root, hash: checksum(root) });
+    yield block(footer + String(Buffer.byteLength(footer)).padStart(12, "0"));
+  }
+  if (!rebuild) await publish(name, lines(), true);
+  else {
+    const current = await inspectIndex(path);
+    if (current.status === "missing") await publish(name, lines(), true);
+    else {
+      if (!("format" in current) || current.status === "legacy-or-stale")
+        throw new Error("unrecognized index, refusing replacement");
+      const temp = name + "." + randomUUID() + ".tmp";
+      await save(temp, lines());
+      try {
+        await rename(temp, name);
+      } catch (error) {
+        await unlink(temp);
+        throw error;
+      }
+    }
+  }
+  return { checkpoints: root.checkpoints };
 }
