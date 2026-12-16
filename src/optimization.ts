@@ -220,11 +220,14 @@ export async function simulateStepReduction(
       prerequisites: metrics.map(() => []),
       dependents: metrics.map(() => []),
     };
-    function estimate(factor: number) {
+    function estimate(remainingPercent: number) {
       const waits: number[] = [];
-      const execution = metrics.map(
-        (m, i) => m.executionMs * (plan.steps[i]!.id === stepId ? factor : 1),
-      );
+      const execution = metrics.map((m, i) => {
+        if (plan.steps[i]!.id !== stepId || remainingPercent === 100) return m.executionMs;
+        // Keep exact integer finish ties together when schedule releases ready steps.
+        const scaled = m.executionMs * remainingPercent;
+        return Number.isFinite(scaled) ? scaled / 100 : m.executionMs * (remainingPercent / 100);
+      });
       const elapsedMs = schedule(
         graph,
         metrics.map((m, i) => execution[i]! + m.retryWaitMs),
@@ -242,8 +245,8 @@ export async function simulateStepReduction(
       );
       return { elapsedMs, criticalPath: path.complete ? path.path.map((s) => s.id) : null };
     }
-    const before = estimate(1),
-      after = estimate(1 - reducePercent / 100);
+    const before = estimate(100),
+      after = estimate(100 - reducePercent);
     return {
       ...scope,
       available: true as const,

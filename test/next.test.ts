@@ -436,3 +436,30 @@ test("policy evaluation rejects a missing path segment before matching steps", a
     message: "policy.rules[0].workflowPath must be a non-empty string",
   });
 });
+
+test("step reduction releases simultaneous completions before scheduling queued work", async () => {
+  const t = createTestRecording();
+  const step = (id: string, ms: number, dependsOn: string[] = []) => ({
+    id,
+    title: id,
+    dependsOn,
+    task() {
+      t.clock.advance(ms);
+    },
+  });
+  await t.runtime.workflow(
+    [step("a", 100), step("b", 10), step("c", 10, ["b"]), step("d", 10, ["b"]), step("e", 100)],
+    { recordingKey: "ci", concurrency: 1 },
+  );
+  await t.close();
+  const [result] = await api.simulateStepReduction(source(t.stderr.text()), {
+    stepId: "a",
+    reducePercent: 90,
+    concurrency: 2,
+  });
+  assert.ok(result?.available);
+  assert.equal(result.before.elapsedMs, 130);
+  // Both slots free at 10 ms. C and D precede E, so E starts at 20 ms.
+  assert.equal(result.after.elapsedMs, 120);
+  assert.equal(result.savedMs, 10);
+});
