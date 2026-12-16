@@ -1,3 +1,4 @@
+import { createStats, counters } from "./output-stats.js";
 import { environment } from "./recording-environment.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { addAbortListener } from "node:events";
@@ -69,6 +70,7 @@ export function createRuntime(
   native = false,
 ): ProgressRuntime {
   assertRuntimeOptions(options);
+  const stats = options.outputStats === true ? createStats() : undefined;
   const timing = timingColumns(options.timing);
   const stderr = options.statusStream ?? options.stderr ?? process.stderr;
   const env = options.env ?? process.env;
@@ -109,6 +111,7 @@ export function createRuntime(
           options.recordingManifest,
           false,
           options.recording,
+          stats,
         )
       : undefined;
   const store = new TaskStore({
@@ -138,6 +141,7 @@ export function createRuntime(
       undefined,
       outputBudget,
     );
+    coordinator.stats = stats;
     if (
       decision.githubActions === undefined &&
       (env["GITHUB_ACTIONS"] === "true" || capability === "ci")
@@ -155,6 +159,7 @@ export function createRuntime(
       decision.githubActions,
       decision.githubActions === undefined ? undefined : github?.summaryFile,
     );
+    if (stats) counters.set(runtime, stats);
     if (options.manageProcessLifecycle === true) {
       runtime.manageProcessLifecycle();
     }

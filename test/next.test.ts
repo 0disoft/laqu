@@ -85,3 +85,25 @@ test("independent budgets reject required evidence loss and label optional profi
   assert.equal(suite.resourceUsage?.candidate.analysisStatus["criticalPath"]?.status, "complete");
   assert.equal(JSON.parse(cli(["analyze", "-", "--resource-usage"], text)).resourceUsage.plans, 2);
 });
+import { getOutputStats } from "../src/index.js";
+test("journal diagnostics count bytes without changing recorded events", async () => {
+  const t = createTestRecording({ outputStats: true, recording: { detail: "lifecycle" } });
+  const task = t.runtime.createTask("build");
+  task.advance(1);
+  task.advance(1);
+  task.succeed();
+  await t.close();
+  const stats = getOutputStats(t.runtime);
+  assert.ok(stats);
+  assert.equal(stats.progressUpdates, 2);
+  assert.equal(stats.skippedProgress, 2);
+  assert.equal(stats.recordedEvents, t.events().length);
+  assert.equal(
+    Object.values(stats.eventBytes).reduce((a, b) => a + b, 0),
+    Buffer.byteLength(t.stderr.text()),
+  );
+  assert.equal(stats.pendingBytes, 0);
+  const off = createTestRecording();
+  await off.close();
+  assert.equal(getOutputStats(off.runtime), undefined);
+});

@@ -52,6 +52,13 @@ export class LaquOutputError extends Error {
 }
 
 export class OutputCoordinator {
+  stats: import("./output-stats.js").OutputStats | undefined;
+  #sampleQueue() {
+    if (!this.stats) return;
+    this.stats.pendingFrames = this.#pendingCount;
+    this.stats.pendingBytes = this.#pendingBytes;
+    this.stats.peakPendingBytes = Math.max(this.stats.peakPendingBytes, this.#pendingBytes);
+  }
   readonly lease = { closed: false };
   readonly #screen: TerminalScreen;
   #waitingForDrain = false;
@@ -193,6 +200,7 @@ export class OutputCoordinator {
       this.#pendingFrames.push({ kind: "chunk", chunk, bytes });
       this.#pendingCount += 1;
       this.#pendingBytes += bytes;
+      if (this.stats) this.#sampleQueue();
     } else this.#writeRaw(chunk, bytes);
   }
 
@@ -300,9 +308,9 @@ export class OutputCoordinator {
   #enqueueLive(frame: Extract<Frame, { readonly kind: "live" }>): void {
     const pending = this.#pendingLiveFrame;
     const previous = pending?.bytes ?? 0;
-    const lineBytes = this.budget === undefined ? 0 : utf8LineBytes(frame.lines, false);
+    const lineBytes = !this.budget && !this.stats ? 0 : utf8LineBytes(frame.lines, false);
     const scrollbackBytes =
-      this.budget === undefined ? 0 : utf8LineBytes(frame.scrollbackLines, true);
+      !this.budget && !this.stats ? 0 : utf8LineBytes(frame.scrollbackLines, true);
     const bytes = previous - (pending?.lineBytes ?? 0) + lineBytes + scrollbackBytes;
     if (!this.#reserveBytes(previous, bytes)) return;
     if (pending === undefined) {
@@ -315,6 +323,7 @@ export class OutputCoordinator {
       };
     } else {
       for (const line of frame.scrollbackLines) pending.scrollbackLines.push(line);
+      if (this.stats) this.stats.coalescedFrames++;
       pending.lines = frame.lines;
       pending.bytes = bytes;
       pending.lineBytes = lineBytes;
@@ -322,6 +331,7 @@ export class OutputCoordinator {
     this.#pendingCount += 1;
     this.#pendingLiveFrameCount += 1;
     this.#pendingBytes += bytes - previous;
+    if (this.stats) this.#sampleQueue();
   }
 
   #dequeuePending(): PendingChunk | PendingLiveFrame | undefined {
@@ -331,6 +341,7 @@ export class OutputCoordinator {
       this.#pendingHead += 1;
       this.#pendingCount -= 1;
       this.#pendingBytes -= frame.bytes;
+      if (this.stats) this.#sampleQueue();
       if (this.#pendingHead === this.#pendingFrames.length) {
         this.#pendingFrames.length = 0;
         this.#pendingHead = 0;
@@ -349,6 +360,7 @@ export class OutputCoordinator {
       this.#pendingLiveFrame = undefined;
       this.#pendingCount -= this.#pendingLiveFrameCount;
       this.#pendingBytes -= liveFrame.bytes;
+      if (this.stats) this.#sampleQueue();
       this.#pendingLiveFrameCount = 0;
       return liveFrame;
     }
@@ -363,6 +375,7 @@ export class OutputCoordinator {
     this.#pendingLiveFrame = undefined;
     this.#pendingLiveFrameCount = 0;
     this.#pendingCount = 0;
+    if (this.stats) this.#sampleQueue();
   }
 
   #encoded(lines: readonly string[], ndjson?: string) {
@@ -415,7 +428,7 @@ export class OutputCoordinator {
   }
 
   #bytes(chunk: string): number {
-    return this.budget === undefined ? 0 : Buffer.byteLength(chunk);
+    return !this.budget && !this.stats ? 0 : Buffer.byteLength(chunk);
   }
 
   #reserveBytes(previous: number, next: number): boolean {
@@ -544,6 +557,8 @@ export class OutputCoordinator {
   #waitForDrain(bytes: number): void {
     const { promise, resolve } = Promise.withResolvers<void>();
     this.#drainPromise = promise;
+    const started = this.stats ? performance.now() : 0;
+    if (this.stats) this.stats.drainCount++;
     this.#waitingForDrain = true;
     let registering = true;
     const removeListener = () => {
@@ -565,6 +580,7 @@ export class OutputCoordinator {
       if (this.#settleDrain !== settle) return;
       clearTimeout(this.#drainTimer);
       this.#drainTimer = undefined;
+      if (this.stats) this.stats.drainWaitMs += performance.now() - started;
       this.#waitingForDrain = false;
       this.#drainPromise = undefined;
       this.#settleDrain = undefined;

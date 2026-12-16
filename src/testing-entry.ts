@@ -16,7 +16,7 @@ export {
 
 export interface TestProgressOptions extends Pick<
   RuntimeOptions,
-  "timing" | "retention" | "maxRows" | "theme"
+  "outputStats" | "timing" | "retention" | "maxRows" | "theme"
 > {
   readonly mode?: "ndjson" | "plain" | "live";
   readonly clock?: TestClock;

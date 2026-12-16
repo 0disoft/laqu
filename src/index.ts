@@ -1,3 +1,4 @@
+export { getOutputStats, type OutputStats } from "./output-stats.js";
 export { createLaqu, createProgressRuntime } from "./runtime.js";
 export { formatBytes } from "./format.js";
 export { LaquProcessError, type LaquProcessErrorCode } from "./process.js";

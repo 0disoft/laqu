@@ -129,6 +129,14 @@ export class Journal {
   private readonly policy: ReturnType<typeof recordingOptions>;
   private readonly last = new Map<string, number>();
   shouldRecord(id: string, p: TaskData["ownProgress"]) {
+    const record = this.keepProgress(id, p);
+    if (this.stats) {
+      this.stats.progressUpdates++;
+      if (!record) this.stats.skippedProgress++;
+    }
+    return record;
+  }
+  private keepProgress(id: string, p: TaskData["ownProgress"]) {
     if (this.policy.detail === "full") return true;
     if (this.policy.detail === "lifecycle") return false;
     const old = this.active.get(id)?.ownProgress;
@@ -170,6 +178,7 @@ export class Journal {
     ids?: Manifest,
     legacy = false,
     options: RecordingOptions = { detail: "full" },
+    private stats?: import("./output-stats.js").OutputStats,
   ) {
     this.policy = recordingOptions(options);
     this.start = now();
@@ -196,6 +205,7 @@ export class Journal {
     const { runId, producerId } = this.ids;
     if (payload.type === "log.recorded") {
       this.enqueue(
+        payload.type,
         '{"createdAt":' +
           this.wall() +
           ',"elapsedMs":' +
@@ -223,6 +233,7 @@ export class Journal {
     if (event.type === "task.updated") {
       const { changes, createdAt, elapsedMs, id, removed, schema, sequence, type, version } = event;
       this.enqueue(
+        payload.type,
         JSON.stringify({
           changes: ordered(changes),
           createdAt,
@@ -237,15 +248,23 @@ export class Journal {
           version,
         }) + "\n",
       );
-    } else this.enqueue(canonical(event));
+    } else this.enqueue(event.type, canonical(event));
   }
-  private enqueue(line: string) {
-    const size = this.budget ? Buffer.byteLength(line) : 0;
+  private enqueue(type: Payload["type"], line: string) {
+    const size = this.budget || this.stats ? Buffer.byteLength(line) : 0;
     if (this.encoded.length >= 4096) this.overflow = "records";
     else if (this.budget && !this.budget.replace(0, size)) this.overflow = "bytes";
     else {
       this.bytes += size;
       this.encoded.push(line);
+      if (this.stats) {
+        this.stats.recordedEvents++;
+        this.stats.eventBytes[type] = (this.stats.eventBytes[type] ?? 0) + size;
+        this.stats.peakPendingRecords = Math.max(
+          this.stats.peakPendingRecords,
+          this.encoded.length,
+        );
+      }
     }
   }
   declare(plan: Plan) {
