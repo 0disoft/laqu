@@ -241,3 +241,25 @@ test("baseline validation rejects undeclared sample fields before listing or mer
     assert.throws(() => mergeTimingBaselines([changed]), /invalid timing sample fields/);
   }
 });
+
+test("a sparse workflow path cannot enter a verified recording", async () => {
+  const t = createTestRecording();
+  await t.runtime.workflow([{ id: "build", title: "Build", task() {} }], { recordingKey: "ci" });
+  await t.close();
+  const verifier = new RecordingVerifier();
+  const events = t.events();
+  assert.ok(events.some((event) => event.type === "workflow.declared"));
+  for (const event of events) {
+    if (event.type === "workflow.declared") {
+      assert.deepEqual(event.workflowPath, []);
+      const workflowPath: string[] = [];
+      workflowPath.length = 1;
+      const sparse = { ...event, workflowPath };
+      verifier.seal(sparse);
+      assert.throws(() => verifier.apply(sparse), /expected nonblank recording key/);
+      assert.equal(verifier.sequence, event.sequence - 1);
+    }
+    verifier.apply(event);
+  }
+  assert.equal(verifier.integrity, "verified");
+});

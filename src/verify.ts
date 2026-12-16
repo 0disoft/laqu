@@ -127,7 +127,7 @@ export class Verifier {
           key(e.workflowKey);
           key(e.invocationKey);
           check(Array.isArray(e.workflowPath) && Array.isArray(e.steps));
-          e.workflowPath.forEach(key);
+          for (const segment of e.workflowPath) key(segment);
           const remaining = new Map<string, readonly string[]>();
           const plan = structuredClone(e);
           for (const s of plan.steps) {
