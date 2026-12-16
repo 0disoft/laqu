@@ -463,3 +463,34 @@ test("step reduction releases simultaneous completions before scheduling queued 
   assert.equal(result.after.elapsedMs, 120);
   assert.equal(result.savedMs, 10);
 });
+
+test("fractional execution limits agree with the explained percentage at equality", async () => {
+  const policy = {
+    version: 2 as const,
+    rules: [
+      {
+        workflowKey: "ci",
+        stepId: "build",
+        executionTime: { maxIncreaseMs: 1, maxIncreasePercent: 0.7 },
+      },
+    ],
+  };
+  const baseline = await sample(1000);
+  for (const [ms, percent, status] of [
+    [1006, 0.6, "pass"],
+    [1007, 0.7, "pass"],
+    [1008, 0.8, "regression"],
+  ] as const) {
+    const report = await api.compareRecordings(source(baseline), source(await sample(ms)));
+    const decision = api.evaluateRecordingPolicy(report, policy);
+    assert.equal(decision.status, status);
+    const explanation = api.explainRecordingPolicy(report, policy);
+    assert.deepEqual(explanation.decision, decision);
+    assert.equal(explanation.checks.length, 2);
+    for (const check of explanation.checks) {
+      assert.ok(check.check === "execution-time");
+      assert.equal(check.increasePercent, percent);
+      assert.equal(check.status, status);
+    }
+  }
+});

@@ -520,7 +520,7 @@ function checkMatchedStep(
     if (reason) issues.push({ ...scope, reason });
     const referenceMs = reason ? null : (stats?.medianExecutionMs ?? baseline?.executionMs ?? null);
     const candidateMs = candidate?.executionMs ?? null;
-    const { increaseMs, relativeIncrease, regression } = executionIncrease(
+    const { increaseMs, percent, regression } = executionIncrease(
       referenceMs,
       candidateMs,
       executionTime,
@@ -534,7 +534,6 @@ function checkMatchedStep(
         candidate: candidateMs,
       });
     if (checks !== undefined) {
-      const percent = relativeIncrease === null ? null : relativeIncrease * 100;
       checks.push({
         ...scope,
         check: "execution-time",
@@ -715,17 +714,19 @@ export function executionIncrease(
 ) {
   const increaseMs =
     referenceMs !== null && candidateMs !== null ? candidateMs - referenceMs : null;
-  const relativeIncrease =
-    increaseMs !== null && referenceMs !== null && referenceMs !== 0
-      ? increaseMs / referenceMs
-      : null;
+  let percent = null;
+  if (increaseMs !== null && referenceMs !== null && referenceMs !== 0) {
+    // Compare in policy units so an exact limit like 7 ms per 1000 ms stays at 0.7%.
+    const scaled = increaseMs * 100;
+    percent = Number.isFinite(scaled) ? scaled / referenceMs : (increaseMs / referenceMs) * 100;
+  }
   const regression =
     increaseMs !== null &&
     increaseMs > executionTime.maxIncreaseMs &&
     (executionTime.madMultiplier === undefined ||
       (stats !== undefined && increaseMs > stats.madExecutionMs * executionTime.madMultiplier)) &&
-    (relativeIncrease === null || relativeIncrease > executionTime.maxIncreasePercent / 100);
-  return { increaseMs, relativeIncrease, regression };
+    (percent === null || percent > executionTime.maxIncreasePercent);
+  return { increaseMs, percent, regression };
 }
 
 export function timingEvidenceIssue(
