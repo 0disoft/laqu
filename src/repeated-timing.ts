@@ -11,7 +11,7 @@ import {
   type TimingBaselineEvaluation,
   type SampleQuality,
 } from "./timing-baseline.js";
-import { stepKey } from "./workflow-comparison.js";
+import { stepKey, stepIdentityFromKey } from "./workflow-comparison.js";
 
 export function compareRepeatedTiming(
   baseline: TimingBaselineEvaluation,
@@ -31,12 +31,10 @@ export function compareRepeatedTiming(
   const checks = [];
   const covered = new Set<number>();
   for (const key of [...keys].sort()) {
-    const tuple = JSON.parse(key);
-    const workflowKey: string = tuple[0],
-      stepId: string = tuple.at(-1);
+    const { workflowKey, stepId, workflowPath, invocationKey } = stepIdentityFromKey(key);
     const rule = selectRule(
       policy,
-      { workflowKey, stepId, ...(native && { workflowPath: tuple[1], invocationKey: tuple[2] }) },
+      { workflowKey, stepId, ...(native && { workflowPath, invocationKey }) },
       covered,
     );
     if (!rule?.executionTime) continue;
@@ -64,7 +62,7 @@ export function compareRepeatedTiming(
     checks.push({
       workflowKey,
       stepId,
-      ...(native && { workflowPath: tuple[1], invocationKey: tuple[2] }),
+      ...(native && { workflowPath, invocationKey }),
       rule: rule.number,
       baseline: left ?? null,
       candidate: right ?? null,

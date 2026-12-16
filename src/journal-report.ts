@@ -157,7 +157,7 @@ export async function analyze(
         invocationKey,
         ...(event.task.workflowStep.blockedBy && { blockedBy: event.task.workflowStep.blockedBy }),
       };
-      const id = JSON.stringify([workflowKey, workflowPath, invocationKey, stepId]);
+      const id = stepKey(identity);
       const previous = entries.get(id);
       if (previous) {
         previous.ambiguous = true;

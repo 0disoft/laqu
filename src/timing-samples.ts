@@ -1,4 +1,4 @@
-import { stepKey, type WorkflowSteps } from "./workflow-comparison.js";
+import { stepIdentityFromKey, stepKey, type WorkflowSteps } from "./workflow-comparison.js";
 import { canonical, key } from "./journal.js";
 import { environment, type RecordingEnvironment } from "./recording-environment.js";
 import { median, timingProfile } from "./timing-baseline.js";
@@ -164,7 +164,7 @@ export function summarize(profile: string, rows: Sample[], window?: number) {
       key(invocationKey);
       if (!Array.isArray(workflowPath)) throw new Error("invalid path");
       workflowPath.forEach(key);
-      const k = JSON.stringify([workflowKey, workflowPath, invocationKey, stepId]);
+      const k = stepKey(measurement);
       if (steps.has(k) || !Number.isFinite(executionMs) || executionMs < 0)
         throw new Error("invalid measurement");
       steps.add(k);
@@ -174,8 +174,13 @@ export function summarize(profile: string, rows: Sample[], window?: number) {
     }
   }
   const steps = [...groups.keys()].sort().map((k) => {
-    const [workflowKey, workflowPath, invocationKey, stepId]: [string, string[], string, string] =
-      JSON.parse(k);
+    const {
+      workflowKey,
+      workflowPath,
+      invocationKey,
+      stepId,
+    }: { workflowKey: string; workflowPath: string[]; invocationKey: string; stepId: string } =
+      stepIdentityFromKey(k);
     const values = groups.get(k)!;
     const medianExecutionMs = median(values);
     return {

@@ -4,7 +4,12 @@ import {
   type RecordingEnvironment,
 } from "./recording-environment.js";
 import type { LaquWorkflowStepIdentity } from "./events.js";
-import { stepKey, defaultStepRetention, type WorkflowSteps } from "./workflow-comparison.js";
+import {
+  stepIdentityFromKey,
+  stepKey,
+  defaultStepRetention,
+  type WorkflowSteps,
+} from "./workflow-comparison.js";
 
 export const maxTimingRecordings = 100;
 export const minTimingSamples = 5;
@@ -221,12 +226,12 @@ export function baselineReadiness(
   const insufficientSteps = [];
   for (const [key, stats] of timing.byStep) {
     if (stats.sampleCount >= minTimingSamples) continue;
-    const [workflowKey, stepId] = JSON.parse(key) as [string, string];
+    const { workflowKey, stepId } = stepIdentityFromKey(key);
     insufficientSteps.push({ workflowKey, stepId, sampleCount: stats.sampleCount });
   }
   const differences = environmentDifferences(expected, timing.environment);
   const workflows = new Set<string>();
-  for (const key of timing.byStep.keys()) workflows.add(JSON.parse(key)[0]);
+  for (const key of timing.byStep.keys()) workflows.add(stepIdentityFromKey(key).workflowKey);
   const missingSteps = required
     .filter(({ workflowKey, stepId }) =>
       stepId === undefined

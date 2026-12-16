@@ -210,6 +210,19 @@ export function stepKey(identity: LaquWorkflowStepIdentity): string {
       ]);
 }
 
+export function stepIdentityFromKey(key: string) {
+  const tuple = JSON.parse(key);
+  const workflowKey: string = tuple[0],
+    stepId: string = tuple.at(-1);
+  const native = tuple.length === 4;
+  return {
+    workflowKey,
+    stepId,
+    workflowPath: native ? tuple[1] : undefined,
+    invocationKey: native ? tuple[2] : undefined,
+  };
+}
+
 function observeTask(
   task: LaquTaskEvent["task"],
   identity: LaquWorkflowStepIdentity,
