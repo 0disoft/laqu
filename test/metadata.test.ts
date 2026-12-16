@@ -31,6 +31,29 @@ async function trace(events: readonly JournalEvent[], options?: TraceOptions) {
   for await (const span of exportTraceRecords(source(events), options)) spans.push(span);
   return spans;
 }
+test("a rejected finish preserves the active task for a corrected event", async () => {
+  const t = createTestRecording();
+  t.runtime.createTask("compile").succeed();
+  await t.close();
+  const verifier = new RecordingVerifier();
+  for (const event of t.events()) {
+    if (event.type === "task.finished") {
+      const before = verifier.checkpoint();
+      const digest = verifier.digest;
+      const changed = { ...event, task: { ...event.task, title: "changed" } };
+      assert.throws(() => verifier.apply(changed), /changed task identity/);
+      assert.throws(() => verifier.apply(event, { id: 1 }), { message: "invalid id" });
+      assert.equal(verifier.sequence, event.sequence - 1);
+      assert.equal(verifier.digest, digest);
+      assert.equal(verifier.activeTasks, 1);
+      assert.deepEqual(verifier.checkpoint(), before);
+    }
+    verifier.apply(event);
+  }
+  assert.equal(verifier.activeTasks, 0);
+  assert.equal(verifier.integrity, "verified");
+});
+
 test("only causal identifiers reach recordings, merged origins and trace attributes", async () => {
   const ref = { producerId: "first", sequence: 2, extraLabel: "sample" };
   async function producer(producerId: string) {

@@ -196,9 +196,6 @@ export class Verifier {
             }
             if (task.workflowStep)
               check(task.workflowStepMetrics?.attempts === state.attempt, "attempt count mismatch");
-            this.active.delete(id);
-            this.counts.running--;
-            this.counts[task.status]++;
           }
           for (const k of ["id", "parentId", "depth", "title", "workflowStep"] as const)
             check(
@@ -207,7 +204,11 @@ export class Verifier {
             );
           if (mode === "native") decodeTask(task, limits, false);
           else projected = decode({ type: "task", task });
-          state.task = task;
+          if (e.type === "task.finished") {
+            this.active.delete(id);
+            this.counts.running--;
+            this.counts[task.status]++;
+          } else state.task = task;
           break;
         }
         case "attempt.started":
