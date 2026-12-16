@@ -28,7 +28,7 @@ export const analysisCommands = {
   report:
     "BEFORE AFTER [--include integrity,coverage,comparison,critical-path,retry-cost,timing] [--detail summary|full] [--format json|text|markdown] [--output FILE] [--policy FILE] [--timing-baseline FILE --profile NAME]",
   analyze:
-    "FILE --include coverage,critical-path,parallelism,retry-cost | --critical-path | --parallelism | --retry-cost | --simulate-concurrency N,... | BEFORE AFTER --critical-path-diff",
+    "FILE --include coverage,critical-path,parallelism,retry-cost | --critical-path | --parallelism | --retry-cost | --simulate-concurrency N,... [--recommend-concurrency] | --what-if-step ID --reduce-percent P --concurrency N | BEFORE AFTER --critical-path-diff",
 };
 export function sectionList<T extends string>(value: string, allowed: readonly T[]): T[] {
   const result = new Set<T>();
@@ -56,6 +56,10 @@ const takesValue = new Set([
   "--format",
   "--recording",
   "--max-spool-bytes",
+  "--min-gain-percent",
+  "--what-if-step",
+  "--reduce-percent",
+  "--concurrency",
   "--simulate-concurrency",
   "--interval",
   "--max-index-bytes",

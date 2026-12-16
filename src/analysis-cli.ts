@@ -41,6 +41,26 @@ export async function runAnalysis(
     return;
   }
   const levels = option("--simulate-concurrency");
+  const stepId = option("--what-if-step");
+  if (stepId) {
+    if (levels) throw new Error("incompatible simulation options");
+    const { simulateStepReduction } = await import("./optimization.js");
+    const reducePercent = Number(option("--reduce-percent")),
+      concurrency = Number(option("--concurrency"));
+    await report(
+      await simulateStepReduction(input(files(1)[0]), { stepId, reducePercent, concurrency }),
+    );
+    return;
+  }
+  if (flag("--recommend-concurrency")) {
+    if (!levels) throw new Error("expected --simulate-concurrency");
+    const { recommendConcurrency } = await import("./optimization.js");
+    const threshold = Number(option("--min-gain-percent") ?? 5);
+    await report(
+      await recommendConcurrency(input(files(1)[0]), levels.split(",").map(Number), threshold),
+    );
+    return;
+  }
   const include = option("--include");
   const resourceUsage = flag("--resource-usage");
   if (include || resourceUsage) {

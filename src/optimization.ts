@@ -96,30 +96,7 @@ export function simulateEvidence(
     };
     const serial = durations.reduce((a, b) => a + b, 0);
     const estimates = concurrencyLevels.map((concurrency) => {
-      const ready = new WorkflowReadySteps(graph);
-      const running: { end: number; index: number }[] = [];
-      let elapsedMs = 0,
-        settled = 0;
-      while (settled < durations.length) {
-        while (running.length < concurrency) {
-          const index = ready.take();
-          if (index === undefined) break;
-          const end = elapsedMs + durations[index]!;
-          let lo = 0,
-            hi = running.length;
-          while (lo < hi) {
-            const mid = (lo + hi) >>> 1;
-            if (running[mid]!.end > end) lo = mid + 1;
-            else hi = mid;
-          }
-          running.splice(lo, 0, { end, index });
-        }
-        elapsedMs = running.at(-1)!.end;
-        while (running.at(-1)?.end === elapsedMs) {
-          ready.release(running.pop()!.index);
-          settled++;
-        }
-      }
+      const elapsedMs = schedule(graph, durations, concurrency);
       return {
         concurrency,
         elapsedMs,
@@ -127,5 +104,154 @@ export function simulateEvidence(
       };
     });
     return { ...scope, available: true as const, model: "fixed-duration-no-contention", estimates };
+  });
+}
+import { type WorkflowDependencies } from "./workflow-dependencies.js";
+import { longestPath } from "./critical-path.js";
+import type { LaquWorkflowStepMetrics } from "./events.js";
+function schedule(
+  graph: WorkflowDependencies,
+  durations: number[],
+  concurrency: number,
+  waits?: number[],
+) {
+  const eligible = waits ? new Array<number>() : undefined;
+  const markReady = eligible
+    ? (index: number) => {
+        eligible[index] = elapsedMs;
+      }
+    : undefined;
+  const ready = new WorkflowReadySteps(graph);
+  const running: { end: number; index: number }[] = [];
+  let elapsedMs = 0,
+    settled = 0;
+  while (settled < durations.length) {
+    while (running.length < concurrency) {
+      const index = ready.take();
+      if (index === undefined) break;
+      if (waits) waits[index] = elapsedMs - (eligible?.[index] ?? 0);
+      const end = elapsedMs + durations[index]!;
+      let lo = 0,
+        hi = running.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (running[mid]!.end > end) lo = mid + 1;
+        else hi = mid;
+      }
+      running.splice(lo, 0, { end, index });
+    }
+    elapsedMs = running.at(-1)!.end;
+    while (running.at(-1)?.end === elapsedMs) {
+      ready.release(running.pop()!.index, markReady);
+      settled++;
+    }
+  }
+  return elapsedMs;
+}
+function percent(value: number) {
+  if (!Number.isFinite(value) || value < 0 || value > 100)
+    throw new Error("expected percent in [0,100]");
+}
+export function recommendations(results: ReturnType<typeof simulateEvidence>, threshold = 5) {
+  percent(threshold);
+  return results.map((row) => {
+    if (!row.available) return row;
+    const ordered = [...row.estimates].sort((a, b) => a.concurrency - b.concurrency);
+    const fastest = ordered.reduce((best, e) => Math.min(best, e.elapsedMs), Infinity);
+    const estimates = ordered.map((e, i) => {
+      const prior = ordered[i - 1];
+      const savedMs = prior ? prior.elapsedMs - e.elapsedMs : null;
+      return {
+        ...e,
+        savedMs,
+        incrementalPercent:
+          prior?.elapsedMs && savedMs !== null ? (100 * savedMs) / prior.elapsedMs : null,
+        savedMsPerSlot:
+          prior && savedMs !== null ? savedMs / (e.concurrency - prior.concurrency) : null,
+      };
+    });
+    const recommended = ordered.find(
+      (e) => e.elapsedMs <= fastest * (1 + threshold / 100),
+    )!.concurrency;
+    return { ...row, estimates, threshold, recommended };
+  });
+}
+export async function recommendConcurrency(
+  input: Source,
+  levels: readonly number[],
+  threshold = 5,
+) {
+  percent(threshold);
+  return recommendations(await simulateConcurrency(input, levels), threshold);
+}
+export async function simulateStepReduction(
+  input: Source,
+  {
+    stepId,
+    reducePercent,
+    concurrency,
+  }: { stepId: string; reducePercent: number; concurrency: number },
+) {
+  if (!stepId.trim() || !Number.isSafeInteger(concurrency) || concurrency < 1)
+    throw new Error("expected step and positive concurrency");
+  percent(reducePercent);
+  const { steps, plans } = await analyze(input, {});
+  if (!steps.final || steps.truncated) throw new Error("complete verified evidence required");
+  const targets = [...plans.values()].filter((plan) => plan.steps.some((s) => s.id === stepId));
+  if (!targets.length) throw new Error("unknown simulation step");
+  return targets.map((plan) => {
+    const { workflowKey, workflowPath, invocationKey } = plan;
+    const scope = {
+      workflowKey,
+      workflowPath,
+      invocationKey,
+      stepId,
+      concurrency,
+      reducePercent,
+      model: "fixed-duration-no-contention",
+    };
+    const metrics: LaquWorkflowStepMetrics[] = [];
+    for (const step of plan.steps) {
+      const entry = steps.entries.get(stepKey({ ...scope, stepId: step.id }));
+      if (!entry?.metrics || entry.status !== "succeeded")
+        return { ...scope, available: false as const };
+      metrics.push(entry.metrics);
+    }
+    const graph = prepareDependencies(plan.steps) ?? {
+      prerequisites: metrics.map(() => []),
+      dependents: metrics.map(() => []),
+    };
+    function estimate(factor: number) {
+      const waits: number[] = [];
+      const execution = metrics.map(
+        (m, i) => m.executionMs * (plan.steps[i]!.id === stepId ? factor : 1),
+      );
+      const elapsedMs = schedule(
+        graph,
+        metrics.map((m, i) => execution[i]! + m.retryWaitMs),
+        concurrency,
+        waits,
+      );
+      const path = longestPath(
+        plan,
+        new Map(
+          metrics.map((m, i) => [
+            plan.steps[i]!.id,
+            { ...m, executionMs: execution[i]!, queueWaitMs: waits[i]! },
+          ]),
+        ),
+      );
+      return { elapsedMs, criticalPath: path.complete ? path.path.map((s) => s.id) : null };
+    }
+    const before = estimate(1),
+      after = estimate(1 - reducePercent / 100);
+    return {
+      ...scope,
+      available: true as const,
+      before,
+      after,
+      savedMs: before.elapsedMs - after.elapsedMs,
+      pathChanged: JSON.stringify(before.criticalPath) !== JSON.stringify(after.criticalPath),
+    };
   });
 }

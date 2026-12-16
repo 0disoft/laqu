@@ -191,3 +191,34 @@ test("windowed baselines preserve order, duplicate counts and conflicts after ev
     await rm(dir, { recursive: true, force: true });
   }
 });
+test("simulation recalculates queues and critical paths without changing base estimates", async () => {
+  const text = await sample();
+  const [r] = await api.recommendConcurrency(source(text), [4, 2, 1]);
+  assert.ok(r?.available);
+  assert.equal(r.recommended, 2);
+  assert.equal(r.estimates[1]?.savedMs, 5);
+  const [s] = await api.simulateStepReduction(source(text), {
+    stepId: "build",
+    reducePercent: 80,
+    concurrency: 2,
+  });
+  assert.ok(s?.available);
+  assert.equal(s.savedMs, 5);
+  assert.equal(s.pathChanged, true);
+  assert.deepEqual(s.after.criticalPath, ["test"]);
+  assert.equal(
+    JSON.parse(
+      cli(
+        ["analyze", "-", "--what-if-step", "build", "--reduce-percent", "50", "--concurrency", "1"],
+        text,
+      ),
+    )[0].after.elapsedMs,
+    10,
+  );
+  assert.equal(
+    JSON.parse(
+      cli(["analyze", "-", "--simulate-concurrency", "1,2,4", "--recommend-concurrency"], text),
+    )[0].recommended,
+    2,
+  );
+});
