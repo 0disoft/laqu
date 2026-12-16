@@ -276,6 +276,7 @@ export async function journalCommand(args: readonly string[], io: CliIO) {
       return;
     }
     const limits = {
+      coverage: flag("--coverage"),
       ...(io.signal && { signal: io.signal }),
       ...Object.fromEntries(
         [

@@ -18,13 +18,14 @@ import {
   evaluateRecordingComparison as evaluate,
   type RecordingInspectionOptions,
 } from "./recording-inspection.js";
+import { coverage } from "./coverage.js";
 export type { RecordingInspectionOptions };
 export type RecordingComparisonPolicy = {
   version: 2;
   attemptPolicy?: { maxFailedAttemptTimeMs?: number; maxFirstAttemptIncreasePercent?: number };
   rules: readonly RecordingPolicyRule[];
 };
-export function policyV1(policy: RecordingComparisonPolicy) {
+export function policyV1(policy: RecordingComparisonPolicy, validate = true) {
   if (policy.version !== 2) throw new Error("expected policy version 2");
   const { attemptPolicy, ...base } = policy;
   if (attemptPolicy !== undefined) {
@@ -39,10 +40,11 @@ export function policyV1(policy: RecordingComparisonPolicy) {
         throw new Error("invalid attempt threshold");
   }
   const result = { ...base, version: 1 as const };
-  compileRecordingPolicy(result);
+  if (validate) compileRecordingPolicy(result);
   return result;
 }
 export interface RecordingComparisonOptions extends RecordingInspectionOptions {
+  coverage?: boolean;
   maxStepTasks?: number;
   maxStepBytes?: number;
   includeStep?: (workflowKey: string, stepId: string) => boolean;
@@ -53,6 +55,7 @@ type Analysis = {
     runId: string;
     producerId: string;
     integrity: Verifier["integrity"];
+    analysis?: ReturnType<typeof coverage>;
     digest: string;
     sequence: number;
     evidence: WorkflowSteps["diagnostics"] & { peakActive: number };
@@ -117,7 +120,13 @@ export async function analyze(
       const { workflowPath, invocationKey } = verifier.plans.get(
         event.task.workflowStep.planSequence!,
       )!;
-      const identity = { workflowKey, stepId, workflowPath, invocationKey };
+      const identity = {
+        workflowKey,
+        stepId,
+        workflowPath,
+        invocationKey,
+        ...(event.task.workflowStep.blockedBy && { blockedBy: event.task.workflowStep.blockedBy }),
+      };
       const id = JSON.stringify([workflowKey, workflowPath, invocationKey, stepId]);
       const previous = entries.get(id);
       if (previous) {
@@ -155,6 +164,9 @@ export async function analyze(
       integrity: verifier.integrity,
       digest: verifier.digest,
       sequence: verifier.sequence,
+      ...(options.coverage && {
+        analysis: coverage(verifier, entries, !!reason || !!options.includeStep),
+      }),
     };
     const diagnostics = {
       reason,
@@ -175,7 +187,7 @@ export async function analyze(
     return { report: { ...report, evidence: diagnostics }, steps };
   }
 }
-export async function inspectRecording(source: Source, options: RecordingInspectionOptions = {}) {
+export async function inspectRecording(source: Source, options: RecordingComparisonOptions = {}) {
   return (await analyze(source, options)).report;
 }
 export type RecordingInspectionReport = Awaited<ReturnType<typeof inspectRecording>>;
@@ -236,7 +248,7 @@ function preparePolicy(
   policy: RecordingComparisonPolicy,
   options?: { timingBaseline: TimingBaseline; profile: string },
 ) {
-  const compiled = compileRecordingPolicy(policyV1(policy));
+  const compiled = compileRecordingPolicy(policyV1(policy, false));
   const baseline = options && validateRecordingTimingBaseline(options.timingBaseline);
   const env = baseline?.samples[0]?.environment;
   if (options && !policy.rules.some((rule) => rule.executionTime))
@@ -311,6 +323,13 @@ function preparePolicy(
       ...decision,
       status,
       attemptChecks,
+      summary: {
+        confirmedViolations:
+          decision.violations.length +
+          attemptChecks.filter((c) => c.status === "regression").length,
+        unresolved:
+          decision.issues.length + attemptChecks.filter((c) => c.status === "indeterminate").length,
+      },
       version: 2 as const,
       integrity,
     };

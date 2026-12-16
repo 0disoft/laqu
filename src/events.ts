@@ -19,6 +19,7 @@ export interface LaquWorkflowStepIdentity {
   readonly workflowKey: string;
   readonly stepId: string;
   readonly planSequence?: number;
+  readonly blockedBy?: string;
   readonly invocationKey?: string;
   readonly workflowPath?: readonly string[];
 }

@@ -136,7 +136,10 @@ export async function runWorkflow<Context>(
         : {
             workflowKey: options.recordingKey,
             stepId: definition.id,
-            ...(planSequence !== undefined && { planSequence }),
+            ...(planSequence !== undefined && {
+              planSequence,
+              ...(blockedBy !== undefined && { blockedBy: steps[blockedBy]!.id! }),
+            }),
           };
     const metrics = metricsClock === undefined ? undefined : new StepMetrics(metricsClock);
     const eligible = readyAt?.get(index) ?? started;

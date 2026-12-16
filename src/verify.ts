@@ -118,6 +118,10 @@ export class Verifier {
             check(
               plan &&
                 plan.workflowKey === step.workflowKey &&
+                (step.blockedBy === undefined ||
+                  plan.steps.some(
+                    (s) => s.id === step.stepId && s.dependsOn.includes(step.blockedBy!),
+                  )) &&
                 this.remaining.get(e.planSequence)?.delete(step.stepId),
               "undeclared or repeated step",
             );

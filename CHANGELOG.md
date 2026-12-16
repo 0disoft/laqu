@@ -5,6 +5,8 @@ Notable user-facing changes to `@0disoft/laqu` are recorded here. The project fo
 
 ## [Unreleased]
 
+- 3.13.0 Explain workflow coverage independently of recording integrity.
+
 - 3.12.0 Compile timing and policy evidence once per incremental run.
 
 - 3.11.0 Reuse canonical journal output, batch hashing and compare only mutable task fields.

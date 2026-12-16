@@ -104,3 +104,20 @@ test("incremental and aggregate decisions agree and timing data is not reread pe
     evaluateRecordingPolicy(await compareRecordings(source(text), source(text)), policy, options),
   );
 });
+
+test("coverage distinguishes downstream block from invalid input and preserves indeterminate", async () => {
+  const a = await fixture(),
+    b = await fixture(true);
+  const r = await compareRecordings(source(a.stderr.text()), source(b.stderr.text()), {
+    coverage: true,
+  });
+  assert.equal(r.candidate.integrity, "verified");
+  assert.equal(r.candidate.analysis?.steps[1]?.blockedBy, "a");
+  assert.equal(r.candidate.analysis?.criticalPath, "unavailable");
+  const d = evaluateRecordingPolicy(r, {
+    version: 2,
+    rules: [{ workflowKey: "ci", failOnNewFailure: true }],
+  });
+  assert.equal(d.status, "indeterminate");
+  assert.deepEqual(d.summary, { confirmedViolations: 1, unresolved: 1 });
+});
