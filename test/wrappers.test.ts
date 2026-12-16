@@ -171,6 +171,35 @@ test("iterate checks abort before pulling and between delivered items", async ()
   }
 });
 
+test("iterate handles a rejected item returned by a cancelled pull", async () => {
+  const { runtime, last } = recorder();
+  const controller = new AbortController();
+  const reason = new Error("cancel pull");
+  let closed = false;
+  const source: AsyncIterable<Promise<number>> = {
+    [Symbol.asyncIterator]() {
+      return {
+        async next() {
+          controller.abort(reason);
+          return { done: false, value: Promise.reject(new Error("discarded item")) };
+        },
+        async return() {
+          closed = true;
+          return { done: true, value: undefined };
+        },
+      };
+    },
+  };
+  const iterator = runtime.iterate(source, { signal: controller.signal });
+  await rejects(iterator.next(), (error) => error === reason);
+  await runtime.close();
+  // Allow Node to report any unhandled rejection from the discarded item.
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  strictEqual(closed, true);
+  strictEqual(last().status, "cancelled");
+  deepStrictEqual(last().ownProgress, { kind: "none" });
+});
+
 test("iterate propagates an abort during the final pull even when it reports done", async () => {
   const { runtime, last } = recorder();
   const controller = new AbortController();

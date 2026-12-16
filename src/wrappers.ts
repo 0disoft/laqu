@@ -1,4 +1,5 @@
 import { Transform } from "node:stream";
+import { isPromise } from "node:util/types";
 
 import type { IterateOptions, MeterOptions, TaskHandle, TaskOptions } from "./types.js";
 
@@ -16,7 +17,11 @@ export async function* iterateProgress<T>(
   try {
     options.signal?.throwIfAborted();
     for await (const item of source) {
-      options.signal?.throwIfAborted();
+      if (options.signal?.aborted) {
+        // An async iterator can return a pending promise as its value even after cancellation.
+        if (isPromise(item)) void item.catch(() => undefined);
+        options.signal.throwIfAborted();
+      }
       const value = await item;
       options.signal?.throwIfAborted();
       task.advance(1);
