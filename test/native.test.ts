@@ -104,6 +104,51 @@ test("editing emitted decisions cannot change subsequent scopes or the returned 
   assert.deepEqual(result.issues, []);
 });
 
+test("comparison snapshots retain option getters and the step filter receiver", async () => {
+  const text = (await fixture()).stderr.text();
+  const controller = new AbortController();
+  class Options {
+    readonly #selected = "a";
+    get signal() {
+      return controller.signal;
+    }
+    get maxStepTasks() {
+      return 1;
+    }
+    includeStep(_workflowKey: string, stepId: string) {
+      return stepId === this.#selected;
+    }
+  }
+  const options = new Options();
+  const policy = { version: 2 as const, rules: [{ workflowKey: "ci", failOnNewFailure: true }] };
+  const compare = () => compareRecordings(source(text), source(text), options);
+  const seen: object[] = [];
+  const incremental = () =>
+    incrementalDecisions(
+      source(text),
+      source(text),
+      policy,
+      async (row) => {
+        if ("scope" in row) seen.push(row);
+      },
+      options,
+    );
+  const report = await compare();
+  assert.equal(report.baseline.evidence.maxTasks, 1);
+  assert.equal(report.candidate.evidence.maxTasks, 1);
+  assert.deepEqual(
+    report.steps.matched.map((step) => step.stepId),
+    ["a"],
+  );
+  const decision = await incremental();
+  assert.equal(seen.length, 1);
+  assert.deepEqual(decision, evaluateRecordingPolicy(report, policy));
+  const reason = new Error("stop");
+  controller.abort(reason);
+  await assert.rejects(compare(), (error) => error === reason);
+  await assert.rejects(incremental(), (error) => error === reason);
+});
+
 test("both sides of a comparison use the limits supplied at invocation", async () => {
   const text = (await fixture()).stderr.text();
   const options = { maxStepTasks: 2 };

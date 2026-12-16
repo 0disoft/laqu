@@ -235,12 +235,41 @@ export async function inspectRecording(source: Source, options: RecordingCompari
   return (await analyze(source, options)).report;
 }
 export type RecordingInspectionReport = Awaited<ReturnType<typeof inspectRecording>>;
+function comparisonSettings(
+  options: RecordingComparisonOptions & import("./event-decoder.js").EventReaderOptions,
+) {
+  const {
+    maxTasks,
+    maxLineBytes,
+    maxRetainedBytes,
+    maxFieldChars,
+    maxTaskDepth,
+    signal,
+    coverage,
+    maxStepTasks,
+    maxStepBytes,
+    includeStep,
+  } = options;
+  return {
+    ...(maxTasks !== undefined && { maxTasks }),
+    ...(maxLineBytes !== undefined && { maxLineBytes }),
+    ...(maxRetainedBytes !== undefined && { maxRetainedBytes }),
+    ...(maxFieldChars !== undefined && { maxFieldChars }),
+    ...(maxTaskDepth !== undefined && { maxTaskDepth }),
+    ...(signal !== undefined && { signal }),
+    ...(coverage !== undefined && { coverage }),
+    ...(maxStepTasks !== undefined && { maxStepTasks }),
+    ...(maxStepBytes !== undefined && { maxStepBytes }),
+    ...(includeStep && { includeStep: includeStep.bind(options) }),
+  };
+}
+
 export async function compareRecordings(
   left: Source,
   right: Source,
   options: RecordingComparisonOptions = {},
 ) {
-  const settings = { ...options };
+  const settings = comparisonSettings(options);
   const a = await analyze(left, settings),
     b = await analyze(right, settings);
   return comparison(a, b);
@@ -394,7 +423,7 @@ export async function incrementalDecisions(
   options: RecordingComparisonOptions = {},
   timing?: { timingBaseline: TimingBaseline; profile: string },
 ) {
-  const settings = { ...options };
+  const settings = comparisonSettings(options);
   const session = preparePolicy(policy, timing);
   const a = await analyze(left, settings);
   if (a.report.integrity !== "verified") throw new Error("verified baseline required");
