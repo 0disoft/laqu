@@ -289,8 +289,9 @@ export class Journal {
         if (
           update &&
           k !== "progress" &&
+          k !== "ownProgress" &&
           k !== "timing" &&
-          !Object.hasOwn(update, k === "ownProgress" ? "progress" : k)
+          !Object.hasOwn(update, k)
         )
           continue;
         const before = old[k],

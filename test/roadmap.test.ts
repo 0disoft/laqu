@@ -95,6 +95,26 @@ test("native reader validates fields even without projections", async () => {
   );
 });
 
+test("message deltas restore sampled direct progress before the task finishes", async () => {
+  for (const detail of ["balanced", "lifecycle"] as const) {
+    const t = createTestRecording({ recording: { detail, minRatioChange: 0.9 } });
+    const task = t.runtime.createTask("copy", { total: 100 });
+    task.advance(10);
+    task.setMessage("sent");
+    task.succeed();
+    await t.close();
+    const updates = [];
+    for await (const { event, projection } of api.readEventRecords(source(t.stderr.text()))) {
+      if (event.type !== "task.updated") continue;
+      assert.ok(projection?.type === "task");
+      const { message, progress, ownProgress } = projection.task;
+      assert.ok(progress.kind === "ratio" && ownProgress.kind === "determinate");
+      updates.push([message, progress.ratio, ownProgress.ratio, ownProgress.current]);
+    }
+    assert.deepEqual(updates, [["sent", 0.1, 0.1, 10]]);
+  }
+});
+
 test("recording detail preserves the terminal snapshot and messages", async () => {
   for (const detail of ["full", "balanced", "lifecycle"] as const) {
     const t = createTestRecording({ recording: { detail } });
