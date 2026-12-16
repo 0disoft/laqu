@@ -1,4 +1,5 @@
-export { readEventRecords, type EventRecord, type EventReaderOptions } from "./event-decoder.js";
+export { readEventRecords } from "./snapshot-reader.js";
+export type { EventRecord, EventReaderOptions } from "./event-decoder.js";
 export {
   compareRecordings,
   evaluateRecordingComparison,

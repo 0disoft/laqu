@@ -1,8 +1,5 @@
-import {
-  defaultMaxEventLineBytes,
-  scanEventRecords,
-  type EventFieldLimits,
-} from "./event-decoder.js";
+import { defaultMaxEventLineBytes, type EventFieldLimits } from "./event-decoder.js";
+import { scanEventRecords } from "./snapshot-reader.js";
 
 export const viewerEventLimits: EventFieldLimits = {
   text: 65_536,

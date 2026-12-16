@@ -5,7 +5,7 @@ import { readdir, type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
 import { readCliJsonFile, runRecordingCommand, writeJsonReport, type CliIO } from "./cli-io.js";
 import { Journal, canonical } from "./journal.js";
-import { readEventRecords as snapshots } from "./event-decoder.js";
+import { readEventRecords as snapshots } from "./snapshot-reader.js";
 import { compileRecordingPolicy } from "./recording-policy.js";
 import {
   compareRecordings,

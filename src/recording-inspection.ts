@@ -1,4 +1,5 @@
-import { defaultMaxEventLineBytes, scanEventRecords } from "./event-decoder.js";
+import { defaultMaxEventLineBytes } from "./event-decoder.js";
+import { scanEventRecords } from "./snapshot-reader.js";
 import type { LaquEvent } from "./events.js";
 import { isNewStepFailure, recordingComparisonEvidence } from "./recording-policy.js";
 import {
