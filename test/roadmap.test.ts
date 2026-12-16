@@ -88,6 +88,38 @@ test("cancelled first attempts exclude cleanup in new and previously recorded jo
   }
 });
 
+test("incremental and preflight decisions retain the validated attempt thresholds", async () => {
+  const policy = {
+    version: 2 as const,
+    rules: [{ workflowKey: "build", stepId: "a", failOnNewFailure: true }],
+    attemptPolicy: { maxFirstAttemptIncreasePercent: 10 },
+  };
+  const rows: object[] = [];
+  const decision = await api.incrementalDecisions(
+    source(await run()),
+    source(await run(false, "linux", 20)),
+    policy,
+    async (row) => {
+      rows.push(row);
+      policy.attemptPolicy.maxFirstAttemptIncreasePercent = 200;
+    },
+  );
+  assert.equal(rows.length, 2);
+  for (const row of rows) assert.ok("status" in row && row.status === "regression");
+  assert.equal(decision.attemptChecks[0]?.limit, 11);
+
+  const t = createTestRecording();
+  await t.runtime.workflow([{ id: "a", title: "a", skip: true, task() {} }], {
+    recordingKey: "build",
+  });
+  await t.close();
+  const pending = api.preflightRecordingPolicy(source(t.stderr.text()), policy);
+  Reflect.deleteProperty(policy, "attemptPolicy");
+  const result = await pending;
+  assert.equal(result.ready, false);
+  assert.equal(result.missingAttempts.length, 1);
+});
+
 test("first-attempt policy allows the exact percentage limit", async () => {
   const baseline = await run(false, "linux", 100);
   for (const duration of [114, 115, 116]) {

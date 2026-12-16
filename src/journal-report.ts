@@ -293,6 +293,7 @@ function preparePolicy(
   options?: { timingBaseline: TimingBaseline; profile: string },
 ) {
   const compiled = compileRecordingPolicy(policyV1(policy, false), true);
+  const attemptPolicy = policy.attemptPolicy && { ...policy.attemptPolicy };
   const baseline = options && validateRecordingTimingBaseline(options.timingBaseline);
   const env = baseline?.samples[0]?.environment;
   if (options && !policy.rules.some((rule) => rule.executionTime))
@@ -325,9 +326,8 @@ function preparePolicy(
   ) {
     const decision = decideEvidence(input, environment, compiled, stats, details, only);
     const attemptChecks = [];
-    if (policy.attemptPolicy && decision.status !== "indeterminate") {
-      const { maxFailedAttemptTimeMs: budget, maxFirstAttemptIncreasePercent: pct } =
-        policy.attemptPolicy;
+    if (attemptPolicy && decision.status !== "indeterminate") {
+      const { maxFailedAttemptTimeMs: budget, maxFirstAttemptIncreasePercent: pct } = attemptPolicy;
       for (const { workflowKey, workflowPath, invocationKey, stepId, metrics } of "steps" in input
         ? input.steps.matched
         : []) {
@@ -460,6 +460,7 @@ export async function preflightRecordingPolicy(
   } = {},
 ) {
   const compiled = compileRecordingPolicy(policyV1(policy, false), true);
+  const requireFirstAttempt = policy.attemptPolicy?.maxFirstAttemptIncreasePercent !== undefined;
   const data = await analyze(input, { coverage: true });
   const analysis = data.report.analysis!;
   const seen = new Set<number>();
@@ -493,11 +494,7 @@ export async function preflightRecordingPolicy(
           rule.maxRetryWaitIncreaseMs !== undefined))
     )
       issues.push({ ...scope, reason: "missing-metrics" });
-    if (
-      policy.attemptPolicy?.maxFirstAttemptIncreasePercent !== undefined &&
-      m?.firstAttemptMs === undefined
-    )
-      missingAttempts.push(step);
+    if (requireFirstAttempt && m?.firstAttemptMs === undefined) missingAttempts.push(step);
     if (rule.executionTime) {
       const reason = timingEvidenceIssue(
         rule.executionTime,
