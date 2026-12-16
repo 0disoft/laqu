@@ -59,10 +59,14 @@ export async function peekStdin(input: Readable, signal: AbortSignal) {
   return { native: !!line && nativeLine(line), stdin: Readable.from(replay()) };
 }
 
-async function* migrate(input: string, reverse: boolean) {
+async function* migrate(input: string, reverse: boolean, signal?: AbortSignal) {
+  signal?.throwIfAborted();
+  const openInput = () => createReadStream(input, signal ? { signal } : {});
   if (reverse) {
-    for await (const { projection } of readEventRecords(createReadStream(input)))
+    for await (const { projection } of readEventRecords(openInput())) {
+      signal?.throwIfAborted();
       if (projection) yield canonical(projection);
+    }
   } else {
     const writer = new Journal(() => 0, Date.now, undefined, undefined, undefined, true);
     function* drain() {
@@ -70,24 +74,34 @@ async function* migrate(input: string, reverse: boolean) {
       if (frame.kind === "json") yield* frame.encoded ?? [];
     }
     yield* drain();
-    for await (const { event } of snapshots(createReadStream(input))) {
+    for await (const { event } of snapshots(openInput())) {
+      signal?.throwIfAborted();
       writer.emit({ type: "legacy.snapshot", event });
       yield* drain();
     }
   }
+  signal?.throwIfAborted();
+}
+async function detectNativeFile(path: string, signal?: AbortSignal) {
+  signal?.throwIfAborted();
+  let prefix = "";
+  for await (const chunk of createReadStream(path, {
+    encoding: "utf8",
+    end: 1048575,
+    ...(signal && { signal }),
+  })) {
+    prefix += chunk;
+    const lines = prefix.split("\n");
+    prefix = lines.pop()!;
+    const first = lines.find((l) => l.trim());
+    if (first) return nativeLine(first);
+  }
+  return nativeLine(prefix);
 }
 export async function nativeFile(path: string | undefined) {
   if (!path || path === "-") return false;
   try {
-    let prefix = "";
-    for await (const chunk of createReadStream(path, { encoding: "utf8", end: 1048575 })) {
-      prefix += chunk;
-      const lines = prefix.split("\n");
-      prefix = lines.pop()!;
-      const first = lines.find((l) => l.trim());
-      if (first) return nativeLine(first);
-    }
-    return nativeLine(prefix);
+    return await detectNativeFile(path);
   } catch {
     return false;
   }
@@ -391,9 +405,9 @@ export async function journalCommand(args: readonly string[], io: CliIO) {
         compileRecordingPolicy({ ...policy, version: 1 });
         await save(path, [canonical({ ...policy, version: reverse ? 1 : 2 })]);
       } else if (mode === "recording") {
-        if ((await nativeFile(source)) !== reverse)
+        if ((await detectNativeFile(source, io.signal)) !== reverse)
           throw new Error("wrong input recording version");
-        await save(path, migrate(source, reverse));
+        await save(path, migrate(source, reverse, io.signal));
       } else throw new Error("expected recording, policy or check");
       return;
     }
