@@ -10,7 +10,7 @@ For the v1 snapshot examples, policies, reports and decoders below, import from
 
 This document summarizes the public package surface for `@0disoft/laqu`.
 
-The 3.9.0 development API uses the [lifecycle contract](v3.md). The v1 decoder,
+The 3.x development API uses the [lifecycle contract](v3.md). The v1 decoder,
 comparison and policy sections document the compatibility entrypoint.
 
 ## Repository Type Contract

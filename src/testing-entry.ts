@@ -37,6 +37,9 @@ export interface TestProgress {
 }
 
 export function createTestProgress(options: TestProgressOptions = {}): TestProgress {
+  return harness(options, false);
+}
+function harness(options: TestProgressOptions, native: boolean): TestProgress {
   if (options === null || typeof options !== "object" || Array.isArray(options))
     throw new TypeError("test progress options must be an object");
   const {
@@ -75,6 +78,7 @@ export function createTestProgress(options: TestProgressOptions = {}): TestProgr
       githubActions: false,
     },
     clock,
+    native,
   );
   return {
     runtime,
@@ -93,4 +97,53 @@ export function createTestProgress(options: TestProgressOptions = {}): TestProgr
     },
     close: () => runtime.close(),
   };
+}
+
+import { Verifier } from "./verify.js";
+import { deepStrictEqual, ok } from "node:assert/strict";
+import type { JournalEvent } from "./journal.js";
+export function createTestRecording(
+  options: Omit<TestProgressOptions, "mode"> &
+    Pick<RuntimeOptions, "recordingManifest" | "recordingEnvironment"> = {},
+) {
+  const context = harness({ ...options, mode: "ndjson" }, true);
+  return {
+    ...context,
+    events(): readonly JournalEvent[] {
+      const state = new Verifier();
+      return context.stderr
+        .text()
+        .split("\n")
+        .filter((l) => l.trim())
+        .map((line) => {
+          const e: JournalEvent = JSON.parse(line);
+          state.apply(e);
+          return e;
+        });
+    },
+  };
+}
+export function assertRunFinished(events: readonly JournalEvent[]) {
+  const state = new Verifier();
+  for (const event of events) state.apply(event);
+  const last = events.at(-1);
+  ok(last?.type === "run.finished" && state.integrity === "verified", "expected verified run");
+  return last;
+}
+export function assertAttemptSequence(
+  events: readonly JournalEvent[],
+  id: string,
+  outcomes: readonly Extract<JournalEvent, { type: "attempt.finished" }>["outcome"][],
+) {
+  const state = new Verifier();
+  const actual = [];
+  for (const e of events) {
+    state.apply(e);
+    if (e.type === "attempt.finished" && e.id === id) actual.push(e.outcome);
+  }
+  ok(
+    events.some((e) => e.type === "task.finished" && e.task.id === id),
+    "expected terminal task",
+  );
+  deepStrictEqual(actual, outcomes);
 }

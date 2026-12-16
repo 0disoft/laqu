@@ -1,3 +1,4 @@
+import { recordingArgs } from "./cli-options.js";
 import { createReadStream } from "node:fs";
 import { open, readdir } from "node:fs/promises";
 import { join } from "node:path";
@@ -103,29 +104,11 @@ export async function nativeFile(path: string | undefined) {
 }
 export async function journalCommand(args: readonly string[], io: CliIO) {
   return runRecordingCommand(io, "recording failed", async () => {
-    const [command, ...rest] = args;
-    const flag = (name: string) => {
-      const i = rest.indexOf(name);
-      if (i < 0) return false;
-      rest.splice(i, 1);
-      return true;
-    };
-    const option = (name: string) => {
-      const i = rest.indexOf(name);
-      if (i < 0) return;
-      const value = rest.splice(i, 2)[1];
-      if (!value || value.startsWith("--")) throw new Error("missing value for " + name);
-      return value;
-    };
+    const { command, rest, flag, option, files, done } = recordingArgs(args);
     const output = () => {
       const path = option("--output");
       if (!path) throw new Error("--output required");
       return path;
-    };
-    const files = (count: number) => {
-      if (rest.length !== count || rest.some((x) => x.startsWith("--")))
-        throw new Error("invalid recording arguments");
-      return rest as [string, string];
     };
     const policyFile = async (name: string) => {
       const raw = await readCliJsonFile(
@@ -190,7 +173,7 @@ export async function journalCommand(args: readonly string[], io: CliIO) {
           await file.close();
         }
       } else {
-        const result = await inspectIntegrity(input(rest.length ? files(1)[0] : "-"));
+        const result = await inspectIntegrity(input(files(rest.length ? 1 : 0)[0] ?? "-"));
         await report(result);
         if (result.integrity !== "verified") return 1;
       }
@@ -212,6 +195,7 @@ export async function journalCommand(args: readonly string[], io: CliIO) {
     }
     if (command === "merge") {
       const path = output();
+      done();
       if (!rest.length || rest.some((x) => x.startsWith("-")))
         throw new Error("producer files required");
       const { mergeRecordings } = await import("./merge.js");
@@ -231,6 +215,7 @@ export async function journalCommand(args: readonly string[], io: CliIO) {
       const emit = async (b: Awaited<ReturnType<typeof read>>) =>
         path ? save(path, [canonical(b)]) : report(b);
       if (mode === "merge") {
+        done();
         const parts = [];
         for (const file of rest) parts.push(await read(file));
         await emit(mergeTimingBaselines(parts));
@@ -242,6 +227,7 @@ export async function journalCommand(args: readonly string[], io: CliIO) {
         throw new Error("expected create or update --baseline FILE --window N");
       const base = current ? await read(current) : undefined;
       const profile = base?.profile ?? option("--profile");
+      done();
       if (!profile || !rest.length || rest.some((x) => x.startsWith("--")))
         throw new Error("profile and recordings required");
       async function* sources() {
@@ -306,7 +292,7 @@ export async function journalCommand(args: readonly string[], io: CliIO) {
     };
     if (command === "inspect") {
       const strict = flag("--require-summary");
-      const r = await inspectRecording(input(rest.length ? files(1)[0] : "-"), limits);
+      const r = await inspectRecording(input(files(rest.length ? 1 : 0)[0] ?? "-"), limits);
       await report(r);
       if (strict && r.integrity !== "verified") throw new Error("verified completion required");
       return;

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { recordingArgs } from "./cli-options.js";
 import { runBaselineCommand } from "./baseline-cli.js";
 import { runCompareCommand, runInspectCommand } from "./inspect-cli.js";
 import { runPolicyCommand } from "./policy-cli.js";
@@ -31,19 +32,7 @@ try {
     !args.includes("--help") &&
     !args.includes("-h")
   ) {
-    const values = new Set([
-      "--policy",
-      "--profile",
-      "--timing-baseline",
-      "--max-tasks",
-      "--max-retained-bytes",
-      "--max-line-bytes",
-      "--max-step-tasks",
-      "--max-step-bytes",
-      "--max-step-identities",
-      "--max-step-identity-bytes",
-    ]);
-    const path = args.slice(1).find((x, i) => !x.startsWith("--") && !values.has(args[i]!));
+    const path = recordingArgs(args, true).rest[0];
     if (
       (path === "-" || (!path && args[0] === "inspect")) &&
       !process.stdin.isTTY &&

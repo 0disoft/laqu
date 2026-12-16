@@ -23,3 +23,64 @@ export function isRecordingLimit(arg: string): arg is keyof typeof limits {
 export function recordingLimit(flag: keyof typeof limits, value: string | undefined) {
   return { [limits[flag]]: parseCliLimit(flag, value) };
 }
+
+const takesValue = new Set([
+  "--policy",
+  "--profile",
+  "--timing-baseline",
+  "--max-step-tasks",
+  "--max-step-bytes",
+  "--max-step-identities",
+  "--max-step-identity-bytes",
+  "--summary-file",
+  "--summary-format",
+  "--output",
+  "--window",
+  "--baseline",
+  ...Object.keys(limits),
+]);
+export function recordingArgs(args: readonly string[], probe = false) {
+  const [command, ...tokens] = args;
+  const rest: string[] = [];
+  const flags = new Map<string, string | true>();
+  let literal = false;
+  for (let i = 0; i < tokens.length; i++) {
+    const name = tokens[i]!;
+    if (literal || !name.startsWith("--")) {
+      rest.push(name);
+      continue;
+    }
+    if (name === "--") {
+      literal = true;
+      continue;
+    }
+    if (!probe && flags.has(name)) throw new Error("duplicate option " + name);
+    if (takesValue.has(name)) {
+      const value = tokens[++i];
+      if (!value || value.startsWith("--")) {
+        if (!probe) throw new Error("missing value for " + name);
+        continue;
+      }
+      flags.set(name, value);
+    } else flags.set(name, true);
+  }
+  function option(name: string) {
+    const value = flags.get(name);
+    flags.delete(name);
+    if (typeof value === "string") return value;
+    if (value) throw new Error("missing value for " + name);
+    return;
+  }
+  function flag(name: string) {
+    return flags.delete(name);
+  }
+  function done() {
+    if (flags.size) throw new Error("unknown option " + flags.keys().next().value);
+  }
+  function files(count: number) {
+    done();
+    if (rest.length !== count) throw new Error("invalid recording arguments");
+    return rest as [string, string];
+  }
+  return { command, rest, option, flag, files, done };
+}

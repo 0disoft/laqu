@@ -271,3 +271,12 @@ const textReport: string = formatRecordingPolicyExplanation(explanation, "text")
 void textReport;
 void createRecordingTimingBaseline;
 void validateRecordingTimingBaseline;
+
+import {
+  createTestRecording,
+  assertRunFinished,
+  assertAttemptSequence,
+} from "@0disoft/laqu/testing";
+const nativeCapture = createTestRecording();
+const nativeEvents = nativeCapture.events();
+void (() => [assertRunFinished(nativeEvents), assertAttemptSequence(nativeEvents, "task-1", [])]);
