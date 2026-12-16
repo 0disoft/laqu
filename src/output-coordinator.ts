@@ -184,7 +184,7 @@ export class OutputCoordinator {
       frame.kind === "plain"
         ? `${frame.lines.join("\n")}\n`
         : frame.encoded
-          ? this.#encoded(frame.encoded)
+          ? this.#encoded(frame.encoded, frame.ndjson)
           : this.#serializeJson(frame.events);
     if (chunk.length === 0) return;
     const bytes = this.#bytes(chunk);
@@ -365,12 +365,12 @@ export class OutputCoordinator {
     this.#pendingCount = 0;
   }
 
-  #encoded(lines: readonly string[]) {
+  #encoded(lines: readonly string[], ndjson?: string) {
     let chunk: string;
     if (this.jsonSerialization === "array") {
       chunk = (this.#jsonArrayStarted ? "," : "[") + lines.map((l) => l.slice(0, -1)).join(",");
       this.#jsonArrayStarted = this.#jsonArrayNeedsComma = true;
-    } else chunk = lines.join("");
+    } else chunk = ndjson ?? lines.join("");
     const json = escapeJsonDisplayControls(chunk);
     return this.#protectWorkflowOutput ? json.replaceAll("##[", "\\u0023#[") : json;
   }

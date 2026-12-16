@@ -28,7 +28,7 @@ async function measure(factory, mode, n) {
       : undefined;
   let maxFlushMs = 0;
   for (let i = 0; i < n; i++) {
-    if (mode === "progress") task.advance();
+    if (mode === "progress") task.advance(1);
     else if (mode === "nested") task.child("child").succeed();
     else runtime.log("event " + i);
     if (i % 512 === 511) {

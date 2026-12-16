@@ -77,7 +77,7 @@ async function* migrate(input: string, reverse: boolean) {
     const writer = new Journal(() => 0, Date.now, undefined, undefined, undefined, true);
     function* drain() {
       const frame = writer.render();
-      if (frame.kind === "json") for (const e of frame.events) yield canonical(e);
+      if (frame.kind === "json") yield* frame.encoded ?? [];
     }
     yield* drain();
     for await (const { event } of snapshots(createReadStream(input))) {

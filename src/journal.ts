@@ -93,27 +93,26 @@ export function manifest(m: Manifest) {
   }
   return m;
 }
+function ordered(value: unknown): unknown {
+  if (!value || typeof value !== "object") return value;
+  if (Array.isArray(value)) return value.map(ordered);
+  const object: Record<string, unknown> = Object.create(null);
+  for (const k of Object.keys(value).sort()) object[k] = ordered(Reflect.get(value, k));
+  return object;
+}
 export function canonical(value: unknown): string {
-  return (
-    JSON.stringify(value, (_, v) =>
-      v && typeof v === "object" && !Array.isArray(v)
-        ? Object.fromEntries(
-            Object.keys(v)
-              .sort()
-              .map((k) => [k, v[k]]),
-          )
-        : v,
-    ) + "\n"
-  );
+  return JSON.stringify(ordered(value)) + "\n";
 }
 export class Journal {
   private hash = createHash("sha256");
-  private pending: JournalEvent[] = [];
+  private readonly logIdentity: string;
   private encoded: string[] = [];
   private hashed = 0;
-  private commitHash() {
+  private commitHash(chunk?: string) {
     if (this.hashed < this.encoded.length)
-      this.hash.update(this.encoded.slice(this.hashed).join(""));
+      this.hash.update(
+        !this.hashed && chunk !== undefined ? chunk : this.encoded.slice(this.hashed).join(""),
+      );
     this.hashed = this.encoded.length;
   }
   private seq = 0;
@@ -124,7 +123,7 @@ export class Journal {
   private readonly ids: Manifest;
   overflow: "bytes" | "records" | undefined;
   get drain() {
-    return this.pending.length >= 1024 || (!!this.budget && this.bytes >= this.budget.limit / 2);
+    return this.encoded.length >= 1024 || (!!this.budget && this.bytes >= this.budget.limit / 2);
   }
   constructor(
     private now: () => number,
@@ -138,6 +137,12 @@ export class Journal {
     this.ids = manifest(
       structuredClone(ids ?? { runId: randomUUID(), producerId: "main", producers: ["main"] }),
     );
+    this.logIdentity =
+      ',"producerId":' +
+      JSON.stringify(this.ids.producerId) +
+      ',"runId":' +
+      JSON.stringify(this.ids.runId) +
+      ',"schema":"laqu.event","sequence":';
     this.emit({
       type: "run.started",
       producers: this.ids.producers,
@@ -149,6 +154,20 @@ export class Journal {
   emit(payload: Payload) {
     if (this.overflow) return;
     const { runId, producerId } = this.ids;
+    if (payload.type === "log.recorded") {
+      this.enqueue(
+        '{"createdAt":' +
+          this.wall() +
+          ',"elapsedMs":' +
+          (this.now() - this.start) +
+          ',"message":' +
+          JSON.stringify(payload.message) +
+          this.logIdentity +
+          ++this.seq +
+          ',"type":"log.recorded","version":2}\n',
+      );
+      return;
+    }
     const event: JournalEvent = {
       schema: "laqu.event",
       version: 2,
@@ -161,28 +180,15 @@ export class Journal {
     };
     if (event.type === "task.finished" && event.task.workflowStep) this.commitHash();
     sealScope(this.hash, event);
-    // The flat log envelope has a fixed key order and no nested payload.
-    const line =
-      event.type === "log.recorded"
-        ? JSON.stringify({
-            createdAt: event.createdAt,
-            elapsedMs: event.elapsedMs,
-            message: event.message,
-            producerId,
-            runId,
-            schema: event.schema,
-            sequence: event.sequence,
-            type: event.type,
-            version: event.version,
-          }) + "\n"
-        : canonical(event);
+    this.enqueue(canonical(event));
+  }
+  private enqueue(line: string) {
     const size = this.budget ? Buffer.byteLength(line) : 0;
-    if (this.pending.length >= 4096) this.overflow = "records";
+    if (this.encoded.length >= 4096) this.overflow = "records";
     else if (this.budget && !this.budget.replace(0, size)) this.overflow = "bytes";
     else {
       this.bytes += size;
       this.encoded.push(line);
-      this.pending.push(event);
     }
   }
   declare(plan: Plan) {
@@ -254,13 +260,12 @@ export class Journal {
   render(): Frame {
     this.budget?.release(this.bytes);
     this.bytes = 0;
-    this.commitHash();
+    const ndjson = this.encoded.join("");
+    this.commitHash(ndjson);
     const encoded = this.encoded;
     this.hashed = 0;
     this.encoded = [];
-    const events = this.pending;
-    this.pending = [];
-    return events.length ? { kind: "json", events, encoded } : { kind: "none" };
+    return encoded.length ? { kind: "json", events: [], encoded, ndjson } : { kind: "none" };
   }
   finalize(snapshot: RuntimeSnapshot): Frame {
     this.commitHash();
