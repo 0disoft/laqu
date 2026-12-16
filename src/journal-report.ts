@@ -1,5 +1,9 @@
 import { Verifier, readEventRecords, type Source } from "./verify.js";
-import { RecordingState } from "./recording-state.js";
+import {
+  RecordingState,
+  defaultMaxRecordingTasks,
+  defaultMaxRetainedBytes,
+} from "./recording-state.js";
 import {
   compareWorkflowSteps,
   defaultStepRetention,
@@ -95,7 +99,11 @@ export async function analyze(
   let bytesUsed = 0,
     peakActive = 0;
   let reason: WorkflowSteps["diagnostics"]["reason"] = null;
-  const { maxTasks = 1000, maxRetainedBytes = 16777216, signal } = options;
+  const {
+    maxTasks = defaultMaxRecordingTasks,
+    maxRetainedBytes = defaultMaxRetainedBytes,
+    signal,
+  } = options;
   for (const n of [maxTasks, maxRetainedBytes, maxStepTasks, maxStepBytes])
     if (!Number.isSafeInteger(n) || n < 1) throw new Error("invalid retention limit");
   const state = new RecordingState({ maxTasks, maxBytes: maxRetainedBytes });
