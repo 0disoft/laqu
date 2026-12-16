@@ -77,7 +77,7 @@ async function* migrate(input: string, reverse: boolean) {
   }
 }
 export async function nativeFile(path: string | undefined) {
-  if (!path || path.startsWith("-")) return false;
+  if (!path || path === "-") return false;
   try {
     let prefix = "";
     for await (const chunk of createReadStream(path, { encoding: "utf8", end: 1048575 })) {
@@ -94,7 +94,7 @@ export async function nativeFile(path: string | undefined) {
 }
 export async function journalCommand(args: readonly string[], io: CliIO) {
   return runRecordingCommand(io, "recording failed", async () => {
-    const { command, rest, flag, option, files, done } = recordingArgs(args);
+    const { command, rest, flag, option, files, done, literalCount } = recordingArgs(args);
     const output = () => {
       const path = option("--output");
       if (!path) throw new Error("--output required");
@@ -242,7 +242,7 @@ export async function journalCommand(args: readonly string[], io: CliIO) {
         !rest.length ||
         rest.filter((x) => x === "-").length !== (spool ? 1 : 0) ||
         !!budget !== spool ||
-        rest.some((x) => x.startsWith("-") && x !== "-")
+        rest.slice(0, rest.length - literalCount).some((x) => x.startsWith("-") && x !== "-")
       )
         throw new Error("producer files required");
       const { mergeRecordingStreams } = await import("./merge.js");
@@ -351,8 +351,7 @@ export async function journalCommand(args: readonly string[], io: CliIO) {
       const base = current ? await read(current) : undefined;
       const profile = base?.profile ?? option("--profile");
       done();
-      if (!profile || !rest.length || rest.some((x) => x.startsWith("--")))
-        throw new Error("profile and recordings required");
+      if (!profile || !rest.length) throw new Error("profile and recordings required");
       async function* sources() {
         for (const name of rest) yield input(name);
       }

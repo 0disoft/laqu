@@ -317,6 +317,28 @@ test("native analysis CLI publishes complete artifacts, preserves existing files
     assert.deepEqual(JSON.parse(run("inspect --coverage bom").stdout), expected);
     assert.deepEqual(JSON.parse(run("inspect --coverage -", 0, withBom).stdout), expected);
     assert.equal(JSON.parse(run("compare bom run").stdout).version, 2);
+    await write("--help", text);
+    await write("-run", text);
+    await write(
+      "--integrity",
+      JSON.stringify({
+        schema: "laqu.event",
+        version: 1,
+        type: "log",
+        message: "ok",
+        createdAt: 0,
+      }),
+    );
+    assert.equal(JSON.parse(run("inspect -- --integrity").stdout).version, 1);
+    assert.deepEqual(JSON.parse(run("inspect --coverage -- --help").stdout), expected);
+    assert.equal(JSON.parse(run("inspect -- -run").stdout).integrity, "verified");
+    run("inspect -run", 2);
+    assert.equal(JSON.parse(run("compare -- --help -run").stdout).version, 2);
+    run("baseline create --profile ci --output literal-base -- --help");
+    run("merge --output literal-merged -- --help");
+    assert.equal(JSON.parse(run("inspect literal-merged").stdout).integrity, "verified");
+    run("merge --output invalid --unknown run", 2);
+    run("baseline create --profile ci --output invalid --unknown run", 2);
     await write(
       "p",
       JSON.stringify({ version: 2, rules: [{ workflowKey: "ci", failOnNewFailure: true }] }),

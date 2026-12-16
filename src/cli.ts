@@ -24,25 +24,29 @@ process.once("SIGINT", onInterrupt);
 process.once("SIGTERM", onTerminate);
 try {
   const args = process.argv.slice(2);
+  const separator = args.indexOf("--");
+  const options = separator < 0 ? args : args.slice(0, separator);
   let run = runViewCommand;
   let stdin: import("node:stream").Readable = process.stdin;
   let native = false;
   if (
     (args[0] === "inspect" || args[0] === "compare") &&
-    !args.includes("--help") &&
-    !args.includes("-h")
+    !options.includes("--help") &&
+    !options.includes("-h")
   ) {
-    const path = recordingArgs(args, true).rest[0];
+    const { rest, literalCount } = recordingArgs(args, true);
+    const path = rest[0];
     if (
       (path === "-" || (!path && args[0] === "inspect")) &&
       !process.stdin.isTTY &&
-      !args.includes("--v2")
+      !options.includes("--v2")
     ) {
       controller.signal.addEventListener("abort", stopInput, { once: true });
       const peek = await peekStdin(process.stdin, controller.signal);
       stdin = peek.stdin;
       native = peek.native;
-    } else native = await nativeFile(path);
+    } else if (path && (!path.startsWith("-") || literalCount === rest.length))
+      native = await nativeFile(path);
   }
   switch (args[0]) {
     case "compare":
@@ -63,14 +67,14 @@ try {
     args[0] === "report" ||
     args[0] === "export" ||
     args[0] === "recover" ||
-    (args[0] === "inspect" && args.includes("--integrity")) ||
-    (args[0] === "policy" && (args.includes("--v2") || args.includes("--recording"))) ||
+    (args[0] === "inspect" && options.includes("--integrity")) ||
+    (args[0] === "policy" && (options.includes("--v2") || options.includes("--recording"))) ||
     args[0] === "analyze" ||
     args[0] === "index" ||
     args[0] === "merge" ||
     (args[0] === "baseline" &&
-      (args.includes("--v2") ||
-        args.includes("--output") ||
+      (options.includes("--v2") ||
+        options.includes("--output") ||
         args[1] === "stability" ||
         args[1] === "samples" ||
         args[1] === "trend" ||
@@ -79,7 +83,7 @@ try {
         args[1] === "merge" ||
         args[1] === "update")) ||
     args[0] === "migrate" ||
-    (["inspect", "compare"].includes(args[0] ?? "") && (args.includes("--v2") || native))
+    (["inspect", "compare"].includes(args[0] ?? "") && (options.includes("--v2") || native))
   )
     run = journalCommand;
   if (run === journalCommand)

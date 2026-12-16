@@ -54,9 +54,11 @@ export function recordingArgs(args: readonly string[], probe = false) {
   const rest: string[] = [];
   const flags = new Map<string, string | true>();
   let literal = false;
+  let literalCount = 0;
   for (let i = 0; i < tokens.length; i++) {
     const name = tokens[i]!;
     if (literal || !name.startsWith("--")) {
+      if (literal) literalCount++;
       rest.push(name);
       continue;
     }
@@ -92,5 +94,5 @@ export function recordingArgs(args: readonly string[], probe = false) {
     if (rest.length !== count) throw new Error("invalid recording arguments");
     return rest as [string, string];
   }
-  return { command, rest, option, flag, files, done };
+  return { command, rest, option, flag, files, done, literalCount };
 }
