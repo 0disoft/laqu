@@ -573,6 +573,7 @@ export function compileRecordingPolicy(value: unknown, native = false): Compiled
   const workflows = new Map<string, WorkflowRules>();
   const rules: CompiledRule[] = [];
   const selectors = new Map<string, CompiledRule>();
+  const intersections = new Set<string>();
   let requiresMetrics = false;
   for (const [index, value] of source.entries()) {
     const path = `policy.rules[${index}]`;
@@ -651,22 +652,16 @@ export function compileRecordingPolicy(value: unknown, native = false): Compiled
       }
       if (item["invocationKey"] !== undefined)
         rule.invocationKey = policyIdentity(item["invocationKey"], path + ".invocationKey");
-      const fields = ["stepId", "workflowPath", "invocationKey"] as const;
-      const rank = (r: CompiledRule) => fields.filter((k) => r[k] !== undefined).length;
-      if (
-        rules.some(
-          (r) =>
-            r.workflowKey === workflowKey &&
-            rank(r) === rank(rule) &&
-            fields.every(
-              (k) =>
-                r[k] === undefined ||
-                rule[k] === undefined ||
-                JSON.stringify(r[k]) === JSON.stringify(rule[k]),
-            ),
-        )
-      )
-        throw new Error("overlapping policy selectors at equal specificity");
+      // For each equally specific shape, only shared fields can distinguish the two rules.
+      const values = [stepId, rule.invocationKey, rule.workflowPath];
+      const mask = values.reduce<number>((m, v, i) => (v === undefined ? m : m | (1 << i)), 0);
+      const peers = [[0], [1, 2, 4], [3, 5, 6], [7]].find((group) => group.includes(mask))!;
+      for (const peer of peers) {
+        const shared = values.filter((_, i) => ((1 << i) & peer & mask) !== 0);
+        if (intersections.has(JSON.stringify([workflowKey, peer, mask, shared])))
+          throw new Error("overlapping policy selectors at equal specificity");
+        intersections.add(JSON.stringify([workflowKey, mask, peer, shared]));
+      }
       selectors.set(
         JSON.stringify([workflowKey, rule.workflowPath, rule.invocationKey, stepId]),
         rule,

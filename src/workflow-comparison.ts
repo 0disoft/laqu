@@ -42,7 +42,7 @@ type StepObservation =
   | { state: "known"; status: TerminalTaskStatus }
   | { state: "missing" | "ambiguous" | "partial" | "truncated" | "non-terminal" };
 
-interface StepMetricsComparison {
+export interface StepMetricsComparison {
   baseline: LaquWorkflowStepMetrics | null;
   candidate: LaquWorkflowStepMetrics | null;
   delta: LaquWorkflowStepMetrics | null;

@@ -125,8 +125,16 @@ async function cached(path: string, target: Target) {
           const block = root.pages[j]!;
           const entries: Directory[] = JSON.parse(await read(block.start, block.size));
           if (checksum(entries) !== block.digest) return;
+          // The next sequence delimits the last checkpoint block for hash verification.
+          if (
+            target.end !== undefined &&
+            points.length &&
+            points.at(-1)![target.field] > target.end
+          ) {
+            points.push(entries[0]!);
+            break;
+          }
           points.push(...entries);
-          if (target.end !== undefined && entries.at(-1)![target.field] > target.end) break;
         }
         const i = locate(points, target);
         if (i < 0) return;

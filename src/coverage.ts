@@ -13,6 +13,7 @@ export function workflowEvidence(
       const get = (key: string) => entries.get(stepKey(id(key)));
       const downstream = new Map<string, string[]>();
       const previous = new Map<string, string>();
+      const roots = new Map<string, string>();
       const queue: string[] = [];
       if (trusted) {
         for (const step of steps) {
@@ -29,13 +30,16 @@ export function workflowEvidence(
             const entry = get(child);
             if (previous.has(child) || (entry && entry.identity.blockedBy !== parent)) continue;
             previous.set(child, parent);
+            roots.set(child, roots.get(parent) ?? parent);
             queue.push(child);
           }
         }
       }
       return steps.map((step) => {
         const chain = [step.id];
-        while (previous.has(chain[0]!)) chain.unshift(previous.get(chain[0]!)!);
+        while (chain.length < 128 && previous.has(chain.at(-1)!))
+          chain.push(previous.get(chain.at(-1)!)!);
+        chain.reverse();
 
         const entry = get(step.id);
         const blockedBy =
@@ -58,7 +62,8 @@ export function workflowEvidence(
           observed: !!entry,
           ...(chain.length > 1 && {
             dependencyChain: chain,
-            rootFailure: chain[0],
+            rootFailure: roots.get(step.id),
+            ...(previous.has(chain[0]!) && { chainTruncated: true }),
             inferred: !entry,
           }),
           ...(blockedBy !== undefined && { blockedBy }),

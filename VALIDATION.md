@@ -219,3 +219,14 @@ library validation must protect public API compatibility, runtime compatibility,
   the output iteration on this machine, not a hard memory bound or a production workload.
   CLI merge and export require support for hard links in the output directory.
 - No publication, dependency, repository hygiene, CI workflow or runner changes.
+
+## 3.20–3.29 local verification
+
+Windows, Node 26.13.1, Bun 1.4.5, package 3.29.0.
+
+- `bun run check` passed type checking, lint, formatting, all 476 tests (zero skips) and declaration build. This includes indexed ranges on both sides of a directory page boundary, CLI exit codes and bounded output failures.
+- `bun run pack:check` installed the 230-entry tarball into an offline consumer, checked strict types including suite and batch imports, exercised packaged CLI commands and ran 11 examples.
+- `node test/fixtures/collector.mjs` delivered six spans through a local Docker OpenTelemetry Collector 0.130.0 and verified debug exporter output. Removed the temporary container and downloaded image.
+- A synthetic file with 999,998 logs plus run boundaries was read through inspectRecording(createReadStream(file)). Integrity verified for 1,000,000 events in 4,750 ms versus 11,898 ms in 3.19.0. Single local runs exclude fixture creation.
+- With a synchronous counting sink, 30,000 unit advances, flush every 512 advances, a 1,000-advance warmup per mode and GC before runs, three-run median times were 403 ms full, 64 ms balanced and 44 ms lifecycle. Approximate output sizes were 12.2 MB, 41.6 KB and 1.5 KB. Reduced detail intentionally omits intermediate progress. These observations are workload-specific.
+- Other operating systems and Node versions remain for CI. No publication, dependency, runner, CI workflow or repository hygiene changes.

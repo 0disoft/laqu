@@ -160,7 +160,15 @@ export function formatRecordingSuite(r: RecordingSuite, format: "markdown" | "te
     for (const s of r.criticalPath.regressions)
       lines.push("- " + text(s.stepId) + " +" + s.increaseMs + " ms");
   }
-  if (r.explanation) lines.push("", formatRecordingPolicyExplanation(r.explanation, format));
+  if (r.timing) lines.push("- Matched step timings " + r.timing.length);
+  if (r.explanation) {
+    const { confirmedViolations, unresolved } = r.explanation.decision.summary;
+    lines.push(
+      "- Confirmed violations " + confirmedViolations + " · unresolved " + unresolved,
+      "",
+      formatRecordingPolicyExplanation(r.explanation, format),
+    );
+  }
   lines.push("", "Inputs and settings");
   for (const [key, value] of Object.entries(r.provenance))
     if (value != null)

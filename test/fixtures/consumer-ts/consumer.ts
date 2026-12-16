@@ -284,3 +284,9 @@ void (() => [assertRunFinished(nativeEvents), assertAttemptSequence(nativeEvents
 import { exportTraceRecords, type TraceSpan } from "@0disoft/laqu/export";
 const traceSpans: AsyncIterable<TraceSpan> = exportTraceRecords(Readable.from([]));
 void traceSpans;
+
+import { analyzeRecordingSuite as runSuite, type SuiteOptions } from "@0disoft/laqu/events";
+import { exportTraceBatches } from "@0disoft/laqu/export";
+const suiteOpts: SuiteOptions = { baseline: Readable.from([]), candidate: Readable.from([]) };
+void (() => runSuite(suiteOpts));
+void exportTraceBatches(Readable.from([]), { maxBytes: 10000 });

@@ -12,6 +12,7 @@ import {
 } from "./journal.js";
 import {
   decodeEvent,
+  decodeTask,
   string as textField,
   scanLines,
   defaultMaxEventLineBytes,
@@ -116,7 +117,8 @@ export class Verifier {
           break;
         }
         case "task.started": {
-          projected = decode({ type: "task", task: e.task });
+          if (mode === "native") decodeTask(e.task, limits, false);
+          else projected = decode({ type: "task", task: e.task });
           check(
             e.occurrenceId === this.counts.total + 1 &&
               e.task.id === "task-" + e.occurrenceId &&
@@ -173,7 +175,8 @@ export class Verifier {
           }
           for (const k of ["id", "parentId", "depth", "title", "workflowStep"] as const)
             check(canonical(state.task[k]) === canonical(task[k]), "changed task identity");
-          projected = decode({ type: "task", task });
+          if (mode === "native") decodeTask(task, limits, false);
+          else projected = decode({ type: "task", task });
           state.task = task;
           break;
         }

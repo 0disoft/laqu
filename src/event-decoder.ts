@@ -238,7 +238,17 @@ export function decodeEvent(raw: unknown, limits: EventFieldLimits = {}): LaquEv
     };
   }
   if (event["type"] !== "task") throw new Error("unsupported event type");
-  const task = object(event["task"]);
+  return { ...base, type: "task", task: decodeTask(event["task"], limits, true) };
+}
+export function decodeTask(
+  raw: unknown,
+  limits: EventFieldLimits,
+  project: true,
+): LaquTaskEvent["task"];
+export function decodeTask(raw: unknown, limits: EventFieldLimits, project: false): undefined;
+export function decodeTask(raw: unknown, limits: EventFieldLimits, project: boolean) {
+  const textLimit = limits.text ?? Infinity;
+  const task = object(raw);
   const status = task["status"];
   if (!isTaskStatus(status)) throw new Error("invalid task status");
   const depth = integer(task["depth"], "depth");
@@ -254,40 +264,48 @@ export function decodeEvent(raw: unknown, limits: EventFieldLimits = {}): LaquEv
   const byteBase = task["byteBase"];
   if (byteBase !== undefined && byteBase !== 1000 && byteBase !== 1024)
     throw new Error("invalid byteBase");
+  const id = nonempty(task["id"], "id", limits.id ?? textLimit);
+  const title = string(task["title"], "title", textLimit);
+  const parentId =
+    task["parentId"] === undefined
+      ? undefined
+      : nonempty(task["parentId"], "parentId", limits.id ?? textLimit);
+  const message =
+    task["message"] === undefined ? undefined : string(task["message"], "message", textLimit);
+  const detail =
+    task["detail"] === undefined ? undefined : string(task["detail"], "detail", textLimit);
+  const unit =
+    task["unit"] === undefined
+      ? undefined
+      : nonempty(task["unit"], "unit", limits.unit ?? textLimit);
+  const time = task["timing"] === undefined ? undefined : timing(task["timing"]);
+  const loc =
+    task["location"] === undefined
+      ? undefined
+      : location(task["location"], limits.file ?? textLimit);
+  const step =
+    task["workflowStep"] === undefined ? undefined : workflowStep(task["workflowStep"], textLimit);
+  const metrics =
+    task["workflowStepMetrics"] === undefined
+      ? undefined
+      : workflowStepMetrics(task["workflowStepMetrics"], status);
+  if (!project) return undefined;
   return {
-    ...base,
-    type: "task",
-    task: {
-      id: nonempty(task["id"], "id", limits.id ?? textLimit),
-      title: string(task["title"], "title", textLimit),
-      status,
-      depth,
-      progress,
-      ownProgress,
-      ...(task["parentId"] === undefined
-        ? {}
-        : { parentId: nonempty(task["parentId"], "parentId", limits.id ?? textLimit) }),
-      ...(task["message"] === undefined
-        ? {}
-        : { message: string(task["message"], "message", textLimit) }),
-      ...(task["detail"] === undefined
-        ? {}
-        : { detail: string(task["detail"], "detail", textLimit) }),
-      ...(task["unit"] === undefined
-        ? {}
-        : { unit: nonempty(task["unit"], "unit", limits.unit ?? textLimit) }),
-      ...(byteBase === undefined ? {} : { byteBase }),
-      ...(task["timing"] === undefined ? {} : { timing: timing(task["timing"]) }),
-      ...(task["location"] === undefined
-        ? {}
-        : { location: location(task["location"], limits.file ?? textLimit) }),
-      ...(task["workflowStep"] === undefined
-        ? {}
-        : { workflowStep: workflowStep(task["workflowStep"], textLimit) }),
-      ...(task["workflowStepMetrics"] === undefined
-        ? {}
-        : { workflowStepMetrics: workflowStepMetrics(task["workflowStepMetrics"], status) }),
-    },
+    id,
+    title,
+    status,
+    depth,
+    progress,
+    ownProgress,
+    ...(parentId !== undefined && { parentId }),
+    ...(message !== undefined && { message }),
+    ...(detail !== undefined && { detail }),
+    ...(unit !== undefined && { unit }),
+    ...(byteBase !== undefined && { byteBase }),
+    ...(time && { timing: time }),
+    ...(loc && { location: loc }),
+    ...(step && { workflowStep: step }),
+    ...(metrics && { workflowStepMetrics: metrics }),
   };
 }
 

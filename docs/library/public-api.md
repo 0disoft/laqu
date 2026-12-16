@@ -534,3 +534,12 @@ the package adds only the testing export metadata, preserving all existing impor
 - Public exports change without semver and migration notes.
 - Compatibility claims lack runtime or consumer evidence.
 - Package artifacts drift from documented public API.
+
+## Recording analysis in 3.20–3.29
+
+- Runtime options accept `recording.detail` (full, balanced or lifecycle) and optional sampling thresholds.
+- `@0disoft/laqu/events` exposes `baselineSamples`, `timingTrend`, `baselineStability`, `retryCost`, `simulateConcurrency`, `analyzeRecordingSuite`, `formatRecordingSuite`, `RecordingSuite` and `SuiteOptions`.
+- `@0disoft/laqu/export` exposes `exportTraceBatches` for byte- and span-limited OTLP JSON.
+- `@0disoft/laqu/testing` provides `createTestRecording`, `assertRunFinished` and `assertAttemptSequence`.
+
+See [v3](v3.md) for CLI mappings and limits.

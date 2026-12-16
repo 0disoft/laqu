@@ -34,6 +34,15 @@ const usage = `Usage: laqu view [file|-] [--plain] [--max-rows N] ${recordingLim
        laqu baseline create --v2 --profile NAME FILE... [--output FILE]
        laqu baseline merge FILE... --output FILE
        laqu baseline update --baseline FILE --window N FILE... --output FILE
+       laqu index inspect FILE | laqu index rebuild FILE
+       laqu policy validate P --recording FILE --require-complete-coverage
+       laqu merge - FILE --spool --max-spool-bytes N --output NEW [--copy-output]
+       laqu baseline samples FILE | laqu baseline stability FILE
+       laqu baseline trend FILE --workflow KEY --step ID --window N [--max-baseline-bytes N]
+       laqu analyze FILE --simulate-concurrency 1,2,4 | laqu analyze FILE --retry-cost
+       laqu report BEFORE AFTER [--policy POLICY] [--timing-baseline BASE --profile NAME] [--format json|markdown|text] [--output NEW]
+Report exits 1 for regression and 2 for indeterminate policy or errors.
+
 Read schema-v1 or v2 NDJSON from a file or stdin. View status stays on stderr.\nUse --require-summary with view or inspect to fail if the recording ends without a final summary.\nExit 0: valid input read (including recorded task failures). Exit 2: argument/input/output error.\n`;
 
 export function runViewCommand(args: readonly string[], io: CliIO): Promise<number> {

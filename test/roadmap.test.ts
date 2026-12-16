@@ -140,11 +140,13 @@ test("streamed indexes cross pages, detect staleness and rebuild", async () => {
     await writeFile(path, text);
     await writeIndex(path, 1, 1000000);
     assert.equal((await inspectIndex(path)).status, "valid");
-    const target = { field: "sequence" as const, value: 125, end: 134 };
-    assert.deepEqual(
-      await seekInput(path, source("bad"), target).toArray(),
-      await seekInput(undefined, source(text), target).toArray(),
-    );
+    for (const end of [126, 127, 128, 134]) {
+      const target = { field: "sequence" as const, value: 125, end };
+      assert.deepEqual(
+        await seekInput(path, source("bad"), target).toArray(),
+        await seekInput(undefined, source(text), target).toArray(),
+      );
+    }
     await writeFile(path, text + "\n");
     assert.equal((await inspectIndex(path)).status, "stale");
     await writeIndex(path, 2, 1000000, true);
@@ -238,4 +240,61 @@ test("suite consumes each input once and preserves decisions and provenance", as
   assert.equal(report.explanation?.decision.status, "regression");
   assert.equal(report.provenance.policyDigest?.length, 64);
   assert.match(api.formatRecordingSuite(report), /Laqu CI report/);
+});
+
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+test("report CLI, bounded spooling, index and baseline commands", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "laqu-suite-"));
+  try {
+    const text = await run(),
+      cli = fileURLToPath(new URL("../src/cli.js", import.meta.url));
+    const write = (n: string, s: string) => writeFile(join(dir, n), s);
+    function execute(args: string, status = 0, input = "") {
+      const r = spawnSync(process.execPath, [cli, ...args.split(" ")], {
+        cwd: dir,
+        encoding: "utf8",
+        input,
+      });
+      assert.equal(r.status, status, args + " " + r.stderr);
+      return r.stdout;
+    }
+    await write("a", text);
+    await write("b", await run(false, "linux", 30));
+    await write(
+      "p",
+      JSON.stringify({
+        version: 2,
+        rules: [
+          {
+            workflowKey: "build",
+            invocationKey: "linux",
+            executionTime: { maxIncreaseMs: 1, maxIncreasePercent: 5 },
+          },
+        ],
+      }),
+    );
+    execute("merge - --spool --max-spool-bytes 1000000 --copy-output --output merged", 0, text);
+    execute("merge - --spool --max-spool-bytes 10 --output rejected", 2, text);
+    execute("index merged --interval 2");
+    assert.equal(JSON.parse(execute("index inspect merged")).status, "valid");
+    execute("index rebuild merged");
+    execute("baseline create a --profile ci --max-baseline-bytes 10 --output large", 2);
+    execute("baseline create a b --profile ci --output base");
+    assert.equal(JSON.parse(execute("baseline samples base")).length, 2);
+    assert.equal(
+      JSON.parse(execute("baseline trend base --workflow build --step a --window 1"))[0].deltaMs,
+      20,
+    );
+    execute("baseline stability base");
+    execute("analyze a --simulate-concurrency 1,2");
+    execute("analyze a --retry-cost");
+    execute("policy validate p --recording a --require-complete-coverage");
+    execute("report a b --policy p --format markdown --output report.md", 1);
+    assert.match(await readFile(join(dir, "report.md"), "utf8"), /regression/);
+    assert.equal(JSON.parse(execute("report a -", 0, text)).integrity.candidate, "verified");
+    assert.ok((await readdir(dir)).every((n) => n !== "large" && n !== "rejected"));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });
