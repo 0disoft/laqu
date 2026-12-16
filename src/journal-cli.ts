@@ -1,6 +1,7 @@
 import { recordingArgs } from "./cli-options.js";
 import { createReadStream } from "node:fs";
-import { open, readdir } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { link, unlink, open, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { readCliJsonFile, runRecordingCommand, writeJsonReport, type CliIO } from "./cli-io.js";
 import { Journal, canonical } from "./journal.js";
@@ -198,9 +199,26 @@ export async function journalCommand(args: readonly string[], io: CliIO) {
       done();
       if (!rest.length || rest.some((x) => x.startsWith("-")))
         throw new Error("producer files required");
-      const { mergeRecordings } = await import("./merge.js");
-      const events = await mergeRecordings(rest.map((name) => () => input(name)));
-      await save(path, events.map(canonical));
+      const { mergeRecordingStreams } = await import("./merge.js");
+      const events = mergeRecordingStreams(rest.map((name) => () => input(name)));
+      async function* lines() {
+        let batch = "";
+        for await (const e of events) {
+          batch += canonical(e);
+          if (batch.length >= 65536) {
+            yield batch;
+            batch = "";
+          }
+        }
+        if (batch) yield batch;
+      }
+      const temp = path + "." + randomUUID() + ".tmp";
+      await save(temp, lines());
+      try {
+        await link(temp, path);
+      } finally {
+        await unlink(temp);
+      }
       return;
     }
     if (command === "baseline") {

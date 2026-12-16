@@ -30,6 +30,9 @@ export class Verifier {
   readonly plans = new Map<number, Plan>();
   private declarations = new Set<string>();
   private remaining = new Map<number, Set<string>>();
+  seal(record: JournalEvent) {
+    sealScope(this.hash, record);
+  }
   checkpoint() {
     return [...this.active.values()].map((s) => s.task);
   }

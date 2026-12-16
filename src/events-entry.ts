@@ -35,3 +35,5 @@ export { mergeRecordings } from "./merge.js";
 export { mergeTimingBaselines } from "./samples.js";
 
 export { incrementalDecisions } from "./journal-report.js";
+
+export { mergeRecordingStreams } from "./merge.js";

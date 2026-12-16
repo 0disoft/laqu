@@ -1,27 +1,34 @@
-import { createHash } from "node:crypto";
 import { Verifier, readEventRecords, type Source } from "./verify.js";
-import {
-  sealScope,
-  canonical,
-  outcome,
-  type JournalEvent,
-  type Manifest,
-  type TaskData,
-} from "./journal.js";
+import { canonical, outcome, type JournalEvent, type Manifest, type TaskData } from "./journal.js";
 import { prepareDependencies, WorkflowReadySteps } from "./workflow-dependencies.js";
 interface Part {
   head: Extract<JournalEvent, { type: "run.started" }>;
-  events: JournalEvent[];
+  count: number;
+  replay: () => Source;
   digest: string;
 }
 export async function mergeRecordings(inputs: Iterable<() => Source>) {
+  const events: JournalEvent[] = [];
+  for await (const event of merge(inputs, true)) events.push(event);
+  return events;
+}
+export function mergeRecordingStreams(inputs: Iterable<() => Source>) {
+  return merge(inputs, false);
+}
+async function* merge(
+  inputs: Iterable<() => Source>,
+  singleUse: boolean,
+): AsyncGenerator<JournalEvent> {
   const parts = new Map<string, Part>();
   let head: Part["head"] | undefined;
   for (const input of inputs) {
     const state = new Verifier();
-    const events: JournalEvent[] = [];
-    for await (const { event } of readEventRecords(input(), {}, state)) events.push(event);
-    const start = events[0];
+    let start: Part["head"] | undefined;
+    const cache: string[] = [];
+    for await (const { event } of readEventRecords(input(), {}, state)) {
+      if (event.type === "run.started") start = event;
+      if (singleUse) cache.push(canonical(event));
+    }
     if (start?.type !== "run.started" || state.integrity !== "verified")
       throw new Error("incomplete producer");
     head ??= start;
@@ -33,7 +40,16 @@ export async function mergeRecordings(inputs: Iterable<() => Source>) {
       throw new Error("inconsistent producer manifest or environment");
     const old = parts.get(start.producerId);
     if (old && old.digest !== state.digest) throw new Error("conflicting producer sequence");
-    parts.set(start.producerId, { head: start, events, digest: state.digest });
+    parts.set(start.producerId, {
+      head: start,
+      count: state.sequence,
+      replay: singleUse
+        ? async function* () {
+            yield* cache;
+          }
+        : input,
+      digest: state.digest,
+    });
   }
   if (!head || parts.size !== head.producers.length) throw new Error("missing producer");
   const ids = [...parts.keys()].sort();
@@ -41,14 +57,15 @@ export async function mergeRecordings(inputs: Iterable<() => Source>) {
     ids.map((id) => {
       const causes = parts.get(id)!.head.causes ?? [];
       for (const ref of causes)
-        if (ref.sequence > parts.get(ref.producerId)!.events.length)
+        if (ref.sequence > parts.get(ref.producerId)!.count)
           throw new Error("missing causal event");
       return { id, dependsOn: [...new Set(causes.map((ref) => ref.producerId))] };
     }),
   );
   const ready = graph && new WorkflowReadySteps(graph);
-  const hash = createHash("sha256");
-  const output: JournalEvent[] = [];
+
+  const check = new Verifier();
+  let lastCreated = head.createdAt;
   const producerId = JSON.stringify(ids);
   let offset = 0;
   let occurrence = 0;
@@ -67,28 +84,36 @@ export async function mergeRecordings(inputs: Iterable<() => Source>) {
       ...event,
       ...(origin && { origin }),
       producerId,
-      sequence: output.length + 1,
+      sequence: check.sequence + 1,
       elapsedMs: offset + event.elapsedMs,
     };
-    sealScope(hash, record);
-    output.push(record);
-    hash.update(canonical(record));
+    check.seal(record);
+    check.apply(record);
+    lastCreated = record.createdAt;
+    return record;
   };
-  add({ ...head, elapsedMs: 0, producers: [producerId], causes: [] });
+  yield add({ ...head, elapsedMs: 0, producers: [producerId], causes: [] });
   for (let n = 0; n < ids.length; n++) {
     const index = ready ? ready.take()! : n;
     const part = parts.get(ids[index]!)!;
-    const names = new Map<string, string>();
+    const base = occurrence;
+    function mapped(id: string) {
+      const n = Number(id.slice(5));
+      if (!Number.isSafeInteger(n) || id !== "task-" + n || n < 1 || n > occurrence - base)
+        throw new Error("invalid producer task id");
+      return "task-" + (base + n);
+    }
     const plans = new Map<number, number>();
     const task = (t: TaskData): TaskData => ({
       ...t,
-      id: names.get(t.id)!,
-      ...(t.parentId && { parentId: names.get(t.parentId)! }),
+      id: mapped(t.id),
+      ...(t.parentId && { parentId: mapped(t.parentId) }),
       ...(t.workflowStep && {
         workflowStep: { ...t.workflowStep, planSequence: plans.get(t.workflowStep.planSequence!)! },
       }),
     });
-    for (const e of part.events) {
+    const replay = new Verifier();
+    for await (const { event: e } of readEventRecords(part.replay(), {}, replay)) {
       const origin = {
         producerId: e.producerId,
         sequence: e.sequence,
@@ -98,18 +123,20 @@ export async function mergeRecordings(inputs: Iterable<() => Source>) {
       };
       switch (e.type) {
         case "run.started":
+          if (canonical(e) !== canonical(part.head))
+            throw new Error("producer changed during merge");
           break;
         case "run.finished":
           for (const k of Object.keys(totals) as (keyof typeof totals)[]) totals[k] += e.tasks[k];
           offset += e.elapsedMs;
           break;
         case "workflow.declared":
-          plans.set(e.sequence, output.length + 1);
-          add({ ...e, workflowPath: [e.producerId, ...e.workflowPath] }, origin);
+          plans.set(e.sequence, check.sequence + 1);
+          yield add({ ...e, workflowPath: [e.producerId, ...e.workflowPath] }, origin);
           break;
         case "task.started":
-          names.set(e.task.id, "task-" + ++occurrence);
-          add(
+          occurrence++;
+          yield add(
             {
               ...e,
               task: task(e.task),
@@ -120,37 +147,35 @@ export async function mergeRecordings(inputs: Iterable<() => Source>) {
           );
           break;
         case "task.finished":
-          add({ ...e, task: task(e.task) }, origin);
+          yield add({ ...e, task: task(e.task) }, origin);
           break;
         case "task.updated":
         case "attempt.started":
         case "attempt.finished":
-          add({ ...e, id: names.get(e.id)! }, origin);
+          yield add({ ...e, id: mapped(e.id) }, origin);
           break;
         case "log.recorded":
-          add(e, origin);
+          yield add(e, origin);
           break;
         case "legacy.snapshot":
           throw new Error("legacy input");
       }
     }
+    if (replay.digest !== part.digest) throw new Error("producer changed during merge");
     ready?.release(index);
   }
-  add({
+  yield add({
     schema: "laqu.event",
     version: 2,
     type: "run.finished",
     sequence: 0,
     runId: head.runId,
     producerId,
-    createdAt: output.at(-1)!.createdAt,
+    createdAt: lastCreated,
     elapsedMs: 0,
     tasks: totals,
     outcome: outcome(totals),
-    eventCount: output.length + 1,
-    contentDigest: hash.copy().digest("hex"),
+    eventCount: check.sequence + 1,
+    contentDigest: check.digest,
   });
-  const check = new Verifier();
-  for (const event of output) check.apply(event);
-  return output;
 }

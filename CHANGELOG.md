@@ -5,6 +5,8 @@ Notable user-facing changes to `@0disoft/laqu` are recorded here. The project fo
 
 ## [Unreleased]
 
+- 3.14.0 Stream and verify merged producer recordings with bounded log retention.
+
 - 3.13.0 Explain workflow coverage independently of recording integrity.
 
 - 3.12.0 Compile timing and policy evidence once per incremental run.

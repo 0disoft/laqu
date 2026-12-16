@@ -121,3 +121,19 @@ test("coverage distinguishes downstream block from invalid input and preserves i
   assert.equal(d.status, "indeterminate");
   assert.deepEqual(d.summary, { confirmedViolations: 1, unresolved: 1 });
 });
+
+import { mergeRecordingStreams, mergeRecordings } from "../src/events-entry.js";
+test("streaming merge matches one-shot and detects changed input", async () => {
+  const text = (await fixture()).stderr.text();
+  const inputs = [() => source(text)];
+  const out = [];
+  for await (const event of mergeRecordingStreams(inputs)) out.push(event);
+  assert.deepEqual(out, await mergeRecordings(inputs));
+  assertRunFinished(out);
+  let pass = 0;
+  const other = (await fixture()).stderr.text();
+  await assert.rejects(async () => {
+    for await (const e of mergeRecordingStreams([() => source(pass++ ? other : text)]))
+      assert.notEqual(e.type, "run.finished");
+  }, /changed/);
+});
