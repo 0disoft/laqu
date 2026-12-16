@@ -32,6 +32,62 @@ test("declared steps survive fail-fast and missing metrics", async () => {
   assert.equal(api.inspectTimingBaseline(b).steps.filter((s) => s.notExecuted).length, 2);
 });
 
+test("cancelled first attempts exclude cleanup in new and previously recorded journals", async () => {
+  async function cancel(cleanup: number) {
+    const t = createTestRecording();
+    const controller = new AbortController();
+    await assert.rejects(
+      t.runtime.workflow(
+        [
+          {
+            id: "a",
+            title: "a",
+            task() {
+              t.clock.advance(7);
+              controller.abort(new Error("stop"));
+              t.clock.advance(cleanup);
+            },
+          },
+        ],
+        { recordingKey: "ci", signal: controller.signal },
+      ),
+      /stop/,
+    );
+    await t.close();
+    const events = t.events();
+    assert.deepEqual(
+      events.filter((e) => e.type === "attempt.finished").map((e) => [e.outcome, e.elapsedMs]),
+      [["cancelled", 7]],
+    );
+    return events;
+  }
+  const encode = (events: Awaited<ReturnType<typeof cancel>>) =>
+    source(events.map((e) => JSON.stringify(e)).join("\n"));
+  const before = await cancel(0),
+    after = await cancel(100);
+  const verifier = new api.RecordingVerifier();
+  const legacy = after.map((original) => {
+    const e = structuredClone(original);
+    if (e.type === "attempt.finished") e.elapsedMs = e.createdAt = 107;
+    if (e.type === "run.finished") e.contentDigest = verifier.digest;
+    verifier.seal(e);
+    verifier.apply(e);
+    return e;
+  });
+  for (const events of [after, legacy]) {
+    const comparison = await api.compareRecordings(encode(before), encode(events));
+    assert.equal(comparison.steps.matched[0]?.metrics?.candidate?.firstAttemptMs, 7);
+    assert.equal(
+      api.evaluateRecordingPolicy(comparison, {
+        version: 2,
+        rules: [{ workflowKey: "ci", failOnNewFailure: true }],
+        attemptPolicy: { maxFirstAttemptIncreasePercent: 10 },
+      }).status,
+      "pass",
+    );
+  }
+});
+
 test("first-attempt policy allows the exact percentage limit", async () => {
   const baseline = await run(false, "linux", 100);
   for (const duration of [114, 115, 116]) {

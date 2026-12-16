@@ -83,7 +83,13 @@ export async function analyze(
   } = options;
   const attempts = new Map<
     string,
-    { start: number; firstAttemptMs?: number; failedAttemptTimeMs: number; failedAttempts: number }
+    {
+      start: number;
+      firstAttemptMs?: number;
+      firstCancelled?: boolean;
+      failedAttemptTimeMs: number;
+      failedAttempts: number;
+    }
   >();
   const entries = new Map<string, ObservedStep>();
   let bytesUsed = 0,
@@ -120,7 +126,10 @@ export async function analyze(
     if (event.type === "attempt.finished") {
       const stats = attempts.get(event.id)!;
       const elapsed = event.elapsedMs - stats.start;
-      if (event.attempt === 1) stats.firstAttemptMs = elapsed;
+      if (event.attempt === 1) {
+        stats.firstAttemptMs = elapsed;
+        stats.firstCancelled = event.outcome === "cancelled";
+      }
       if (event.outcome === "failed") {
         stats.failedAttemptTimeMs += elapsed;
         stats.failedAttempts++;
@@ -128,6 +137,9 @@ export async function analyze(
     }
     if (event.type === "task.finished" && event.task.workflowStep) {
       const stats = attempts.get(event.task.id);
+      // Older journals closed a cancelled attempt after callback cleanup.
+      if (stats?.firstCancelled && event.task.workflowStepMetrics?.attempts === 1)
+        stats.firstAttemptMs = event.task.workflowStepMetrics.executionMs;
       attempts.delete(event.task.id);
       if (reason) continue;
       const { workflowKey, stepId } = event.task.workflowStep;

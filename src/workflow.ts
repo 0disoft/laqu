@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
 import type { LaquWorkflowStepIdentity, LaquWorkflowStepMetrics } from "./events.js";
 import { validateTaskOptions } from "./task-store.js";
@@ -310,6 +311,11 @@ async function runAttempts<Context>(
         const info = { id: handle.id, attempt: state.attempts };
         journal?.emit({ type: "attempt.started", ...info });
         let ok = false;
+        const cancellation =
+          journal &&
+          addAbortListener(signal, () => {
+            journal.emit({ type: "attempt.finished", ...info, outcome: "cancelled" });
+          });
         metrics?.start("executionMs");
         try {
           value = await definition.task({
@@ -321,11 +327,13 @@ async function runAttempts<Context>(
           ok = true;
         } finally {
           metrics?.stop();
-          journal?.emit({
-            type: "attempt.finished",
-            ...info,
-            outcome: signal.aborted ? "cancelled" : ok ? "succeeded" : "failed",
-          });
+          cancellation?.[Symbol.dispose]();
+          if (!signal.aborted)
+            journal?.emit({
+              type: "attempt.finished",
+              ...info,
+              outcome: ok ? "succeeded" : "failed",
+            });
         }
         signal.throwIfAborted();
         return { status: "succeeded", attempts: state.attempts, value };
