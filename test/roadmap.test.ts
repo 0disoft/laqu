@@ -298,6 +298,18 @@ test("report CLI, bounded spooling, index and baseline commands", async () => {
     assert.equal(JSON.parse(execute("index inspect merged")).status, "valid");
     execute("index rebuild merged");
     execute("baseline create a --profile ci --max-baseline-bytes 10 --output large", 2);
+    const command = "baseline create --v2 a --profile ci::release";
+    const stdout = execute(command);
+    assert.equal(JSON.parse(stdout).profile, "ci::release");
+    assert.ok(stdout.includes("\\u003a\\u003a"));
+    const bytes = Buffer.byteLength(stdout);
+    assert.equal(execute(command + " --max-baseline-bytes " + bytes), stdout);
+    assert.equal(execute(command + " --max-baseline-bytes " + (bytes - 1), 2), "");
+    execute(command + " --max-baseline-bytes " + (bytes - 1) + " --output unescaped");
+    assert.deepEqual(
+      JSON.parse(await readFile(join(dir, "unescaped"), "utf8")),
+      JSON.parse(stdout),
+    );
     execute("baseline create a b --profile ci --output base");
     assert.equal(JSON.parse(execute("baseline samples base")).length, 2);
     assert.equal(

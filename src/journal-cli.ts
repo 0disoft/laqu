@@ -331,10 +331,11 @@ export async function journalCommand(args: readonly string[], io: CliIO) {
       const path = option("--output");
       const read = async (name: string) => validateRecordingTimingBaseline(await timingFile(name));
       const emit = async (b: Awaited<ReturnType<typeof read>>) => {
+        if (!path) return writeJsonReport(io.stdout, b, maxBaselineBytes);
         const text = canonical(b);
         if (Buffer.byteLength(text) > maxBaselineBytes)
           throw new Error("baseline exceeds byte limit");
-        return path ? save(path, [text]) : report(b);
+        return save(path, [text]);
       };
       if (mode === "merge") {
         done();

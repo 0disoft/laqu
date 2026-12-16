@@ -126,11 +126,17 @@ export async function message(target: StreamTarget, text: string): Promise<void>
   );
 }
 
-export function writeJsonReport(target: StreamTarget, report: object): Promise<void> {
+export function writeJsonReport(
+  target: StreamTarget,
+  report: object,
+  maxBytes?: number,
+): Promise<void> {
   // Keep terminal controls and CI command markers inert in the serialized report.
   const json = escapeJsonDisplayControls(JSON.stringify(report))
     .replaceAll("::", "\\u003a\\u003a")
     .replaceAll("##", "\\u0023\\u0023");
+  if (maxBytes !== undefined && Buffer.byteLength(json) + 1 > maxBytes)
+    throw new Error("baseline exceeds byte limit");
   return writeLines(target, [json]);
 }
 
