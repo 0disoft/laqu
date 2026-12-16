@@ -1,5 +1,12 @@
 import { Verifier, readEventRecords, type Source } from "./verify.js";
-import { canonical, outcome, type JournalEvent, type Manifest, type TaskData } from "./journal.js";
+import {
+  canonical,
+  causeFields,
+  outcome,
+  type JournalEvent,
+  type Manifest,
+  type TaskData,
+} from "./journal.js";
 import { prepareDependencies, WorkflowReadySteps } from "./workflow-dependencies.js";
 interface Part {
   head: Extract<JournalEvent, { type: "run.started" }>;
@@ -113,6 +120,7 @@ async function* merge(
         workflowStep: { ...t.workflowStep, planSequence: plans.get(t.workflowStep.planSequence!)! },
       }),
     });
+    const causes = part.head.causes && causeFields(part.head.causes);
     const replay = new Verifier();
     for await (const { event: e } of readEventRecords(part.replay(), {}, replay, "native")) {
       const origin = {
@@ -120,7 +128,7 @@ async function* merge(
         sequence: e.sequence,
         elapsedMs: e.elapsedMs,
         digest: part.digest,
-        causes: part.head.causes,
+        causes,
       };
       switch (e.type) {
         case "run.started":

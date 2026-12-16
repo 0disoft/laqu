@@ -71,6 +71,9 @@ export function outcome(c: Counts) {
 export function key(v: unknown): asserts v is string {
   if (typeof v !== "string" || !v.trim()) throw new Error("expected nonblank recording key");
 }
+export function causeFields(causes: NonNullable<Manifest["causes"]>) {
+  return causes.map(({ producerId, sequence }) => ({ producerId, sequence }));
+}
 export function manifest(m: Manifest) {
   key(m.runId);
   key(m.producerId);
@@ -183,7 +186,7 @@ export class Journal {
       type: "run.started",
       producers: this.ids.producers,
       ...(this.policy.detail !== "full" && { recording: this.policy }),
-      ...(this.ids.causes && { causes: this.ids.causes }),
+      ...(this.ids.causes && { causes: causeFields(this.ids.causes) }),
       ...(env && { environment: env }),
       ...(legacy && { legacy: true }),
     });

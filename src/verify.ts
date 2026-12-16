@@ -80,6 +80,30 @@ export class Verifier {
         : e.runId === this.runId && e.producerId === this.producerId && e.type !== "run.started",
       "invalid run identity",
     );
+    if (e.origin !== undefined) {
+      const origin = e.origin;
+      check(origin && typeof origin === "object", "invalid producer origin");
+      key(origin.producerId);
+      check(
+        Number.isSafeInteger(origin.sequence) &&
+          origin.sequence > 0 &&
+          Number.isFinite(origin.elapsedMs) &&
+          origin.elapsedMs >= 0 &&
+          typeof origin.digest === "string" &&
+          /^[a-f0-9]{64}$/u.test(origin.digest),
+        "invalid producer origin",
+      );
+      if (origin.causes !== undefined) {
+        check(Array.isArray(origin.causes), "invalid origin causes");
+        for (const ref of origin.causes) {
+          check(
+            ref && Number.isSafeInteger(ref.sequence) && ref.sequence > 0,
+            "invalid origin cause",
+          );
+          key(ref.producerId);
+        }
+      }
+    }
     const base = { schema: e.schema, version: 1, createdAt: e.createdAt };
     const decode = (data: object) => decodeEvent({ ...base, ...data }, limits);
     let projected: LaquEvent | undefined;

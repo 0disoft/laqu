@@ -1,3 +1,4 @@
+import { causeFields } from "./journal.js";
 import { createHash } from "node:crypto";
 import { readEventRecords, Verifier, type Source } from "./verify.js";
 export interface TraceOptions {
@@ -77,7 +78,7 @@ export async function* exportTraceRecords(
           attr("laqu.origin.elapsed_ms", e.origin.elapsedMs),
         );
         if (e.origin.causes?.length)
-          attributes.push(attr("laqu.origin.causes", JSON.stringify(e.origin.causes)));
+          attributes.push(attr("laqu.origin.causes", JSON.stringify(causeFields(e.origin.causes))));
       }
       return {
         traceId,
