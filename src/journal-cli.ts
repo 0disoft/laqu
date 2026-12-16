@@ -143,24 +143,22 @@ export async function journalCommand(args: readonly string[], io: CliIO) {
     flag("--v2");
     flag("--json");
     if (command === "policy") {
+      const strictCoverage = flag("--require-complete-coverage");
       const recording = option("--recording"),
         base = option("--baseline"),
         profile = option("--profile");
-      if (((base || profile) && !recording) || (profile && !base))
+      if (((base || profile || strictCoverage) && !recording) || (profile && !base))
         throw new Error("expected --recording and --baseline");
       const [mode, path] = files(2);
       if (mode !== "validate") throw new Error("expected policy validate");
       const value = await rulesFile(path);
-      const compiled = compileRecordingPolicy(policyV1(value, false));
+      const compiled = compileRecordingPolicy(policyV1(value, false), true);
       if (recording) {
         const timingBaseline = base ? await timingFile(base) : undefined;
-        const result = await preflightRecordingPolicy(
-          input(recording),
-          value,
-          timingBaseline
-            ? { timingBaseline, profile: profile ?? timingBaseline.profile }
-            : undefined,
-        );
+        const result = await preflightRecordingPolicy(input(recording), value, {
+          requireCompleteCoverage: strictCoverage,
+          ...(timingBaseline && { timingBaseline, profile: profile ?? timingBaseline.profile }),
+        });
         await report(result);
         if (!result.ready) throw new Error("insufficient evidence");
         return;

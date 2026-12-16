@@ -31,3 +31,33 @@ test("declared steps survive fail-fast and missing metrics", async () => {
   const b = await api.createRecordingTimingBaseline([source(text)], { profile: "ci" });
   assert.equal(api.inspectTimingBaseline(b).steps.filter((s) => s.notExecuted).length, 2);
 });
+
+test("preflight respects exact selectors and optional strict coverage", async () => {
+  const text = await run(true);
+  const rule = { workflowKey: "build", failOnNewFailure: true };
+  const p = { version: 2 as const, rules: [rule] };
+  assert.ok((await api.preflightRecordingPolicy(source(text), p)).ready);
+  assert.equal(
+    (await api.preflightRecordingPolicy(source(text), p, { requireCompleteCoverage: true })).ready,
+    false,
+  );
+  assert.equal(
+    (
+      await api.preflightRecordingPolicy(source(text), {
+        ...p,
+        rules: [{ ...rule, invocationKey: "win" }],
+      })
+    ).ready,
+    false,
+  );
+  await assert.rejects(
+    api.preflightRecordingPolicy(source(text), {
+      ...p,
+      rules: [
+        { ...rule, stepId: "a" },
+        { ...rule, invocationKey: "win" },
+      ],
+    }),
+    /overlapping/,
+  );
+});

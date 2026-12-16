@@ -159,6 +159,8 @@ export interface ExplanationDetails {
 }
 
 interface CompiledRule extends RecordingPolicyRule {
+  workflowPath?: readonly string[];
+  invocationKey?: string;
   readonly number: number;
 }
 
@@ -168,6 +170,7 @@ interface WorkflowRules {
 }
 
 export interface CompiledPolicy {
+  selectors?: ReadonlyMap<string, CompiledRule>;
   readonly rules: readonly CompiledRule[];
   readonly workflows: ReadonlyMap<string, WorkflowRules>;
   readonly requiresMetrics: boolean;
@@ -360,15 +363,9 @@ export function decideEvidence(
   else {
     const seenRules = new Set<number>();
     const { matched, unresolved } = evidence.steps;
-    function ruleFor({ workflowKey, stepId }: LaquWorkflowStepIdentity): CompiledRule | undefined {
-      const workflow = policy.workflows.get(workflowKey);
-      if (workflow === undefined) return undefined;
-      if (workflow.defaultRule !== undefined) seenRules.add(workflow.defaultRule.number);
-      const rule = ruleForStep(workflow, stepId);
-      if (rule !== undefined) seenRules.add(rule.number);
-      return rule;
+    function ruleFor(step: LaquWorkflowStepIdentity) {
+      return selectRule(policy, step, seenRules);
     }
-
     const environmentMismatch =
       timing?.environment !== undefined &&
       environmentDifferences(timing.environment, env).length > 0;
@@ -567,7 +564,7 @@ function checkMatchedStep(
   }
 }
 
-export function compileRecordingPolicy(value: unknown): CompiledPolicy {
+export function compileRecordingPolicy(value: unknown, native = false): CompiledPolicy {
   const input = policyObject(value, "policy", ["version", "rules"]);
   if (input["version"] !== 1) throw new Error("policy.version must be 1");
   const source = input["rules"];
@@ -575,10 +572,12 @@ export function compileRecordingPolicy(value: unknown): CompiledPolicy {
     throw new Error("policy.rules must be a non-empty array");
   const workflows = new Map<string, WorkflowRules>();
   const rules: CompiledRule[] = [];
+  const selectors = new Map<string, CompiledRule>();
   let requiresMetrics = false;
   for (const [index, value] of source.entries()) {
     const path = `policy.rules[${index}]`;
     const item = policyObject(value, path, [
+      ...(native ? ["workflowPath", "invocationKey"] : []),
       "workflowKey",
       "stepId",
       "failOnNewFailure",
@@ -644,6 +643,39 @@ export function compileRecordingPolicy(value: unknown): CompiledPolicy {
       ...(maxAdditionalAttempts === undefined ? {} : { maxAdditionalAttempts }),
       ...(executionTime === undefined ? {} : { executionTime }),
     };
+    if (native) {
+      if (item["workflowPath"] !== undefined) {
+        const parts = item["workflowPath"];
+        if (!Array.isArray(parts)) throw new Error("invalid workflow path");
+        rule.workflowPath = parts.map((v) => policyIdentity(v, path + ".workflowPath"));
+      }
+      if (item["invocationKey"] !== undefined)
+        rule.invocationKey = policyIdentity(item["invocationKey"], path + ".invocationKey");
+      const fields = ["stepId", "workflowPath", "invocationKey"] as const;
+      const rank = (r: CompiledRule) => fields.filter((k) => r[k] !== undefined).length;
+      if (
+        rules.some(
+          (r) =>
+            r.workflowKey === workflowKey &&
+            rank(r) === rank(rule) &&
+            fields.every(
+              (k) =>
+                r[k] === undefined ||
+                rule[k] === undefined ||
+                JSON.stringify(r[k]) === JSON.stringify(rule[k]),
+            ),
+        )
+      )
+        throw new Error("overlapping policy selectors at equal specificity");
+      selectors.set(
+        JSON.stringify([workflowKey, rule.workflowPath, rule.invocationKey, stepId]),
+        rule,
+      );
+      rules.push(rule);
+      requiresMetrics ||=
+        hasWait || maxAdditionalAttempts !== undefined || executionTime !== undefined;
+      continue;
+    }
     let workflow = workflows.get(workflowKey);
     if (workflow === undefined) {
       workflow = { steps: new Map() };
@@ -660,7 +692,7 @@ export function compileRecordingPolicy(value: unknown): CompiledPolicy {
     requiresMetrics ||=
       hasWait || maxAdditionalAttempts !== undefined || executionTime !== undefined;
   }
-  return { rules, workflows, requiresMetrics };
+  return { rules, workflows, requiresMetrics, ...(native && { selectors }) };
 }
 
 function policyObject(
@@ -720,4 +752,40 @@ export function unstableTiming(stats: TimingStepStats, maxRelativeMad: number | 
   return stats.medianExecutionMs === 0
     ? stats.madExecutionMs > 0
     : stats.madExecutionMs / stats.medianExecutionMs > maxRelativeMad;
+}
+
+export function selectRule(
+  policy: CompiledPolicy,
+  step: {
+    workflowKey: string;
+    stepId: string;
+    workflowPath?: readonly string[] | undefined;
+    invocationKey?: string | undefined;
+  },
+  seen?: Set<number>,
+) {
+  if (!policy.selectors) {
+    const w = policy.workflows.get(step.workflowKey);
+    if (w?.defaultRule) seen?.add(w.defaultRule.number);
+    const r = ruleForStep(w, step.stepId);
+    if (r) seen?.add(r.number);
+    return r;
+  }
+  let best: CompiledRule | undefined;
+  for (const mask of [7, 6, 5, 3, 4, 2, 1, 0]) {
+    const r = policy.selectors.get(
+      JSON.stringify([
+        step.workflowKey,
+        mask & 4 ? step.workflowPath : null,
+        mask & 2 ? step.invocationKey : null,
+        mask & 1 ? step.stepId : null,
+      ]),
+    );
+    if (r) {
+      best ??= r;
+      seen?.add(r.number);
+      if (!seen) return r;
+    }
+  }
+  return best;
 }

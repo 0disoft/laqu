@@ -239,7 +239,7 @@ export function compareTimingBaselines(
 ) {
   const a = validateRecordingTimingBaseline(left),
     b = validateRecordingTimingBaseline(right);
-  const compiled = compileRecordingPolicy(policyV1(policy, false));
+  const compiled = compileRecordingPolicy(policyV1(policy, false), true);
   if (!compiled.rules.some((r) => r.executionTime)) throw new Error("timing rule required");
   const env = a.samples[0]?.environment,
     other = b.samples[0]?.environment;

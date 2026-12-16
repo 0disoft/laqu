@@ -1,7 +1,7 @@
 import { environmentDifferences } from "./recording-environment.js";
 import {
   unstableTiming,
-  ruleForStep,
+  selectRule,
   executionIncrease,
   type CompiledPolicy,
 } from "./recording-policy.js";
@@ -34,9 +34,11 @@ export function compareRepeatedTiming(
     const tuple = JSON.parse(key);
     const workflowKey: string = tuple[0],
       stepId: string = tuple.at(-1);
-    const workflow = policy.workflows.get(workflowKey);
-    const rule = ruleForStep(workflow, stepId);
-    if (workflow?.defaultRule) covered.add(workflow.defaultRule.number);
+    const rule = selectRule(
+      policy,
+      { workflowKey, stepId, ...(native && { workflowPath: tuple[1], invocationKey: tuple[2] }) },
+      covered,
+    );
     if (!rule?.executionTime) continue;
     covered.add(rule.number);
     const left = baseline.byStep.get(key),

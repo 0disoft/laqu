@@ -61,7 +61,7 @@ export function workflowEvidence(
             rootFailure: chain[0],
             inferred: !entry,
           }),
-          blockedBy,
+          ...(blockedBy !== undefined && { blockedBy }),
           measured: !!entry?.metrics?.attempts,
           waits: entry?.metrics?.queueWaitMs !== undefined,
         };

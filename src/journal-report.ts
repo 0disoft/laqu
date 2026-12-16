@@ -9,7 +9,8 @@ import {
 } from "./workflow-comparison.js";
 import {
   decideEvidence,
-  ruleForStep,
+  selectRule,
+  unstableTiming,
   type ExplanationDetails,
   recordingComparisonEvidence,
   compileRecordingPolicy,
@@ -24,7 +25,10 @@ export type { RecordingInspectionOptions };
 export type RecordingComparisonPolicy = {
   version: 2;
   attemptPolicy?: { maxFailedAttemptTimeMs?: number; maxFirstAttemptIncreasePercent?: number };
-  rules: readonly RecordingPolicyRule[];
+  rules: readonly (RecordingPolicyRule & {
+    workflowPath?: readonly string[];
+    invocationKey?: string;
+  })[];
 };
 export function policyV1(policy: RecordingComparisonPolicy, validate = true) {
   if (policy.version !== 2) throw new Error("expected policy version 2");
@@ -41,7 +45,7 @@ export function policyV1(policy: RecordingComparisonPolicy, validate = true) {
         throw new Error("invalid attempt threshold");
   }
   const result = { ...base, version: 1 as const };
-  if (validate) compileRecordingPolicy(result);
+  if (validate) compileRecordingPolicy(result, true);
   return result;
 }
 export interface RecordingComparisonOptions extends RecordingInspectionOptions {
@@ -249,7 +253,7 @@ function preparePolicy(
   policy: RecordingComparisonPolicy,
   options?: { timingBaseline: TimingBaseline; profile: string },
 ) {
-  const compiled = compileRecordingPolicy(policyV1(policy, false));
+  const compiled = compileRecordingPolicy(policyV1(policy, false), true);
   const baseline = options && validateRecordingTimingBaseline(options.timingBaseline);
   const env = baseline?.samples[0]?.environment;
   if (options && !policy.rules.some((rule) => rule.executionTime))
@@ -288,7 +292,7 @@ function preparePolicy(
       for (const { workflowKey, workflowPath, invocationKey, stepId, metrics } of "steps" in input
         ? input.steps.matched
         : []) {
-        if (!ruleForStep(compiled.workflows.get(workflowKey), stepId)) continue;
+        if (!selectRule(compiled, { workflowKey, workflowPath, invocationKey, stepId })) continue;
         const a = metrics?.baseline?.firstAttemptMs,
           b = metrics?.candidate?.firstAttemptMs,
           failed = metrics?.candidate?.failedAttemptTimeMs;
@@ -354,8 +358,7 @@ export async function incrementalDecisions(
   const a = await analyze(left, options);
   if (a.report.integrity !== "verified") throw new Error("verified baseline required");
   const b = await analyze(right, options, async (id, entry, sealed, state) => {
-    const { workflowKey, stepId } = entry.identity;
-    const rule = ruleForStep(session.compiled.workflows.get(workflowKey), stepId);
+    const rule = selectRule(session.compiled, entry.identity);
     if (!rule) return;
     const match = a.steps.entries.get(id);
     const left = { ...a.steps, entries: new Map(match ? [[id, match]] : []) };
@@ -407,17 +410,74 @@ export function explainRecordingPolicy(
     ...(options && { profile: options.profile, baselineProfile: options.timingBaseline.profile }),
   };
 }
+import { environmentDifferences } from "./recording-environment.js";
+import { minTimingSamples } from "./timing-baseline.js";
 export async function preflightRecordingPolicy(
   input: Source,
   policy: RecordingComparisonPolicy,
-  options?: { timingBaseline: TimingBaseline; profile: string },
+  options: {
+    timingBaseline?: TimingBaseline;
+    profile?: string;
+    requireCompleteCoverage?: boolean | "selected";
+  } = {},
 ) {
+  const compiled = compileRecordingPolicy(policyV1(policy, false), true);
   const data = await analyze(input, { coverage: true });
-  const explanation = explainRecordingPolicy(comparison(data, data), policy, options);
-  return {
-    ready: explanation.decision.status !== "indeterminate",
-    issues: explanation.decision.issues,
-    missingAttempts: explanation.decision.attemptChecks.filter((c) => c.status === "indeterminate"),
-    analysis: data.report.analysis,
-  };
+  const analysis = data.report.analysis!;
+  const seen = new Set<number>();
+  const issues: { reason: string; rule?: number; stepId?: string }[] = [];
+  const missingAttempts = [];
+  const b = options.timingBaseline && validateRecordingTimingBaseline(options.timingBaseline);
+  const stats = new Map(b?.steps.map((s) => [stepKey(s), s]));
+  if (data.report.integrity !== "verified" || data.steps.truncated)
+    issues.push({ reason: "incomplete-evidence" });
+  if (b && !compiled.rules.some((r) => r.executionTime)) throw new Error("timing rule required");
+  if (b && options.profile && b.profile !== options.profile)
+    issues.push({ reason: "timing-baseline-profile-mismatch" });
+  if (environmentDifferences(b?.samples[0]?.environment, data.report.recordingEnvironment).length)
+    issues.push({ reason: "timing-baseline-environment-mismatch" });
+  if (options.requireCompleteCoverage === true && analysis.workflow !== "complete")
+    issues.push({ reason: "incomplete-workflow" });
+  for (const step of analysis.steps) {
+    const rule = selectRule(compiled, step, step.observed ? seen : undefined);
+    if (!rule) continue;
+    const scope = { rule: rule.number, stepId: step.stepId };
+    if (!step.observed || step.status === "blocked") {
+      if (options.requireCompleteCoverage) issues.push({ ...scope, reason: "incomplete-scope" });
+      if (!step.observed) continue;
+    }
+    const m = data.steps.entries.get(stepKey(step))?.metrics;
+    if (
+      (rule.maxQueueWaitIncreaseMs !== undefined && m?.queueWaitMs === undefined) ||
+      (!m &&
+        (rule.executionTime ||
+          rule.maxAdditionalAttempts !== undefined ||
+          rule.maxRetryWaitIncreaseMs !== undefined))
+    )
+      issues.push({ ...scope, reason: "missing-metrics" });
+    if (
+      policy.attemptPolicy?.maxFirstAttemptIncreasePercent !== undefined &&
+      m?.firstAttemptMs === undefined
+    )
+      missingAttempts.push(step);
+    if (rule.executionTime) {
+      const s = stats.get(stepKey(step));
+      if (b && (!s || s.sampleCount < minTimingSamples))
+        issues.push({
+          ...scope,
+          reason: s ? "insufficient-timing-samples" : "missing-timing-baseline-step",
+        });
+      else if (s && unstableTiming(s, rule.executionTime.maxRelativeMad))
+        issues.push({ ...scope, reason: "unstable-baseline" });
+      else if (
+        !b &&
+        (rule.executionTime.madMultiplier !== undefined ||
+          rule.executionTime.maxRelativeMad !== undefined)
+      )
+        issues.push({ ...scope, reason: "missing-timing-statistics" });
+    }
+  }
+  for (const rule of compiled.rules)
+    if (!seen.has(rule.number)) issues.push({ reason: "missing-scope", rule: rule.number });
+  return { ready: !issues.length && !missingAttempts.length, issues, missingAttempts, analysis };
 }
