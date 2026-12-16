@@ -1,6 +1,6 @@
 import { defaultMaxEventLineBytes } from "./event-decoder.js";
 import { runNativeBaseline } from "./native-baseline-cli.js";
-import { recordingArgs } from "./cli-options.js";
+import { analysisCommands, recordingArgs } from "./cli-options.js";
 import { createReadStream } from "node:fs";
 import { save, publish, exclusive, withSpool } from "./artifacts.js";
 import { readdir, type FileHandle } from "node:fs/promises";
@@ -152,6 +152,14 @@ export async function journalCommand(args: readonly string[], io: CliIO) {
   return runRecordingCommand(io, "recording failed", async () => {
     const parsed = recordingArgs(args);
     const { command, rest, flag, option, files, done, literalCount } = parsed;
+    if (
+      (command === "report" || command === "analyze") &&
+      (flag("--help") || (rest[0] === "-h" && !literalCount))
+    ) {
+      const { writeLines } = await import("./cli-io.js");
+      await writeLines(io.stdout, ["laqu " + command + " " + analysisCommands[command]]);
+      return;
+    }
     const output = () => {
       const path = option("--output");
       if (!path) throw new Error("--output required");
@@ -254,33 +262,8 @@ export async function journalCommand(args: readonly string[], io: CliIO) {
     }
     const top = command === "compare" ? option("--top-regressions") : undefined;
     if (command === "analyze" || top !== undefined) {
-      const { criticalPaths, workflowProfiles, compareCriticalPaths } =
-        await import("./critical-path.js");
-      if (top !== undefined || flag("--critical-path-diff")) {
-        const [a, b] = files(2);
-        if (a === "-" && b === "-") throw new Error("expected distinct inputs");
-        await report(
-          await compareCriticalPaths(input(a), input(b), top === undefined ? 5 : Number(top)),
-        );
-        return;
-      }
-      const levels = option("--simulate-concurrency");
-      if (levels || flag("--retry-cost")) {
-        const { simulateConcurrency, retryCost } = await import("./optimization.js");
-        const file = input(files(1)[0]);
-        await report(
-          levels
-            ? await simulateConcurrency(file, levels.split(",").map(Number))
-            : await retryCost(file),
-        );
-        return;
-      }
-      const parallel = flag("--parallelism");
-      if (!parallel && !flag("--critical-path"))
-        throw new Error("expected --critical-path or --parallelism");
-      const [path] = files(1);
-      await report({ workflows: await (parallel ? workflowProfiles : criticalPaths)(input(path)) });
-      return;
+      const { runAnalysis } = await import("./analysis-cli.js");
+      return runAnalysis(parsed, { input, report }, top);
     }
     if (command === "index") {
       const interval = Number(option("--interval") ?? 1024),
@@ -415,39 +398,8 @@ export async function journalCommand(args: readonly string[], io: CliIO) {
       ),
     };
     if (command === "report") {
-      const path = option("--output"),
-        format = option("--format") ?? "json",
-        policy = option("--policy"),
-        timing = option("--timing-baseline"),
-        profile = option("--profile");
-      const [a, b] = files(2);
-      if (
-        (a === "-" && b === "-") ||
-        (format !== "json" && format !== "text" && format !== "markdown")
-      )
-        throw new Error("invalid report inputs");
-      const { analyzeRecordingSuite, formatRecordingSuite } = await import("./suite.js");
-      const result = await analyzeRecordingSuite({
-        baseline: input(a),
-        candidate: input(b),
-        limits,
-        ...(policy && { policy: await rulesFile(policy) }),
-        ...(timing && { timingBaseline: await timingFile(timing) }),
-        ...(profile && { profile }),
-      });
-      if (format === "json" && !path) await report(result);
-      else {
-        const body = format === "json" ? canonical(result) : formatRecordingSuite(result, format);
-        if (path) await publish(path, [body], true, io.signal);
-        else {
-          const { writeLines } = await import("./cli-io.js");
-          await writeLines(io.stdout, body.trimEnd().split("\n"));
-        }
-      }
-      if (result.explanation?.decision.status === "regression") return 1;
-      if (result.explanation?.decision.status === "indeterminate")
-        throw new Error("indeterminate comparison");
-      return;
+      const { runReport } = await import("./analysis-cli.js");
+      return runReport(parsed, io, { input, report, rulesFile, timingFile }, limits);
     }
     if (command === "inspect") {
       const strict = flag("--require-summary");

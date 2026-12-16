@@ -5,6 +5,8 @@ Notable user-facing changes to `@0disoft/laqu` are recorded here. The project fo
 
 ## [Unreleased]
 
+- 3.30.0 Select report sections and show scoped comparison details.
+
 - 3.29.0 Generate a single-pass, reproducible CI analysis suite.
 
 - 3.28.0 Batch OTLP requests and mark synthetic producer timelines.

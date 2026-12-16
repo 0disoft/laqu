@@ -17,7 +17,7 @@ import { defaultMaxRecordingTasks, defaultMaxRetainedBytes } from "./recording-s
 import { safeLog, markdown } from "./report-text.js";
 import type { Source } from "./verify.js";
 import type { TimingBaseline } from "./samples.js";
-const sections = [
+export const sections = [
   "integrity",
   "coverage",
   "comparison",
@@ -119,7 +119,11 @@ export async function analyzeRecordingSuite(options: SuiteOptions) {
   };
 }
 export type RecordingSuite = Awaited<ReturnType<typeof analyzeRecordingSuite>>;
-export function formatRecordingSuite(r: RecordingSuite, format: "markdown" | "text" = "markdown") {
+export function formatRecordingSuite(
+  r: RecordingSuite,
+  format: "markdown" | "text" = "markdown",
+  detail: "summary" | "full" = "summary",
+) {
   if (format !== "markdown" && format !== "text") throw new Error("invalid report format");
   const md = format === "markdown";
   const text = (v: string) => (md ? markdown(safeLog(v)) : safeLog(v));
@@ -128,6 +132,30 @@ export function formatRecordingSuite(r: RecordingSuite, format: "markdown" | "te
     "",
     "- Integrity " + r.integrity.baseline + " → " + r.integrity.candidate,
   ];
+  const label = (step: {
+    workflowKey: string;
+    workflowPath?: readonly string[];
+    invocationKey?: string;
+    stepId: string;
+  }) =>
+    text(
+      [
+        step.workflowKey,
+        ...(step.workflowPath ?? []),
+        step.invocationKey ?? "default",
+        step.stepId,
+      ].join(" / "),
+    );
+  if (detail === "full" && r.comparison) {
+    const { matched, unresolved } = r.comparison.steps;
+    lines.push(
+      "- Comparison " + matched.length + " matched · " + unresolved.length + " unresolved",
+    );
+    for (const step of matched)
+      lines.push("- " + label(step) + " " + step.baselineStatus + " → " + step.candidateStatus);
+    for (const step of unresolved)
+      lines.push("- " + label(step) + " " + step.baseline.state + " → " + step.candidate.state);
+  }
   const c = r.coverage?.candidate;
   if (c) {
     lines.push("- Workflow " + c.workflow + " · " + c.observed + "/" + c.declared + " observed");
@@ -159,7 +187,9 @@ export function formatRecordingSuite(r: RecordingSuite, format: "markdown" | "te
           (w.complete ? w.durationMs + " ms change" : w.reason),
       );
     for (const s of r.criticalPath.regressions)
-      lines.push("- " + text(s.stepId) + " +" + s.increaseMs + " ms");
+      lines.push(
+        "- " + (detail === "full" ? label(s) : text(s.stepId)) + " +" + s.increaseMs + " ms",
+      );
   }
   if (r.timing) lines.push("- Matched step timings " + r.timing.length);
   if (r.explanation) {

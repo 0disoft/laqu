@@ -1,0 +1,92 @@
+import { type recordingArgs, sectionList } from "./cli-options.js";
+import type { CliIO } from "./cli-io.js";
+import type { RecordingComparisonPolicy, RecordingComparisonOptions } from "./journal-report.js";
+import type { TimingBaseline } from "./samples.js";
+import type { Source } from "./verify.js";
+import { canonical } from "./journal.js";
+import { publish } from "./artifacts.js";
+type Args = ReturnType<typeof recordingArgs>;
+type Reader = { input: (name: string) => Source; report: (value: object) => Promise<void> };
+export async function runAnalysis(
+  { files, flag, option }: Args,
+  { input, report }: Reader,
+  top?: string,
+) {
+  const { criticalPaths, workflowProfiles, compareCriticalPaths } =
+    await import("./critical-path.js");
+  if (top !== undefined || flag("--critical-path-diff")) {
+    const [a, b] = files(2);
+    if (a === "-" && b === "-") throw new Error("expected distinct inputs");
+    await report(
+      await compareCriticalPaths(input(a), input(b), top === undefined ? 5 : Number(top)),
+    );
+    return;
+  }
+  const levels = option("--simulate-concurrency");
+  if (levels || flag("--retry-cost")) {
+    const { simulateConcurrency, retryCost } = await import("./optimization.js");
+    const file = input(files(1)[0]);
+    await report(
+      levels
+        ? await simulateConcurrency(file, levels.split(",").map(Number))
+        : await retryCost(file),
+    );
+    return;
+  }
+  const parallel = flag("--parallelism");
+  if (!parallel && !flag("--critical-path"))
+    throw new Error("expected --critical-path or --parallelism");
+  const [path] = files(1);
+  await report({ workflows: await (parallel ? workflowProfiles : criticalPaths)(input(path)) });
+  return;
+}
+export async function runReport(
+  { files, option }: Args,
+  io: CliIO,
+  {
+    input,
+    report,
+    rulesFile,
+    timingFile,
+  }: Reader & {
+    rulesFile: (name: string) => Promise<RecordingComparisonPolicy>;
+    timingFile: (name: string) => Promise<TimingBaseline>;
+  },
+  limits: RecordingComparisonOptions,
+): Promise<void | 1> {
+  const path = option("--output"),
+    format = option("--format") ?? "json",
+    policy = option("--policy"),
+    timing = option("--timing-baseline"),
+    profile = option("--profile");
+  const selected = option("--include"),
+    detail = option("--detail") ?? "summary";
+  if (detail !== "summary" && detail !== "full") throw new Error("invalid report detail");
+  const [a, b] = files(2);
+  if ((a === "-" && b === "-") || (format !== "json" && format !== "text" && format !== "markdown"))
+    throw new Error("invalid report inputs");
+  const { analyzeRecordingSuite, formatRecordingSuite, sections } = await import("./suite.js");
+  const result = await analyzeRecordingSuite({
+    baseline: input(a),
+    candidate: input(b),
+    limits,
+    ...(selected && { include: sectionList(selected, sections) }),
+    ...(policy && { policy: await rulesFile(policy) }),
+    ...(timing && { timingBaseline: await timingFile(timing) }),
+    ...(profile && { profile }),
+  });
+  if (format === "json" && !path) await report(result);
+  else {
+    const body =
+      format === "json" ? canonical(result) : formatRecordingSuite(result, format, detail);
+    if (path) await publish(path, [body], true, io.signal);
+    else {
+      const { writeLines } = await import("./cli-io.js");
+      await writeLines(io.stdout, body.trimEnd().split("\n"));
+    }
+  }
+  if (result.explanation?.decision.status === "regression") return 1;
+  if (result.explanation?.decision.status === "indeterminate")
+    throw new Error("indeterminate comparison");
+  return;
+}

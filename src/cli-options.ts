@@ -24,7 +24,26 @@ export function recordingLimit(flag: keyof typeof limits, value: string | undefi
   return { [limits[flag]]: parseCliLimit(flag, value) };
 }
 
+export const analysisCommands = {
+  report:
+    "BEFORE AFTER [--include integrity,coverage,comparison,critical-path,retry-cost,timing] [--detail summary|full] [--format json|text|markdown] [--output FILE] [--policy FILE] [--timing-baseline FILE --profile NAME]",
+  analyze:
+    "FILE --critical-path | --parallelism | --retry-cost | --simulate-concurrency N,... | BEFORE AFTER --critical-path-diff",
+};
+export function sectionList<T extends string>(value: string, allowed: readonly T[]): T[] {
+  const result = new Set<T>();
+  for (const token of value.split(",")) {
+    const name = allowed.find(
+      (k) => k === token || k.replace(/[A-Z]/gu, (c) => "-" + c.toLowerCase()) === token,
+    );
+    if (!name || result.has(name)) throw new Error("invalid or duplicate section");
+    result.add(name);
+  }
+  return [...result];
+}
 const takesValue = new Set([
+  "--include",
+  "--detail",
   "--top-regressions",
   "--max-baseline-bytes",
   "--workflow",
