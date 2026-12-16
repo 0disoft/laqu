@@ -42,6 +42,7 @@ export type Payload =
       causes?: NonNullable<Manifest["causes"]>;
       environment?: RecordingEnvironment;
       legacy?: true;
+      recording?: RecordingOptions;
     }
   | ({ type: "workflow.declared" } & Plan)
   | { type: "task.started"; task: TaskData; occurrenceId: number; planSequence?: number }
@@ -103,7 +104,40 @@ function ordered(value: unknown): unknown {
 export function canonical(value: unknown): string {
   return JSON.stringify(ordered(value)) + "\n";
 }
+export type RecordingOptions = {
+  readonly detail: "full" | "balanced" | "lifecycle";
+  readonly minIntervalMs?: number;
+  readonly minRatioChange?: number;
+};
+export function recordingOptions(options: RecordingOptions) {
+  const { detail, minIntervalMs = 100, minRatioChange = 0.01 } = options;
+  if (
+    !["full", "balanced", "lifecycle"].includes(detail) ||
+    !Number.isFinite(minIntervalMs) ||
+    minIntervalMs < 0 ||
+    !Number.isFinite(minRatioChange) ||
+    minRatioChange < 0 ||
+    minRatioChange > 1
+  )
+    throw new Error("invalid recording options");
+  return { detail, minIntervalMs, minRatioChange };
+}
 export class Journal {
+  private readonly policy: ReturnType<typeof recordingOptions>;
+  private readonly last = new Map<string, number>();
+  shouldRecord(id: string, p: TaskData["ownProgress"]) {
+    if (this.policy.detail === "full") return true;
+    if (this.policy.detail === "lifecycle") return false;
+    const old = this.active.get(id)?.ownProgress;
+    return (
+      !old ||
+      old.kind !== p.kind ||
+      this.now() - (this.last.get(id) ?? this.start) >= this.policy.minIntervalMs ||
+      ("ratio" in old &&
+        "ratio" in p &&
+        Math.abs(old.ratio - p.ratio) >= this.policy.minRatioChange)
+    );
+  }
   private hash = createHash("sha256");
   private readonly logIdentity: string;
   private encoded: string[] = [];
@@ -132,7 +166,9 @@ export class Journal {
     env?: RecordingEnvironment,
     ids?: Manifest,
     legacy = false,
+    options: RecordingOptions = { detail: "full" },
   ) {
+    this.policy = recordingOptions(options);
     this.start = now();
     this.ids = manifest(
       structuredClone(ids ?? { runId: randomUUID(), producerId: "main", producers: ["main"] }),
@@ -146,6 +182,7 @@ export class Journal {
     this.emit({
       type: "run.started",
       producers: this.ids.producers,
+      ...(this.policy.detail !== "full" && { recording: this.policy }),
       ...(this.ids.causes && { causes: this.ids.causes }),
       ...(env && { environment: env }),
       ...(legacy && { legacy: true }),
@@ -180,7 +217,24 @@ export class Journal {
     };
     if (event.type === "task.finished" && event.task.workflowStep) this.commitHash();
     sealScope(this.hash, event);
-    this.enqueue(canonical(event));
+    if (event.type === "task.updated") {
+      const { changes, createdAt, elapsedMs, id, removed, schema, sequence, type, version } = event;
+      this.enqueue(
+        JSON.stringify({
+          changes: ordered(changes),
+          createdAt,
+          elapsedMs,
+          id,
+          producerId,
+          removed,
+          runId,
+          schema,
+          sequence,
+          type,
+          version,
+        }) + "\n",
+      );
+    } else this.enqueue(canonical(event));
   }
   private enqueue(line: string) {
     const size = this.budget ? Buffer.byteLength(line) : 0;
@@ -218,6 +272,7 @@ export class Journal {
     } else if (isTerminalStatus(task.status)) {
       if (scoped) return;
       this.active.delete(id);
+      this.last.delete(id);
       this.emit({ type: "task.finished", task });
       return;
     } else {
@@ -256,6 +311,7 @@ export class Journal {
         this.emit({ type: "task.updated", id, changes, removed });
     }
     this.active.set(id, task);
+    if (this.policy.detail === "balanced") this.last.set(id, this.now());
   }
   render(): Frame {
     this.budget?.release(this.bytes);

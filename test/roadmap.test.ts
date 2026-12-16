@@ -76,3 +76,33 @@ test("native reader validates fields even without projections", async () => {
     /invalid message/,
   );
 });
+
+test("recording detail preserves the terminal snapshot and messages", async () => {
+  for (const detail of ["full", "balanced", "lifecycle"] as const) {
+    const t = createTestRecording({ recording: { detail } });
+    const job = t.runtime.createTask("copy", { total: 1000 });
+    for (let i = 0; i < 1000; i++) job.advance(1);
+    job.setMessage("done");
+    job.succeed();
+    await t.close();
+    const events = t.events();
+    const count = events.filter((e) => e.type === "task.updated").length;
+    assert.ok(
+      detail === "full"
+        ? count === 1001
+        : detail === "balanced"
+          ? count > 50 && count < 105
+          : count === 1,
+    );
+    const end = events.find((e) => e.type === "task.finished");
+    assert.equal(end?.task.message, "done");
+    assert.equal(end?.task.ownProgress.kind, "determinate");
+    assert.equal(
+      (await api.inspectRecording(source(t.stderr.text()))).recording?.detail ?? "full",
+      detail,
+    );
+  }
+  assert.throws(() =>
+    createTestRecording({ recording: { detail: "balanced", minIntervalMs: -1 } }),
+  );
+});

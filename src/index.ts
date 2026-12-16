@@ -62,3 +62,5 @@ export type {
   ThemeInput,
   ThemeTokens,
 } from "./types.js";
+
+export type { RecordingOptions } from "./journal.js";

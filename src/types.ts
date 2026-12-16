@@ -38,6 +38,7 @@ export interface RuntimeOptions {
   readonly stderr?: StreamTarget;
   readonly statusStream?: StreamTarget;
   readonly format?: OutputFormat;
+  readonly recording?: import("./journal.js").RecordingOptions;
   readonly recordingManifest?: import("./journal.js").Manifest;
   /** Include a final zero-task summary when NDJSON output is enabled. */
   readonly emitEmptySummary?: boolean;

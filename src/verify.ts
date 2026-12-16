@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import {
   canonical,
+  recordingOptions,
   sealScope,
   key,
   manifest,
@@ -47,6 +48,7 @@ export class Verifier {
   legacy = false;
   closed = false;
   env?: RecordingEnvironment;
+  recording?: ReturnType<typeof recordingOptions>;
   get integrity() {
     return this.legacy ? "legacy" : this.closed && !this.counts.running ? "verified" : "partial";
   }
@@ -81,6 +83,7 @@ export class Verifier {
     let projected: LaquEvent | undefined;
     if (e.type === "run.started") {
       manifest({ ...e });
+      if (e.recording !== undefined) this.recording = recordingOptions(e.recording);
       this.runId = e.runId;
       this.producerId = e.producerId;
       if (e.environment !== undefined) this.env = environment(e.environment);

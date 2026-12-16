@@ -35,6 +35,7 @@ async function* merge(
     if (
       start.runId !== head.runId ||
       canonical([...start.producers].sort()) !== canonical([...head.producers].sort()) ||
+      canonical(start.recording) !== canonical(head.recording) ||
       canonical(start.environment) !== canonical(head.environment)
     )
       throw new Error("inconsistent producer manifest or environment");

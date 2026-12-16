@@ -60,6 +60,7 @@ type Analysis = {
     runId: string;
     producerId: string;
     integrity: Verifier["integrity"];
+    recording?: Verifier["recording"];
     analysis?: ReturnType<typeof coverage>;
     digest: string;
     sequence: number;
@@ -172,6 +173,7 @@ export async function analyze(
       runId: verifier.runId,
       producerId: verifier.producerId,
       integrity: verifier.integrity,
+      ...(verifier.recording && { recording: verifier.recording }),
       digest: verifier.digest,
       sequence: verifier.sequence,
       ...(options.coverage && {

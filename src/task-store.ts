@@ -492,6 +492,13 @@ export class TaskStore {
   }
 
   #capture(node: TaskNode, update?: TaskNodeUpdate) {
+    if (
+      this.journal &&
+      update?.progress &&
+      Object.keys(update).length === 1 &&
+      !this.journal.shouldRecord(node.id, node.progress)
+    )
+      return;
     if (this.journal && !this.journal.overflow)
       this.journal.task(
         this.#snapshotTasks([node.id])[0]!,

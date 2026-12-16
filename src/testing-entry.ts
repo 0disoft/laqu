@@ -104,7 +104,7 @@ import { deepStrictEqual, ok } from "node:assert/strict";
 import type { JournalEvent } from "./journal.js";
 export function createTestRecording(
   options: Omit<TestProgressOptions, "mode"> &
-    Pick<RuntimeOptions, "recordingManifest" | "recordingEnvironment"> = {},
+    Pick<RuntimeOptions, "recordingManifest" | "recordingEnvironment" | "recording"> = {},
 ) {
   const context = harness({ ...options, mode: "ndjson" }, true);
   return {

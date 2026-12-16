@@ -107,6 +107,8 @@ export function createRuntime(
           outputBudget,
           rendererOptions.recordingEnvironment,
           options.recordingManifest,
+          false,
+          options.recording,
         )
       : undefined;
   const store = new TaskStore({
