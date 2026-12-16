@@ -379,6 +379,74 @@ test("suite consumes each input once and preserves decisions and provenance", as
 
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+test("report CLI gates identical recordings against historical samples and rejects insufficient evidence", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "laqu-report-gate-"));
+  try {
+    const cli = fileURLToPath(new URL("../src/cli.js", import.meta.url));
+    await writeFile(join(dir, "current"), await run(false, "linux", 30));
+    await writeFile(
+      join(dir, "policy"),
+      JSON.stringify({
+        version: 2,
+        rules: [
+          {
+            workflowKey: "build",
+            stepId: "a",
+            executionTime: { maxIncreaseMs: 1, maxIncreasePercent: 5 },
+          },
+        ],
+      }),
+    );
+    const history = [];
+    for (const duration of [8, 9, 10, 11, 12]) history.push(await run(false, "linux", duration));
+    for (const count of [4, 5]) {
+      const baseline = await api.createRecordingTimingBaseline(
+        history.slice(0, count).map(source),
+        { profile: "ci" },
+      );
+      await writeFile(join(dir, "base" + count), JSON.stringify(baseline));
+    }
+    function report(code: number, ...options: string[]) {
+      const result = spawnSync(
+        process.execPath,
+        [cli, "report", "current", "current", "--policy", "policy", ...options],
+        { cwd: dir, encoding: "utf8" },
+      );
+      assert.equal(result.status, code, result.stderr);
+      if (code === 2) assert.match(result.stderr, /indeterminate comparison/);
+      return JSON.parse(result.stdout);
+    }
+    const direct = report(0);
+    assert.equal(direct.explanation.decision.status, "pass");
+    assert.equal(direct.explanation.checks[0].baseline, 30);
+    const historical = report(1, "--timing-baseline", "base5", "--profile", "ci");
+    assert.equal(historical.provenance.sampleCount, 5);
+    assert.equal(historical.explanation.decision.status, "regression");
+    assert.deepEqual(
+      historical.explanation.decision.violations.map(
+        (v: { stepId: string; baseline: number; candidate: number }) => [
+          v.stepId,
+          v.baseline,
+          v.candidate,
+        ],
+      ),
+      [["a", 10, 30]],
+    );
+    for (const [file, profile, reason] of [
+      ["base4", "ci", "insufficient-timing-samples"],
+      ["base5", "other", "timing-baseline-profile-mismatch"],
+    ] as const) {
+      const blocked = report(2, "--timing-baseline", file, "--profile", profile);
+      assert.equal(blocked.explanation.decision.status, "indeterminate");
+      assert.equal(blocked.explanation.decision.issues[0].reason, reason);
+      assert.equal(blocked.explanation.checks[0].status, "blocked");
+      assert.deepEqual(blocked.explanation.decision.violations, []);
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("report CLI, bounded spooling, index and baseline commands", async () => {
   const dir = await mkdtemp(join(tmpdir(), "laqu-suite-"));
   try {
