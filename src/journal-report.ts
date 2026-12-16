@@ -56,6 +56,7 @@ export interface RecordingComparisonOptions extends RecordingInspectionOptions {
 }
 type Analysis = {
   startedAt: number;
+  plans: Verifier["plans"];
   report: Omit<ReturnType<RecordingState["inspect"]>, "version"> & {
     version: 2;
     runId: string;
@@ -197,7 +198,12 @@ export async function analyze(
       diagnostics,
       entries,
     };
-    return { report: { ...report, evidence: diagnostics }, steps, startedAt: verifier.startedAt };
+    return {
+      report: { ...report, evidence: diagnostics },
+      steps,
+      plans: verifier.plans,
+      startedAt: verifier.startedAt,
+    };
   }
 }
 export async function inspectRecording(source: Source, options: RecordingComparisonOptions = {}) {

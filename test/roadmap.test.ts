@@ -162,3 +162,34 @@ test("timing trends keep provenance and distinguish incomplete windows", async (
   assert.equal(api.timingTrend(b, "build", "a", 2)[0]?.deltaMs, 4);
   assert.equal(api.timingTrend(b, "build", "a", 3)[0]?.trend, "insufficient");
 });
+
+test("simulation includes retry occupancy without counting queue twice", async () => {
+  async function trial() {
+    const t = createTestRecording();
+    await t.runtime.workflow(
+      ["a", "b"].map((id) => ({
+        id,
+        title: id,
+        retry: 1,
+        task: ({ attempt }: { attempt: number }) => {
+          t.clock.advance(10);
+          if (id === "a" && attempt === 1) throw new Error("retry");
+        },
+      })),
+      { recordingKey: "w" },
+    );
+    await t.close();
+    return source(t.stderr.text());
+  }
+  const [result] = await api.simulateConcurrency(await trial(), [1, 2]);
+  assert.ok(result?.available);
+  assert.deepEqual(
+    result.estimates.map((s) => s.elapsedMs),
+    [30, 20],
+  );
+  assert.equal((await api.retryCost(await trial())).recoveryRate, 1);
+  const b = await api.createRecordingTimingBaseline([await trial(), await trial()], {
+    profile: "ci",
+  });
+  assert.ok(api.baselineStability(b).steps.some((s) => s.repeatedRetries));
+});

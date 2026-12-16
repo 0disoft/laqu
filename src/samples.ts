@@ -1,3 +1,4 @@
+import { retryEvidence } from "./optimization.js";
 import { analyze } from "./journal-report.js";
 import type { Source } from "./verify.js";
 import { canonical, key } from "./journal.js";
@@ -6,6 +7,7 @@ import { median, timingProfile } from "./timing-baseline.js";
 export interface Sample {
   runId: string;
   startedAt?: number;
+  retryEvidence?: ReturnType<typeof retryEvidence>;
   producerId: string;
   digest: string;
   environment?: RecordingEnvironment;
@@ -31,6 +33,30 @@ export function summarize(profile: string, rows: Sample[], window?: number) {
   const groups = new Map<string, number[]>();
   for (const row of rows) {
     key(row.runId);
+    if (row.retryEvidence !== undefined) {
+      if (!Array.isArray(row.retryEvidence)) throw new Error("invalid retry evidence");
+      const seenRetry = new Set<string>();
+      for (const e of row.retryEvidence) {
+        key(e.workflowKey);
+        key(e.invocationKey);
+        key(e.stepId);
+        if (
+          !Array.isArray(e.workflowPath) ||
+          !Number.isSafeInteger(e.attempts) ||
+          e.attempts < 1 ||
+          !Number.isSafeInteger(e.failedAttempts) ||
+          e.failedAttempts < 0 ||
+          e.failedAttempts > e.attempts ||
+          typeof e.succeeded !== "boolean" ||
+          e.recovered !== (e.succeeded && e.attempts > 1) ||
+          ![e.failedAttemptTimeMs, e.retryWaitMs].every((n) => Number.isFinite(n) && n >= 0) ||
+          seenRetry.has(stepKey(e))
+        )
+          throw new Error("invalid retry evidence");
+        e.workflowPath.forEach(key);
+        seenRetry.add(stepKey(e));
+      }
+    }
     if (row.startedAt !== undefined && (!Number.isFinite(row.startedAt) || row.startedAt < 0))
       throw new Error("invalid sample time");
     key(row.producerId);
@@ -153,6 +179,7 @@ export async function createRecordingTimingBaseline(
     const { runId, producerId, digest, recordingEnvironment } = report;
     rows.push({
       startedAt,
+      retryEvidence: retryEvidence(steps),
       runId,
       producerId,
       digest,

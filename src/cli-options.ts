@@ -32,6 +32,7 @@ const takesValue = new Set([
   "--format",
   "--recording",
   "--max-spool-bytes",
+  "--simulate-concurrency",
   "--interval",
   "--max-index-bytes",
   "--policy",

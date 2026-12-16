@@ -202,6 +202,17 @@ export async function journalCommand(args: readonly string[], io: CliIO) {
         );
         return;
       }
+      const levels = option("--simulate-concurrency");
+      if (levels || flag("--retry-cost")) {
+        const { simulateConcurrency, retryCost } = await import("./optimization.js");
+        const file = input(files(1)[0]);
+        await report(
+          levels
+            ? await simulateConcurrency(file, levels.split(",").map(Number))
+            : await retryCost(file),
+        );
+        return;
+      }
       const parallel = flag("--parallelism");
       if (!parallel && !flag("--critical-path"))
         throw new Error("expected --critical-path or --parallelism");
@@ -279,6 +290,11 @@ export async function journalCommand(args: readonly string[], io: CliIO) {
         mergeTimingBaselines,
         validateRecordingTimingBaseline,
       } = await import("./samples.js");
+      if (mode === "stability") {
+        const { baselineStability } = await import("./optimization.js");
+        await report(baselineStability(await timingFile(files(1)[0])));
+        return;
+      }
       if (mode === "samples" || mode === "trend") {
         const { baselineSamples, timingTrend } = await import("./samples.js");
         if (mode === "samples") await report(baselineSamples(await timingFile(files(1)[0])));

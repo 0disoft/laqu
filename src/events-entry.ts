@@ -46,3 +46,5 @@ export { formatRecordingPolicyExplanation } from "./native-format.js";
 export { workflowProfiles, compareCriticalPaths } from "./critical-path.js";
 
 export { baselineSamples, timingTrend } from "./samples.js";
+
+export { retryCost, baselineStability, simulateConcurrency } from "./optimization.js";
