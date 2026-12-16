@@ -81,3 +81,27 @@ test("both recording migrations remove partial files when cancelled during a wri
     await fs.rm(dir, { recursive: true, force: true });
   }
 });
+
+test("migration checks distinguish malformed content from cancellation and unreadable input", async () => {
+  const dir = await fs.mkdtemp(join(tmpdir(), "laqu-check-"));
+  try {
+    const command = ["migrate", "check", dir];
+    await fs.writeFile(join(dir, "bad.ndjson"), "{");
+    const validIO = io(new AbortController().signal);
+    assert.equal(await journalCommand(command, validIO), 0);
+    assert.deepEqual(JSON.parse(validIO.output()), [
+      { name: "bad.ndjson", integrity: "inconsistent" },
+    ]);
+    const cancelled = io(AbortSignal.abort());
+    assert.equal(await journalCommand(command, cancelled), 130);
+    assert.equal(cancelled.output(), "");
+    await fs.mkdir(join(dir, "unreadable.ndjson"));
+    const failed = io(new AbortController().signal);
+    assert.equal(await journalCommand(command, failed), 2);
+    assert.equal(failed.output(), "");
+    assert.match(failed.errors(), /unreadable\.ndjson/);
+    assert.match(failed.errors(), /EISDIR|EPERM|EACCES/);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});

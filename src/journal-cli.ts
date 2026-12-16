@@ -377,22 +377,27 @@ export async function journalCommand(args: readonly string[], io: CliIO) {
       const mode = rest.shift();
       if (mode === "check") {
         const [dir] = files(1);
+        io.signal?.throwIfAborted();
         const results = [];
         for (const name of await readdir(dir))
           if (name.endsWith(".ndjson")) {
             const path = join(dir, name);
             try {
-              if (await nativeFile(path))
+              if (await detectNativeFile(path, io.signal))
                 results.push({ name, integrity: (await inspectRecording(input(path))).integrity });
               else {
                 let count = 0;
                 for await (const record of snapshots(input(path))) count = record.line;
                 results.push({ name, integrity: count ? "legacy" : "empty" });
               }
-            } catch {
+            } catch (error) {
+              io.signal?.throwIfAborted();
+              if (error instanceof Error && "code" in error && typeof error.code === "string")
+                throw new Error("cannot read " + path + ": " + error.message, { cause: error });
               results.push({ name, integrity: "inconsistent" });
             }
           }
+        io.signal?.throwIfAborted();
         await report(results);
         return;
       }
