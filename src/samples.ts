@@ -8,6 +8,13 @@ export interface Sample {
   producerId: string;
   digest: string;
   environment?: RecordingEnvironment;
+  excluded?: {
+    workflowKey: string;
+    stepId: string;
+    invocationKey?: string;
+    workflowPath?: readonly string[];
+    reason: "failed" | "notExecuted" | "missingMetrics";
+  }[];
   measurements: {
     workflowKey: string;
     stepId: string;
@@ -16,7 +23,7 @@ export interface Sample {
     executionMs: number;
   }[];
 }
-export function summarize(profile: string, rows: Sample[]) {
+export function summarize(profile: string, rows: Sample[], window?: number) {
   timingProfile(profile);
   if (!rows.length) throw new Error("no samples");
   const seen = new Map<string, Sample>();
@@ -39,7 +46,26 @@ export function summarize(profile: string, rows: Sample[]) {
       continue;
     }
     seen.set(id, row);
+  }
+  const selected = [...seen.values()].slice(window === undefined ? 0 : -window);
+  for (const row of selected) {
     const steps = new Set<string>();
+    if (row.excluded !== undefined) {
+      if (!Array.isArray(row.excluded)) throw new Error("invalid exclusions");
+      for (const entry of row.excluded) {
+        key(entry.workflowKey);
+        key(entry.stepId);
+        key(entry.invocationKey);
+        if (
+          !Array.isArray(entry.workflowPath) ||
+          !["failed", "notExecuted", "missingMetrics"].includes(entry.reason) ||
+          steps.has(stepKey(entry))
+        )
+          throw new Error("invalid exclusion");
+        entry.workflowPath.forEach(key);
+        steps.add(stepKey(entry));
+      }
+    }
     for (const {
       workflowKey,
       stepId,
@@ -81,14 +107,20 @@ export function summarize(profile: string, rows: Sample[]) {
     version: 2 as const,
     measurement: "executionMs/v1" as const,
     profile,
-    recordingCount: seen.size,
-    samples: [...seen.values()],
+    recordingCount: selected.length,
+    samples: selected,
+    ...(rows.length > seen.size && { duplicatesIgnored: rows.length - seen.size }),
     steps,
   };
 }
 export type TimingBaseline = ReturnType<typeof summarize>;
 export function validateRecordingTimingBaseline(b: TimingBaseline) {
   const checked = summarize(b.profile, b.samples);
+  if (b.duplicatesIgnored !== undefined) {
+    if (!Number.isSafeInteger(b.duplicatesIgnored) || b.duplicatesIgnored < 0)
+      throw new Error("invalid duplicate count");
+    checked.duplicatesIgnored = b.duplicatesIgnored;
+  }
   if (canonical(checked) !== canonical(b)) throw new Error("invalid timing baseline");
   return checked;
 }
@@ -107,6 +139,12 @@ export async function createRecordingTimingBaseline(
       producerId,
       digest,
       ...(recordingEnvironment && { environment: recordingEnvironment }),
+      excluded: [...steps.entries.values()]
+        .filter((s) => s.status !== "succeeded" || !s.metrics?.attempts || s.ambiguous)
+        .map((s) => ({
+          ...s.identity,
+          reason: s.status === "failed" ? "failed" : !s.metrics ? "missingMetrics" : "notExecuted",
+        })),
       measurements: [...steps.entries.values()].flatMap((s) =>
         s.status === "succeeded" && !s.ambiguous && s.metrics?.attempts
           ? [{ ...s.identity, executionMs: s.metrics.executionMs }]
@@ -123,9 +161,89 @@ export function mergeTimingBaselines(inputs: TimingBaseline[], window?: number) 
   const profile = inputs[0]?.profile;
   if (!profile || inputs.some((b) => b.profile !== profile))
     throw new Error("missing or inconsistent profile");
-  const all = summarize(
+  return summarize(
     profile,
     inputs.flatMap((b) => validateRecordingTimingBaseline(b).samples),
+    window,
   );
-  return window === undefined ? all : summarize(profile, all.samples.slice(-window));
+}
+import { stepKey } from "./workflow-comparison.js";
+import { minTimingSamples, type SampleQuality } from "./timing-baseline.js";
+import { compareRepeatedTiming } from "./repeated-timing.js";
+import { compileRecordingPolicy } from "./recording-policy.js";
+import { policyV1, type RecordingComparisonPolicy } from "./journal-report.js";
+function counts(b: TimingBaseline) {
+  const result = new Map<string, SampleQuality>();
+  for (const sample of b.samples) {
+    for (const entry of [...sample.measurements, ...(sample.excluded ?? [])]) {
+      const { workflowKey, workflowPath, invocationKey, stepId } = entry;
+      const id = stepKey(entry);
+      const row: SampleQuality = result.get(id) ?? {
+        workflowKey,
+        stepId,
+        ...(workflowPath && { workflowPath }),
+        ...(invocationKey && { invocationKey }),
+        observed: 0,
+        accepted: 0,
+        failed: 0,
+        ambiguous: 0,
+        missingMetrics: 0,
+        notExecuted: 0,
+      };
+      row.observed++;
+      row["reason" in entry ? entry.reason : "accepted"]++;
+      result.set(id, row);
+    }
+  }
+  return result;
+}
+export function inspectTimingBaseline(input: TimingBaseline) {
+  const b = validateRecordingTimingBaseline(input);
+  const stats = new Map(b.steps.map((s) => [stepKey(s), s]));
+  const steps = [...counts(b)].map(([id, q]) => ({
+    ...q,
+    missing: b.recordingCount - q.observed,
+    statistics: stats.get(id) ?? null,
+    ready: q.accepted >= minTimingSamples,
+  }));
+  return {
+    profile: b.profile,
+    recordingCount: b.recordingCount,
+    duplicatesIgnored: b.duplicatesIgnored ?? null,
+    environment: b.samples[0]?.environment,
+    exclusionsKnown: b.samples.every((s) => s.excluded !== undefined),
+    steps,
+    ready: steps.length > 0 && steps.every((s) => s.ready),
+  };
+}
+export function compareTimingBaselines(
+  left: TimingBaseline,
+  right: TimingBaseline,
+  policy: RecordingComparisonPolicy,
+) {
+  const a = validateRecordingTimingBaseline(left),
+    b = validateRecordingTimingBaseline(right);
+  const compiled = compileRecordingPolicy(policyV1(policy, false));
+  if (!compiled.rules.some((r) => r.executionTime)) throw new Error("timing rule required");
+  const env = a.samples[0]?.environment,
+    other = b.samples[0]?.environment;
+  const result = compareRepeatedTiming(
+    {
+      profile: a.profile,
+      candidateProfile: b.profile,
+      recordingCount: a.recordingCount,
+      ...(env && { environment: env }),
+      byStep: new Map(a.steps.map((s) => [stepKey(s), s])),
+    },
+    {
+      ...b,
+      version: 1,
+      duplicatesIgnored: b.duplicatesIgnored ?? 0,
+      ...(other && { environment: other }),
+    },
+    compiled,
+    counts(b),
+    true,
+  );
+  return { ...result, version: 2 as const };
 }

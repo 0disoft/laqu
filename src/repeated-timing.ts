@@ -18,14 +18,22 @@ export function compareRepeatedTiming(
   candidate: TimingBaseline,
   policy: CompiledPolicy,
   quality: ReadonlyMap<string, SampleQuality>,
+  native = false,
 ) {
-  const differences = environmentDifferences(baseline.environment, candidate.environment);
+  const differences = [
+    ...new Set([
+      ...environmentDifferences(baseline.environment, candidate.environment),
+      ...(native ? environmentDifferences(candidate.environment, baseline.environment) : []),
+    ]),
+  ];
   const candidateSteps = new Map(candidate.steps.map((step) => [stepKey(step), step]));
   const keys = new Set([...baseline.byStep.keys(), ...quality.keys()]);
   const checks = [];
   const covered = new Set<number>();
   for (const key of [...keys].sort()) {
-    const [workflowKey, stepId] = JSON.parse(key) as [string, string];
+    const tuple = JSON.parse(key);
+    const workflowKey: string = tuple[0],
+      stepId: string = tuple.at(-1);
     const workflow = policy.workflows.get(workflowKey);
     const rule = ruleForStep(workflow, stepId);
     if (workflow?.defaultRule) covered.add(workflow.defaultRule.number);
@@ -54,6 +62,7 @@ export function compareRepeatedTiming(
     checks.push({
       workflowKey,
       stepId,
+      ...(native && { workflowPath: tuple[1], invocationKey: tuple[2] }),
       rule: rule.number,
       baseline: left ?? null,
       candidate: right ?? null,

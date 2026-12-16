@@ -69,6 +69,8 @@ try {
     (args[0] === "baseline" &&
       (args.includes("--v2") ||
         args.includes("--output") ||
+        args[1] === "inspect" ||
+        args[1] === "compare" ||
         args[1] === "merge" ||
         args[1] === "update")) ||
     args[0] === "migrate" ||

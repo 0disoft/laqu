@@ -230,6 +230,27 @@ export async function journalCommand(args: readonly string[], io: CliIO) {
         mergeTimingBaselines,
         validateRecordingTimingBaseline,
       } = await import("./samples.js");
+      if (mode === "inspect") {
+        flag("--quality");
+        const { inspectTimingBaseline } = await import("./samples.js");
+        await report(inspectTimingBaseline(await timingFile(files(1)[0])));
+        return;
+      }
+      if (mode === "compare") {
+        const policy = option("--policy");
+        if (!policy) throw new Error("expected --policy");
+        const [a, b] = files(2);
+        const { compareTimingBaselines } = await import("./samples.js");
+        const result = compareTimingBaselines(
+          await timingFile(a),
+          await timingFile(b),
+          await rulesFile(policy),
+        );
+        await report(result);
+        if (result.status === "indeterminate") throw new Error("indeterminate timing comparison");
+        if (result.status === "regression") return 1;
+        return;
+      }
       const path = option("--output");
       const read = async (name: string) => validateRecordingTimingBaseline(await timingFile(name));
       const emit = async (b: Awaited<ReturnType<typeof read>>) =>

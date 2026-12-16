@@ -165,3 +165,29 @@ test("paged and sequential bounded replay agree and omit whole-run summary", asy
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+import {
+  inspectTimingBaseline,
+  compareTimingBaselines,
+  mergeTimingBaselines,
+} from "../src/events-entry.js";
+test("repeated timing requires qualified samples, reports failures and checks earlier conflicting rows", async () => {
+  const text = (await fixture()).stderr.text(),
+    failed = (await fixture(true)).stderr.text();
+  const b = await createRecordingTimingBaseline([source(text), source(text), source(failed)], {
+    profile: "ci",
+  });
+  const q = inspectTimingBaseline(b);
+  assert.equal(q.duplicatesIgnored, 1);
+  assert.equal(q.steps[0]?.failed, 1);
+  const inputs = [];
+  for (let i = 0; i < 5; i++) inputs.push(source((await fixture()).stderr.text()));
+  const a = await createRecordingTimingBaseline(inputs, { profile: "ci" });
+  const policy = {
+    version: 2 as const,
+    rules: [{ workflowKey: "ci", executionTime: { maxIncreaseMs: 0, maxIncreasePercent: 0 } }],
+  };
+  assert.equal(compareTimingBaselines(a, a, policy).status, "pass");
+  assert.equal(compareTimingBaselines(a, b, policy).status, "indeterminate");
+  assert.equal(mergeTimingBaselines([a, b], 2).recordingCount, 2);
+});
