@@ -42,6 +42,11 @@ export function sectionList<T extends string>(value: string, allowed: readonly T
   return [...result];
 }
 const takesValue = new Set([
+  "--max-plans",
+  "--max-declared-steps",
+  "--max-dependency-edges",
+  "--max-analysis-bytes",
+  "--max-profile-steps",
   "--include",
   "--detail",
   "--top-regressions",

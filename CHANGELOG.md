@@ -5,6 +5,8 @@ Notable user-facing changes to `@0disoft/laqu` are recorded here. The project fo
 
 ## [Unreleased]
 
+- 3.32.0 Bound analysis evidence and expose section completeness.
+
 - 3.31.0 Compose single-recording analyses in one pass.
 
 - 3.30.0 Select report sections and show scoped comparison details.

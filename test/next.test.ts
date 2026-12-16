@@ -66,3 +66,22 @@ test("combined analysis reads once and matches independent calculations", async 
   assert.equal(result.coverage.observed, 4);
   assert.ok(!("criticalPath" in result));
 });
+test("independent budgets reject required evidence loss and label optional profiles", async () => {
+  const text = await sample();
+  for (const limits of [{ maxPlans: 1 }, { maxDeclaredSteps: 3 }, { maxAnalysisBytes: 1 }])
+    await assert.rejects(api.analyzeRecording(source(text), { limits }), /analysis exceeded/);
+  const r = await api.analyzeRecording(source(text), { limits: { maxProfileSteps: 3 } });
+  assert.equal(r.resourceUsage?.declaredSteps, 4);
+  assert.equal(r.resourceUsage?.analysisStatus["criticalPath"]?.reason, "profile-step-limit");
+  assert.equal(r.criticalPath, null);
+  assert.equal(r.retryCost?.complete, true);
+  const suite = await api.analyzeRecordingSuite({
+    baseline: source(text),
+    candidate: source(text),
+    limits: { maxStepTasks: 1 },
+    resourceUsage: true,
+  });
+  assert.equal(suite.resourceUsage?.candidate.analysisStatus["retryCost"]?.status, "partial");
+  assert.equal(suite.resourceUsage?.candidate.analysisStatus["criticalPath"]?.status, "complete");
+  assert.equal(JSON.parse(cli(["analyze", "-", "--resource-usage"], text)).resourceUsage.plans, 2);
+});

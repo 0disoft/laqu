@@ -1,3 +1,4 @@
+import { budget, budgetLimits, type AnalysisLimits } from "./analysis-budget.js";
 import { createHash } from "node:crypto";
 import { packageVersion } from "./package-info.js";
 import { canonical } from "./journal.js";
@@ -32,21 +33,27 @@ export interface SuiteOptions {
   timingBaseline?: TimingBaseline;
   profile?: string;
   include?: readonly (typeof sections)[number][];
-  limits?: Omit<RecordingComparisonOptions, "coverage" | "includeStep">;
+  resourceUsage?: boolean;
+  limits?: Omit<RecordingComparisonOptions, "coverage" | "includeStep"> & AnalysisLimits;
 }
 const digest = (v: unknown) => createHash("sha256").update(canonical(v)).digest("hex");
 export const singleSections = ["coverage", "criticalPath", "parallelism", "retryCost"] as const;
 export interface AnalysisOptions {
   include?: readonly (typeof singleSections)[number][];
+  resourceUsage?: boolean;
   limits?: SuiteOptions["limits"];
   concurrency?: readonly number[];
 }
 async function collect(
   input: Source,
   include: readonly string[],
-  settings: RecordingComparisonOptions,
+  settings: RecordingComparisonOptions & AnalysisLimits,
+  diagnostics = false,
 ) {
-  const collector =
+  const limits = budgetLimits(settings);
+  const meter = diagnostics || Object.keys(limits).length ? budget(limits) : undefined;
+  let profileLoss = false;
+  let collector =
     include.includes("criticalPath") || include.includes("parallelism")
       ? profileCollector()
       : undefined;
@@ -54,11 +61,47 @@ async function collect(
     input,
     { ...settings, coverage: include.includes("coverage") },
     undefined,
-    collector?.observe,
+    (event) => {
+      meter?.observe(event);
+      if (
+        collector &&
+        limits.maxProfileSteps !== undefined &&
+        meter &&
+        meter.usage.declaredSteps > limits.maxProfileSteps
+      ) {
+        collector = undefined;
+        profileLoss = true;
+      }
+      collector?.observe(event);
+    },
+  );
+  const profiles = data.report.integrity === "verified" ? collector?.finish(data.plans) : undefined;
+  const status = Object.fromEntries(
+    include.map((name) => {
+      const profile = name === "criticalPath" || name === "parallelism";
+      const reason = !data.steps.final
+        ? "unverified"
+        : name === "integrity"
+          ? null
+          : profile
+            ? profileLoss
+              ? "profile-step-limit"
+              : name === "criticalPath" && profiles?.some((p) => !p.complete)
+                ? "incomplete-path"
+                : null
+            : (data.steps.diagnostics.reason ??
+              (name === "coverage" && data.report.analysis?.workflow !== "complete"
+                ? "incomplete-workflow"
+                : null));
+      return [name, { status: reason ? "partial" : "complete", reason }];
+    }),
   );
   return {
     data,
-    profiles: data.report.integrity === "verified" ? collector?.finish(data.plans) : undefined,
+    profiles,
+    usage: meter
+      ? { ...meter.usage, evidence: data.steps.diagnostics, analysisStatus: status }
+      : undefined,
   };
 }
 export async function analyzeRecording(input: Source, options: AnalysisOptions = {}) {
@@ -68,11 +111,17 @@ export async function analyzeRecording(input: Source, options: AnalysisOptions =
   const levels = options.concurrency && [...new Set(options.concurrency)];
   if (levels && (!levels.length || levels.some((n) => !Number.isSafeInteger(n) || n < 1)))
     throw new Error("positive concurrency levels required");
-  const { data, profiles } = await collect(input, include, options.limits ?? {});
+  const { data, profiles, usage } = await collect(
+    input,
+    include,
+    options.limits ?? {},
+    options.resourceUsage,
+  );
   return {
     schema: "laqu.analysis" as const,
     version: 1 as const,
     integrity: data.report.integrity,
+    ...(usage && { resourceUsage: usage }),
     digest: data.report.digest,
     ...(include.includes("coverage") && { coverage: data.report.analysis }),
     ...(include.includes("criticalPath") && {
@@ -103,6 +152,7 @@ export async function analyzeRecordingSuite(options: SuiteOptions) {
   if ((profile || timingBaseline) && !(policy && timingBaseline && profile))
     throw new Error("timing requires policy and baseline");
   const effective = {
+    ...budgetLimits(limits),
     maxLineBytes: limits.maxLineBytes ?? defaultMaxEventLineBytes,
     maxTasks: limits.maxTasks ?? defaultMaxRecordingTasks,
     maxRetainedBytes: limits.maxRetainedBytes ?? defaultMaxRetainedBytes,
@@ -110,8 +160,9 @@ export async function analyzeRecordingSuite(options: SuiteOptions) {
     maxStepBytes: limits.maxStepBytes ?? defaultStepRetention.maxBytes,
   };
   const settings = { ...effective, ...(limits.signal && { signal: limits.signal }) };
-  const a = await collect(baseline, include, settings),
-    b = await collect(candidate, include, settings);
+  const diagnostics = options.resourceUsage === true;
+  const a = await collect(baseline, include, settings, diagnostics),
+    b = await collect(candidate, include, settings, diagnostics);
   const report =
     policy || include.includes("comparison") || include.includes("timing")
       ? comparison(a.data, b.data)
@@ -137,6 +188,7 @@ export async function analyzeRecordingSuite(options: SuiteOptions) {
   return {
     schema: "laqu.report" as const,
     version: 1 as const,
+    ...(a.usage && b.usage && { resourceUsage: { baseline: a.usage, candidate: b.usage } }),
     provenance,
     integrity: { baseline: a.data.report.integrity, candidate: b.data.report.integrity },
     ...(include.includes("coverage") && {
@@ -202,6 +254,7 @@ export function formatRecordingSuite(
     for (const step of unresolved)
       lines.push("- " + label(step) + " " + step.baseline.state + " → " + step.candidate.state);
   }
+  if (r.resourceUsage) lines.push("- Analysis usage " + text(JSON.stringify(r.resourceUsage)));
   const c = r.coverage?.candidate;
   if (c) {
     lines.push("- Workflow " + c.workflow + " · " + c.observed + "/" + c.declared + " observed");

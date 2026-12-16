@@ -7,6 +7,24 @@ import { canonical } from "./journal.js";
 import { publish } from "./artifacts.js";
 type Args = ReturnType<typeof recordingArgs>;
 type Reader = { input: (name: string) => Source; report: (value: object) => Promise<void> };
+function budgets(option: Args["option"]) {
+  const value = (key: string) => {
+    const raw = option(key);
+    return raw === undefined ? undefined : Number(raw);
+  };
+  const plans = value("--max-plans"),
+    steps = value("--max-declared-steps"),
+    edges = value("--max-dependency-edges"),
+    bytes = value("--max-analysis-bytes"),
+    profiles = value("--max-profile-steps");
+  return {
+    ...(plans !== undefined && { maxPlans: plans }),
+    ...(steps !== undefined && { maxDeclaredSteps: steps }),
+    ...(edges !== undefined && { maxDependencyEdges: edges }),
+    ...(bytes !== undefined && { maxAnalysisBytes: bytes }),
+    ...(profiles !== undefined && { maxProfileSteps: profiles }),
+  };
+}
 export async function runAnalysis(
   { files, flag, option }: Args,
   { input, report }: Reader,
@@ -24,11 +42,15 @@ export async function runAnalysis(
   }
   const levels = option("--simulate-concurrency");
   const include = option("--include");
-  if (include) {
+  const resourceUsage = flag("--resource-usage");
+  if (include || resourceUsage) {
+    const limits = budgets(option);
     const { analyzeRecording, singleSections } = await import("./suite.js");
     await report(
       await analyzeRecording(input(files(1)[0]), {
-        include: sectionList(include, singleSections),
+        limits,
+        resourceUsage,
+        ...(include && { include: sectionList(include, singleSections) }),
         ...(levels && { concurrency: levels.split(",").map(Number) }),
       }),
     );
@@ -52,7 +74,7 @@ export async function runAnalysis(
   return;
 }
 export async function runReport(
-  { files, option }: Args,
+  { files, option, flag }: Args,
   io: CliIO,
   {
     input,
@@ -70,6 +92,8 @@ export async function runReport(
     policy = option("--policy"),
     timing = option("--timing-baseline"),
     profile = option("--profile");
+  const resourceUsage = flag("--resource-usage"),
+    extra = budgets(option);
   const selected = option("--include"),
     detail = option("--detail") ?? "summary";
   if (detail !== "summary" && detail !== "full") throw new Error("invalid report detail");
@@ -80,7 +104,8 @@ export async function runReport(
   const result = await analyzeRecordingSuite({
     baseline: input(a),
     candidate: input(b),
-    limits,
+    limits: { ...limits, ...extra },
+    resourceUsage,
     ...(selected && { include: sectionList(selected, sections) }),
     ...(policy && { policy: await rulesFile(policy) }),
     ...(timing && { timingBaseline: await timingFile(timing) }),
