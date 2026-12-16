@@ -19,7 +19,8 @@ async function stamp(path: string) {
   const s = await stat(path, { bigint: true });
   return [s.ino, s.size, s.mtimeNs, s.ctimeNs].join("/");
 }
-const checksum = (value: unknown) => createHash("sha256").update(canonical(value)).digest("hex");
+const checksumText = (text: string) => createHash("sha256").update(text).digest("hex");
+const checksum = (value: unknown) => checksumText(canonical(value));
 export async function buildIndex(
   path: string,
   interval = 1024,
@@ -369,7 +370,7 @@ export async function writeIndex(
       if (offsetBytes > budget) throw new Error("index exceeds budget");
       return data;
     }
-    yield block("LQ3:000000000000");
+    let batch = block("LQ3:000000000000");
     let pending: Directory | undefined,
       hash = createHash("sha256");
     const entries: Directory[] = [];
@@ -381,7 +382,7 @@ export async function writeIndex(
         elapsedMs: first.elapsedMs,
         start: offsetBytes,
         size: Buffer.byteLength(text),
-        digest: checksum(entries),
+        digest: checksumText(text),
       });
       entries.length = 0;
       return block(text);
@@ -395,7 +396,10 @@ export async function writeIndex(
         if (pending) {
           pending.hash = hash.digest("hex");
           entries.push(pending);
-          if (entries.length === 128) yield page();
+          if (entries.length === 128) {
+            yield batch + page();
+            batch = "";
+          }
           hash = createHash("sha256");
         }
         const active = state.checkpoint(),
@@ -408,11 +412,15 @@ export async function writeIndex(
           hash: "",
           start: offsetBytes,
           size: Buffer.byteLength(data),
-          digest: checksum(active),
+          digest: checksumText(data),
         };
         if (pending.size > 67108864) throw new Error("checkpoint too large");
         root.checkpoints++;
-        yield block(data);
+        batch += block(data);
+        if (batch.length >= 65536) {
+          yield batch;
+          batch = "";
+        }
       }
       hash.update(text).update("\n");
       state.apply(event, viewerEventLimits, "native");
@@ -421,7 +429,7 @@ export async function writeIndex(
       throw new Error("index requires stable verified input");
     pending.hash = hash.digest("hex");
     entries.push(pending);
-    yield page();
+    yield batch + page();
     const footer = canonical({ data: root, hash: checksum(root) });
     yield block(footer + String(Buffer.byteLength(footer)).padStart(12, "0"));
   }
