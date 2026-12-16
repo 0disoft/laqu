@@ -375,3 +375,25 @@ test("output diagnostics observe a blocked status stream and settle on drain", a
   assert.equal(stats.pendingFrames, 0);
   assert.ok(stats.drainWaitMs >= 0);
 });
+
+test("policy diff cannot pass a step when an unmatched rule blocks attempt checks", async () => {
+  const report = await api.compareRecordings(source(await sample()), source(await sample(20)));
+  const before = {
+    version: 2 as const,
+    rules: [{ workflowKey: "ci", stepId: "build", failOnNewFailure: true }],
+    attemptPolicy: { maxFirstAttemptIncreasePercent: 10 },
+  };
+  const diff = api.diffRecordingPolicies(report, before, {
+    ...before,
+    rules: [...before.rules, { workflowKey: "missing", failOnNewFailure: true }],
+  });
+  assert.equal(diff.after.status, "indeterminate");
+  assert.deepEqual(diff.after.attemptChecks, []);
+  const builds = diff.steps.filter((s) => s.stepId === "build");
+  assert.equal(builds.length, 2);
+  for (const step of builds) {
+    assert.equal(step.before.status, "regression");
+    assert.equal(step.after.status, "indeterminate");
+  }
+  assert.equal(diff.steps.find((s) => s.stepId === "test")?.after.status, "unselected");
+});

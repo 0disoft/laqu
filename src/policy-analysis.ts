@@ -47,6 +47,8 @@ export function diffRecordingPolicies(
       policy.rules.some((r) => r.executionTime) ? timing : undefined,
     );
     const { decision } = explanation;
+    const skippedAttempts =
+      policy.attemptPolicy !== undefined && decision.attemptChecks.length === 0;
     const checks = new Map<string, Array<{ check: string; status: string }>>();
     for (const check of [...explanation.checks, ...decision.attemptChecks]) {
       const id = stepKey({
@@ -75,7 +77,9 @@ export function diffRecordingPolicies(
               ? "indeterminate"
               : outcomes.some((c) => c.status === "regression")
                 ? "regression"
-                : "pass";
+                : skippedAttempts
+                  ? "indeterminate"
+                  : "pass";
         return { rule, status, checks: outcomes };
       },
     };
