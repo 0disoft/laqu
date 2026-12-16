@@ -93,10 +93,10 @@ async function* merge(
     lastCreated = record.createdAt;
     return record;
   };
-  yield add({ ...head, elapsedMs: 0, producers: [producerId], causes: [] });
   for (let n = 0; n < ids.length; n++) {
     const index = ready ? ready.take()! : n;
     const part = parts.get(ids[index]!)!;
+    if (n === 0) yield add({ ...part.head, elapsedMs: 0, producers: [producerId], causes: [] });
     const base = occurrence;
     function mapped(id: string) {
       const n = Number(id.slice(5));

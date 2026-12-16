@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Readable } from "node:stream";
-import { createTestRecording } from "../src/testing-entry.js";
+import { createTestClock, createTestRecording } from "../src/testing-entry.js";
 import * as api from "../src/events-entry.js";
 const source = (s: string) => Readable.from([s]);
 async function run(fail = false, invocationKey = "linux", duration = 10) {
@@ -205,6 +205,37 @@ import { mkdtemp, writeFile, readFile, rm, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { publish, withSpool } from "../src/artifacts.js";
+test("merged headers follow causal order independent of input order and deduplicate as one sample", async () => {
+  async function producer(producerId: string, start: number) {
+    const t = createTestRecording({
+      clock: createTestClock(start),
+      recordingManifest: {
+        runId: "same",
+        producerId,
+        producers: ["a", "z"],
+        ...(producerId === "a" && { causes: [{ producerId: "z", sequence: 2 }] }),
+      },
+    });
+    t.runtime.log(producerId);
+    await t.close();
+    return () => source(t.stderr.text());
+  }
+  const first = await producer("z", 100),
+    second = await producer("a", 500);
+  const merged = await api.mergeRecordings([first, second]);
+  const reversed = [];
+  for await (const event of api.mergeRecordingStreams([second, first])) reversed.push(event);
+  assert.equal(reversed[0]?.createdAt, 100);
+  assert.equal(reversed[1]?.origin?.producerId, "z");
+  assert.deepEqual(reversed, merged);
+  const baseline = await api.createRecordingTimingBaseline(
+    [merged, reversed].map((events) => source(events.map((e) => JSON.stringify(e)).join("\n"))),
+    { profile: "ci" },
+  );
+  assert.equal(baseline.recordingCount, 1);
+  assert.equal(baseline.duplicatesIgnored, 1);
+});
+
 test("portable publication is exclusive and one-shot inputs are bounded", async () => {
   const dir = await mkdtemp(join(tmpdir(), "laqu-file-"));
   try {
