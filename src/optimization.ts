@@ -2,24 +2,11 @@ import { analyze } from "./journal-report.js";
 import { stepKey, type WorkflowSteps } from "./workflow-comparison.js";
 import { prepareDependencies, WorkflowReadySteps } from "./workflow-dependencies.js";
 import type { Source } from "./verify.js";
-import { validateRecordingTimingBaseline, type TimingBaseline } from "./samples.js";
-export function retryEvidence(steps: WorkflowSteps) {
-  return [...steps.entries.values()].flatMap(({ identity, metrics: m, status }) =>
-    m?.attempts
-      ? [
-          {
-            ...identity,
-            attempts: m.attempts,
-            failedAttempts: m.failedAttempts ?? 0,
-            failedAttemptTimeMs: m.failedAttemptTimeMs ?? 0,
-            retryWaitMs: m.retryWaitMs,
-            recovered: status === "succeeded" && m.attempts > 1,
-            succeeded: status === "succeeded",
-          },
-        ]
-      : [],
-  );
-}
+import {
+  retryEvidence,
+  validateRecordingTimingBaseline,
+  type TimingBaseline,
+} from "./timing-samples.js";
 export function retrySummary(steps: WorkflowSteps) {
   const entries = retryEvidence(steps);
   const retries = entries.filter((s) => s.attempts > 1);

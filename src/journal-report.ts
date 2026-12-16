@@ -272,7 +272,7 @@ function evidence(r: RecordingComparisonReport, closedScope = false) {
 export function evaluateRecordingComparison(r: RecordingComparisonReport) {
   return evaluate(evidence(r));
 }
-import { validateRecordingTimingBaseline, type TimingBaseline } from "./samples.js";
+import { validateRecordingTimingBaseline, type TimingBaseline } from "./timing-samples.js";
 export function evaluateRecordingPolicy(
   r: RecordingComparisonReport,
   policy: RecordingComparisonPolicy,
