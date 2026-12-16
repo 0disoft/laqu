@@ -1,5 +1,9 @@
 import type { TaskLocation } from "./types.js";
 
+export function locationFields({ file, line, column }: TaskLocation): TaskLocation {
+  return { file, ...(line !== undefined && { line }), ...(column !== undefined && { column }) };
+}
+
 export function assertTaskLocation(location: TaskLocation | undefined): void {
   if (location === undefined) return;
   if (

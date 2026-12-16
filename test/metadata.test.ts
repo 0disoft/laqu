@@ -61,3 +61,23 @@ test("only causal identifiers reach recordings, merged origins and trace attribu
   origin.sequence = 0;
   await assert.rejects(trace(merged), /invalid producer origin/);
 });
+
+test("recorded and exported locations contain only file, line and column", async () => {
+  const location = { file: "src/app.ts", line: 2, column: 3 };
+  const extended = { ...location, extraLabel: "sample" };
+  const t = createTestRecording();
+  t.runtime.createTask("work", { location: extended }).succeed();
+  await t.close();
+  assert.doesNotMatch(t.stderr.text(), /extraLabel/);
+  const events = t.events();
+  const end = events.find((e) => e.type === "task.finished");
+  assert.deepEqual(end?.task.location, location);
+  assert.ok(end);
+  Object.assign(end.task, { location: extended });
+  reseal(events);
+  assert.doesNotMatch(JSON.stringify(await trace(events)), /laqu.location|extraLabel/);
+  const attr = (await trace(events, { locations: true }))
+    .flatMap((s) => s.attributes)
+    .find((a) => a.key === "laqu.location");
+  assert.deepEqual(JSON.parse(attr?.value.stringValue ?? "null"), location);
+});

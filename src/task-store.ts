@@ -8,7 +8,7 @@ import {
 } from "./progress.js";
 import { ProgressTiming } from "./timing.js";
 import type { LaquWorkflowStepIdentity, LaquWorkflowStepMetrics } from "./events.js";
-import { assertTaskLocation } from "./task-location.js";
+import { assertTaskLocation, locationFields } from "./task-location.js";
 import { isTerminalStatus, type TaskStatus } from "./task-status.js";
 import { assertTaskFormatting } from "./format.js";
 import type { PendingOutputBudget } from "./output-budget.js";
@@ -183,7 +183,7 @@ export class TaskStore {
     const node: TaskNode = {
       ...(workflowStep === undefined ? {} : { workflowStep }),
       ...(readStepMetrics === undefined ? {} : { readStepMetrics }),
-      location: options.location === undefined ? undefined : { ...options.location },
+      location: options.location === undefined ? undefined : locationFields(options.location),
       unit: options.unit,
       byteBase: options.unit === "bytes" ? (options.byteBase ?? 1000) : options.byteBase,
       formatters: options.formatters === undefined ? undefined : { ...options.formatters },

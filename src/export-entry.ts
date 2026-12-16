@@ -1,3 +1,4 @@
+import { locationFields } from "./task-location.js";
 import { causeFields } from "./journal.js";
 import { createHash } from "node:crypto";
 import { readEventRecords, Verifier, type Source } from "./verify.js";
@@ -122,7 +123,7 @@ export async function* exportTraceRecords(
           if (t.detail !== undefined) attributes.push(attr("laqu.detail", t.detail));
         }
         if (options.locations === true && t.location)
-          attributes.push(attr("laqu.location", JSON.stringify(t.location)));
+          attributes.push(attr("laqu.location", JSON.stringify(locationFields(t.location))));
         const record = span(
           t.id,
           options.titles === true && t.title ? t.title : "laqu.task",
