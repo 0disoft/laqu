@@ -36,9 +36,10 @@ export interface SuiteOptions {
 }
 const digest = (v: unknown) => createHash("sha256").update(canonical(v)).digest("hex");
 export async function analyzeRecordingSuite(options: SuiteOptions) {
-  const { baseline, candidate, limits = {}, include = sections } = options;
-  if (!Array.isArray(include) || include.some((k) => !sections.includes(k)))
-    throw new Error("invalid report sections");
+  const { baseline, candidate, limits = {}, include: requested = sections } = options;
+  if (!Array.isArray(requested)) throw new Error("invalid report sections");
+  const include = [...requested];
+  if (include.some((k) => !sections.includes(k))) throw new Error("invalid report sections");
   const policy = options.policy && structuredClone(options.policy),
     timingBaseline = options.timingBaseline && structuredClone(options.timingBaseline);
   const profile = options.profile ?? timingBaseline?.profile;

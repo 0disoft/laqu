@@ -602,6 +602,35 @@ test("OTLP request limits and merged origin survive export", async () => {
   await assert.rejects(exportTraceBatches(source(text), { maxBytes: 1 }).next(), /span exceeds/);
 });
 
+test("suite uses the same selected sections for both inputs and the final report", async () => {
+  const text = await run();
+  const include: ("comparison" | "coverage" | "criticalPath")[] = ["comparison"];
+  const first = api.analyzeRecordingSuite({
+    baseline: source(text),
+    candidate: source(text),
+    include,
+  });
+  include.splice(0, 1, "coverage", "criticalPath");
+  const second = api.analyzeRecordingSuite({
+    baseline: source(text),
+    candidate: source(text),
+    include,
+  });
+  include.length = 0;
+  const comparison = await first;
+  assert.ok(comparison.comparison);
+  assert.ok(!("coverage" in comparison));
+  assert.ok(!("criticalPath" in comparison));
+  const details = await second;
+  assert.ok(!("comparison" in details));
+  assert.ok(details.coverage?.baseline);
+  assert.deepEqual(details.coverage.candidate, details.coverage.baseline);
+  assert.deepEqual(
+    details.criticalPath,
+    await api.compareCriticalPaths(source(text), source(text)),
+  );
+});
+
 test("suite consumes each input once and preserves decisions and provenance", async () => {
   const a = await run(),
     b = await run(false, "linux", 20);
