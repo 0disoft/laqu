@@ -204,6 +204,8 @@ test("recording detail preserves the terminal snapshot and messages", async () =
 import { mkdtemp, writeFile, readFile, rm, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { publish, withSpool } from "../src/artifacts.js";
 test("merged headers follow causal order independent of input order and deduplicate as one sample", async () => {
   async function producer(producerId: string, start: number) {
@@ -236,12 +238,20 @@ test("merged headers follow causal order independent of input order and deduplic
   assert.equal(baseline.duplicatesIgnored, 1);
 });
 
-test("portable publication is exclusive and one-shot inputs are bounded", async () => {
+test("portable publication is exclusive and one-shot inputs are bounded", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "laqu-file-"));
   try {
     const path = join(dir, "out");
     await withSpool(source("abc"), 3, async (p) => publish(path, [await readFile(p)], true));
-    await assert.rejects(publish(path, ["new"], true), /EEXIST/);
+    const reads = t.mock.method(fs, "createReadStream");
+    syncBuiltinESMExports();
+    try {
+      await assert.rejects(publish(path, ["new"], true), /EEXIST/);
+      assert.equal(reads.mock.callCount(), 0);
+    } finally {
+      reads.mock.restore();
+      syncBuiltinESMExports();
+    }
     await assert.rejects(
       withSpool(source("abc"), 2, async () => {}),
       /limit/,

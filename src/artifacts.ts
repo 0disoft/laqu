@@ -26,7 +26,7 @@ export async function publish(path: string, lines: Chunks, copy = false) {
   const temp = path + "." + randomUUID() + ".tmp";
   await save(temp, lines);
   try {
-    if (copy) await save(path, createReadStream(temp));
+    if (copy) await exclusive(path, (file) => file.writeFile(createReadStream(temp)));
     else await link(temp, path);
   } finally {
     await unlink(temp);
