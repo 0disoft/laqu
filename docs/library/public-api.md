@@ -543,3 +543,22 @@ the package adds only the testing export metadata, preserving all existing impor
 - `@0disoft/laqu/testing` provides `createTestRecording`, `assertRunFinished` and `assertAttemptSequence`.
 
 See [v3](v3.md) for CLI mappings and limits.
+
+## 3.30–3.38 additions
+
+- Root exports `getOutputStats(runtime)` and the `OutputStats` type. Opt in with
+  `outputStats: true`. The snapshot is read-only. Disabled runtimes return undefined.
+- `/events` exports `analyzeRecording` and `AnalysisOptions` for single-pass collection.
+  Use `resourceUsage` and per-input `limits` to inspect completeness and cap evidence.
+- `analyzeRecordingSuite` accepts `diagnose`, `top` and `concurrency` for ranked changes and
+  estimates. `formatRecordingSuite(result, "text", "full")` adds scoped comparison details.
+- `recordingPolicyCoverage(input, policy)` and `diffRecordingPolicies(report, before, after)`
+  use the native v2 selector and decision engine. Policy comparisons are informational.
+- `createRecordingTimingBaseline(inputs, {profile, window})` retains a rolling window.
+  `baselineOverview(inputs)` returns readiness per artifact. It never pools environments.
+- `recommendConcurrency(input, levels, threshold?)` and
+  `simulateStepReduction(input, {stepId, reducePercent, concurrency})` use fixed durations.
+  Matching invocations are reported separately.
+
+The [v3 guide](v3.md#330) lists CLI options and limitations. Existing v2 recordings, timing
+baselines and LQ3 indexes remain readable by earlier releases. Remove new flags before rollback.

@@ -1,6 +1,11 @@
 import { defaultMaxEventLineBytes } from "./event-decoder.js";
 import { runNativeBaseline } from "./native-baseline-cli.js";
-import { analysisCommands, recordingArgs } from "./cli-options.js";
+import {
+  analysisCommands,
+  recordingArgs,
+  analysisLimitUsage,
+  analysisLimits,
+} from "./cli-options.js";
 import { createReadStream } from "node:fs";
 import { save, publish, exclusive, withSpool } from "./artifacts.js";
 import { readdir, type FileHandle } from "node:fs/promises";
@@ -9,13 +14,7 @@ import { readCliJsonFile, runRecordingCommand, writeJsonReport, type CliIO } fro
 import { Journal, canonical } from "./journal.js";
 import { readEventRecords as snapshots } from "./snapshot-reader.js";
 import { compileRecordingPolicy } from "./recording-policy.js";
-import {
-  compareRecordings,
-  inspectRecording,
-  explainRecordingPolicy,
-  preflightRecordingPolicy,
-  evaluateRecordingComparison,
-} from "./journal-report.js";
+import { compareRecordings, inspectRecording, preflightRecordingPolicy } from "./journal-report.js";
 import { readEventRecords } from "./verify.js";
 import type { TimingBaseline } from "./samples.js";
 import { policyV1, type RecordingComparisonPolicy } from "./journal-report.js";
@@ -157,7 +156,10 @@ export async function journalCommand(args: readonly string[], io: CliIO) {
       (flag("--help") || (rest[0] === "-h" && !literalCount))
     ) {
       const { writeLines } = await import("./cli-io.js");
-      await writeLines(io.stdout, ["laqu " + command + " " + analysisCommands[command]]);
+      await writeLines(io.stdout, [
+        "laqu " + command + " " + analysisCommands[command],
+        "Analysis limits: " + analysisLimitUsage,
+      ]);
       return;
     }
     const output = () => {
@@ -420,18 +422,7 @@ export async function journalCommand(args: readonly string[], io: CliIO) {
     const limits = {
       coverage: flag("--coverage"),
       ...(io.signal && { signal: io.signal }),
-      ...Object.fromEntries(
-        [
-          "max-tasks",
-          "max-line-bytes",
-          "max-retained-bytes",
-          "max-step-tasks",
-          "max-step-bytes",
-        ].flatMap((k) => {
-          const v = option("--" + k);
-          return v ? [[k.replace(/-([a-z])/gu, (_, c: string) => c.toUpperCase()), Number(v)]] : [];
-        }),
-      ),
+      ...analysisLimits(option, command === "report"),
     };
     if (command === "report") {
       const { runReport } = await import("./analysis-cli.js");
@@ -444,69 +435,7 @@ export async function journalCommand(args: readonly string[], io: CliIO) {
       if (strict && r.integrity !== "verified") throw new Error("verified completion required");
       return;
     }
-    const explain = flag("--explain-json"),
-      summary = option("--summary-file"),
-      github = flag("--github-summary"),
-      format = option("--summary-format");
-    const incremental = flag("--incremental-decisions");
-    const timing = option("--timing-baseline"),
-      profile = option("--profile");
-    const policy = option("--policy"),
-      gate = flag("--fail-on-new-failure"),
-      decision = flag("--decision-json");
-    flag("--step-metrics");
-    flag("--by-step");
-    const [a, b] = files(2);
-    if (
-      ((explain || summary || github || format) && (!policy || incremental)) ||
-      (explain && decision) ||
-      (github && summary) ||
-      (format && ((!summary && !github) || !["text", "markdown"].includes(format)))
-    )
-      throw new Error("incompatible report arguments");
-    if ((a === "-" && b === "-") || (gate && policy) || (decision && !policy))
-      throw new Error("incompatible comparison arguments");
-    if ((timing || profile) && !(timing && profile && policy))
-      throw new Error("timing requires policy and profile");
-    if (incremental) {
-      if (!policy || decision)
-        throw new Error("incremental decisions require --policy without --decision-json");
-      const { incrementalDecisions } = await import("./journal-report.js");
-      const rules = await rulesFile(policy);
-      const stats =
-        timing && profile ? { timingBaseline: await timingFile(timing), profile } : undefined;
-      const d = await incrementalDecisions(input(a), input(b), rules, report, limits, stats);
-      if (d.status === "indeterminate") throw new Error("indeterminate comparison");
-      if (d.status === "regression") return 1;
-      return;
-    }
-    const r = await compareRecordings(input(a), input(b), {
-      ...limits,
-      coverage: limits.coverage || explain || !!summary || github,
-    });
-    const explanation = policy
-      ? explainRecordingPolicy(
-          r,
-          await rulesFile(policy),
-          timing && profile ? { timingBaseline: await timingFile(timing), profile } : undefined,
-        )
-      : undefined;
-    const result = explanation?.decision ?? (gate ? evaluateRecordingComparison(r) : undefined);
-    if (explanation && (summary || github)) {
-      const { formatRecordingPolicyExplanation } = await import("./native-format.js");
-      const body = formatRecordingPolicyExplanation(
-        explanation,
-        format === "text" ? "text" : format === "markdown" || github ? "markdown" : "text",
-      );
-      if (github) {
-        const path = io.env["GITHUB_STEP_SUMMARY"];
-        if (!path) throw new Error("GITHUB_STEP_SUMMARY required");
-        await import("node:fs/promises").then((fs) => fs.appendFile(path, "\n" + body + "\n"));
-      } else await save(summary!, [body], io.signal);
-    }
-    await report(explain && explanation ? explanation : decision && result ? result : r);
-    if (result?.status === "indeterminate") throw new Error("indeterminate comparison");
-    if (result?.status === "regression") return 1;
-    return;
+    const { runNativeCompare } = await import("./native-compare-cli.js");
+    return runNativeCompare(parsed, io, { input, report, rulesFile, timingFile }, limits);
   });
 }

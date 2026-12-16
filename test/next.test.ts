@@ -222,3 +222,156 @@ test("simulation recalculates queues and critical paths without changing base es
     2,
   );
 });
+test("diagnosis ranks scoped policy changes and reuses each stream", async () => {
+  const before = await sample(),
+    after = await sample(30);
+  const policy = {
+    version: 2 as const,
+    rules: [
+      {
+        workflowKey: "ci",
+        stepId: "build",
+        executionTime: { maxIncreaseMs: 1, maxIncreasePercent: 1 },
+      },
+    ],
+  };
+  let reads = 0;
+  const once = (text: string) => ({
+    async *[Symbol.asyncIterator]() {
+      reads++;
+      yield text;
+    },
+  });
+  const r = await api.analyzeRecordingSuite({
+    baseline: once(before),
+    candidate: once(after),
+    policy,
+    diagnose: true,
+    top: 1,
+    include: [],
+  });
+  assert.equal(reads, 2);
+  assert.ok(r.diagnosis?.evidenceComplete);
+  assert.equal(r.diagnosis.changes.length, 1);
+  assert.equal(r.diagnosis.changes[0]?.executionMs, 20);
+  assert.equal(r.explanation?.decision.status, "regression");
+  assert.match(api.formatRecordingSuite(r, "text"), /ci \/ linux \/ build/);
+  assert.ok(r.diagnosis.simulations?.[0]?.available);
+  const dir = await mkdtemp(join(tmpdir(), "laqu-report-"));
+  try {
+    const a = join(dir, "a"),
+      b = join(dir, "b"),
+      p = join(dir, "policy");
+    await writeFile(a, before);
+    await writeFile(b, after);
+    await writeFile(p, JSON.stringify(policy));
+    const args = ["report", a, b, "--policy", p, "--diagnose", "--top", "1"];
+    assert.equal(JSON.parse(cli(args, "", 1)).diagnosis.changes.length, 1);
+    assert.match(cli([...args, "--format", "markdown"], "", 1), /Measured changes/);
+    cli([...args, "--top", "0"], "", 2);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+test("CLI shares retention limits across analysis and report and checks policy differences", async () => {
+  const a = await sample(),
+    b = await sample(40);
+  const analysis = JSON.parse(
+    cli(["analyze", "-", "--include", "coverage", "--max-step-tasks", "1", "--resource-usage"], a),
+  );
+  assert.equal(analysis.coverage.workflow, "partial");
+  const dir = await mkdtemp(join(tmpdir(), "laqu-policies-"));
+  try {
+    const left = join(dir, "before"),
+      right = join(dir, "after"),
+      p = join(dir, "old"),
+      q = join(dir, "new");
+    await writeFile(left, a);
+    await writeFile(right, b);
+    await writeFile(
+      p,
+      JSON.stringify({ version: 2, rules: [{ workflowKey: "ci", failOnNewFailure: true }] }),
+    );
+    await writeFile(
+      q,
+      JSON.stringify({
+        version: 2,
+        rules: [{ workflowKey: "ci", executionTime: { maxIncreaseMs: 1, maxIncreasePercent: 5 } }],
+      }),
+    );
+    assert.equal(JSON.parse(cli(["policy", "coverage", p, "--recording", left])).steps.length, 4);
+    const diff = JSON.parse(
+      cli(["policy", "diff", p, q, "--baseline", left, "--candidate", right]),
+    );
+    assert.equal(diff.before.status, "pass");
+    assert.equal(diff.after.status, "regression");
+    const args = [
+      "report",
+      left,
+      right,
+      "--include",
+      "comparison",
+      "--detail",
+      "full",
+      "--format",
+      "text",
+    ];
+    assert.match(cli(args), /win \/ build/);
+    cli([...args, "--max-plans", "1"], "", 2);
+    cli(["report", left, right, "--diagnose", "--top", "0"], "", 2);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+test("limited diagnostics distinguish missing profiles from unchanged paths", async () => {
+  const text = await sample();
+  const r = await api.analyzeRecordingSuite({
+    baseline: source(text),
+    candidate: source(text),
+    diagnose: true,
+    limits: { maxProfileSteps: 1 },
+  });
+  assert.equal(r.diagnosis?.evidenceComplete, false);
+  assert.equal(r.diagnosis?.pathChanges, null);
+  const p = spawnSync(
+    process.execPath,
+    [
+      fileURLToPath(new URL("../src/cli.js", import.meta.url)),
+      "view",
+      "-",
+      "--plain",
+      "--from-sequence",
+      "1",
+      "--seek-info",
+    ],
+    { input: text, encoding: "utf8" },
+  );
+  assert.equal(p.status, 0);
+  assert.match(p.stderr, /"reason":"stdin"/);
+  assert.equal(p.stdout, "");
+});
+import { EventEmitter } from "node:events";
+import { createLaqu } from "../src/index.js";
+test("output diagnostics observe a blocked status stream and settle on drain", async () => {
+  class Sink extends EventEmitter {
+    writes = 0;
+    write() {
+      return ++this.writes !== 1;
+    }
+  }
+  const sink = new Sink();
+  const runtime = createLaqu({ format: "ndjson", env: {}, stderr: sink, outputStats: true });
+  runtime.log("first");
+  const flushed = runtime.flush();
+  try {
+    assert.equal(getOutputStats(runtime)?.drainCount, 1);
+  } finally {
+    sink.emit("drain");
+    await flushed;
+    await runtime.close();
+  }
+  const stats = getOutputStats(runtime);
+  assert.ok(stats);
+  assert.equal(stats.pendingFrames, 0);
+  assert.ok(stats.drainWaitMs >= 0);
+});

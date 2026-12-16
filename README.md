@@ -29,7 +29,7 @@ your terminal width; colors follow your terminal theme. Regenerate it with
 `bun run build && node tools/generate-terminal-preview.mjs`.
 
 ```text
-laqu 3.29.0  ───────────────────────────────────────────────────────────────────
+laqu 3.38.0  ───────────────────────────────────────────────────────────────────
 TASK                    PROGRESS                 COUNT      %  STATE
 ────────────────────────────────────────────────────────────────────────────────
 › install packages      [███████████████░░░░░]  76/100    76%  downloading
@@ -54,7 +54,7 @@ later screen redraws or task retention do not erase already-written scrollback.
 Standalone indeterminate tasks use the theme's indeterminate symbol at every terminal width;
 `mixed` describes an aggregate containing children with unknown progress.
 
-The live header displays the package version, for example `laqu 3.29.0`. Builds embed the version from
+The live header displays the package version, for example `laqu 3.38.0`. Builds embed the version from
 `package.json`, so bundled CLIs do not need Laqu's package files at runtime to display it.
 Interactive human output on the default stderr checks npm's public registry for a newer stable
 version in the background. A successful check is cached for 24 hours in the user's cache directory
@@ -64,7 +64,7 @@ Checks use a 1.5-second network timeout, accept at most 8 KiB, and never wait du
 At most one notice is displayed per process, through live scrollback on the status stream:
 
 ```text
-Update available: laqu 2.12.0 → 3.29.0. Run npm install @0disoft/laqu@latest
+Update available: laqu 2.12.0 → 3.38.0. Run npm install @0disoft/laqu@latest
 ```
 
 CI, dumb terminals,
@@ -797,6 +797,23 @@ Choose a fresh output path. A policy regression returns 1 and an indeterminate
 decision or input/output error returns 2. Without a policy the report is informational.
 See [recording contracts](docs/library/v3.md) for sidecars, limits, trends and OTLP batches.
 
+### Scoped diagnostics and simulations
+
+Use one input pass for multiple sections. Compare policies on the same pair of recordings, or
+ask for measured changes and modeled concurrency estimates in a single CI report.
+
+    laqu analyze run.ndjson --include coverage,parallelism,retry-cost --resource-usage
+    laqu policy coverage policy.json --recording run.ndjson
+    laqu policy diff old.json new.json --baseline before.ndjson --candidate after.ndjson
+    laqu report before.ndjson after.ndjson --diagnose --top 5 --format markdown
+    laqu analyze run.ndjson --what-if-step build --reduce-percent 30 --concurrency 4
+    laqu analyze run.ndjson --simulate-concurrency 1,2,4,8 --recommend-concurrency
+    laqu view run.ndjson --at 120s --seek-info
+
+Simulation holds durations fixed except for requested reductions and excludes resource contention.
+Check recommendations on the target runner. Use `outputStats: true` with `getOutputStats(runtime)`
+for queue and recording counters. See [analysis limits and CLI options](docs/library/v3.md#330).
+
 ## GitHub Actions Output
 
 Opt in to GitHub Actions commands while keeping caller stdout clean:
@@ -921,14 +938,14 @@ supported runtime, Node.js 22. The three-platform matrix runs on Node.js 24.
 ## Release
 
 GitHub Actions publishes npm releases from maintainer-created version tags. The tag must match
-`package.json` exactly, for example `v3.29.0` for version `3.29.0`. Push the release commit to
+`package.json` exactly, for example `v3.38.0` for version `3.38.0`. Push the release commit to
 `main` and wait for its CI checks before creating the tag.
 
 ```sh
 git push origin main
 # After main-branch CI passes
-git tag -a v3.29.0 -m "v3.29.0"
-git push origin v3.29.0
+git tag -a v3.38.0 -m "v3.38.0"
+git push origin v3.38.0
 ```
 
 The npm package must define a Trusted Publisher connection for GitHub Actions with organization/user

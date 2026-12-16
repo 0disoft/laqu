@@ -26,9 +26,9 @@ export function recordingLimit(flag: keyof typeof limits, value: string | undefi
 
 export const analysisCommands = {
   report:
-    "BEFORE AFTER [--include integrity,coverage,comparison,critical-path,retry-cost,timing] [--detail summary|full] [--format json|text|markdown] [--output FILE] [--policy FILE] [--timing-baseline FILE --profile NAME]",
+    "BEFORE AFTER [--diagnose [--top N] [--simulate-concurrency N,...]] [--resource-usage] [--include integrity,coverage,comparison,critical-path,retry-cost,timing] [--detail summary|full] [--format json|text|markdown] [--output FILE] [--policy FILE] [--timing-baseline FILE --profile NAME]",
   analyze:
-    "FILE --include coverage,critical-path,parallelism,retry-cost | --critical-path | --parallelism | --retry-cost | --simulate-concurrency N,... [--recommend-concurrency] | --what-if-step ID --reduce-percent P --concurrency N | BEFORE AFTER --critical-path-diff",
+    "FILE --include coverage,critical-path,parallelism,retry-cost [--resource-usage] | --critical-path | --parallelism | --retry-cost | --simulate-concurrency N,... [--recommend-concurrency [--min-gain-percent P]] | --what-if-step ID --reduce-percent P --concurrency N | BEFORE AFTER --critical-path-diff",
 };
 export function sectionList<T extends string>(value: string, allowed: readonly T[]): T[] {
   const result = new Set<T>();
@@ -41,14 +41,35 @@ export function sectionList<T extends string>(value: string, allowed: readonly T
   }
   return [...result];
 }
+const standardLimits = [
+  "maxTasks",
+  "maxLineBytes",
+  "maxRetainedBytes",
+  "maxStepTasks",
+  "maxStepBytes",
+] as const;
+import { budgetKeys } from "./analysis-budget.js";
+const limitFlag = (name: string) => "--" + name.replace(/[A-Z]/gu, (c) => "-" + c.toLowerCase());
+export function analysisLimits(option: (flag: string) => string | undefined, extended = false) {
+  const result: Partial<
+    Record<(typeof standardLimits)[number] | (typeof budgetKeys)[number], number>
+  > = {};
+  for (const name of extended ? [...standardLimits, ...budgetKeys] : standardLimits) {
+    const flag = limitFlag(name);
+    const raw = option(flag);
+    if (raw !== undefined) result[name] = Number(raw);
+  }
+  return result;
+}
+export const analysisLimitUsage = [...standardLimits, ...budgetKeys]
+  .map((name) => limitFlag(name) + " N")
+  .join(" ");
 const takesValue = new Set([
-  "--max-plans",
-  "--max-declared-steps",
-  "--max-dependency-edges",
-  "--max-analysis-bytes",
-  "--max-profile-steps",
+  ...budgetKeys.map(limitFlag),
+  ...standardLimits.map(limitFlag),
   "--include",
   "--detail",
+  "--top",
   "--top-regressions",
   "--max-baseline-bytes",
   "--workflow",
@@ -66,8 +87,6 @@ const takesValue = new Set([
   "--policy",
   "--profile",
   "--timing-baseline",
-  "--max-step-tasks",
-  "--max-step-bytes",
   "--max-step-identities",
   "--max-step-identity-bytes",
   "--summary-file",
@@ -76,7 +95,6 @@ const takesValue = new Set([
   "--window",
   "--candidate",
   "--baseline",
-  ...Object.keys(limits),
 ]);
 export function recordingArgs(args: readonly string[], probe = false) {
   const [command, ...tokens] = args;

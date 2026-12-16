@@ -5,10 +5,19 @@ import { Readable, Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { setImmediate as nextTurn } from "node:timers/promises";
 
-import { createLaqu as nativeRuntime } from "@0disoft/laqu";
-import { inspectRecording as inspectNative } from "@0disoft/laqu/events";
+import { createLaqu as nativeRuntime, getOutputStats } from "@0disoft/laqu";
+import {
+  inspectRecording as inspectNative,
+  analyzeRecording,
+  baselineOverview,
+  recommendConcurrency,
+  simulateStepReduction,
+  diffRecordingPolicies,
+  recordingPolicyCoverage,
+} from "@0disoft/laqu/events";
 let nativeText = "";
 const native = nativeRuntime({
+  outputStats: true,
   format: "ndjson",
   env: {},
   stderr: {
@@ -19,6 +28,20 @@ const native = nativeRuntime({
   },
 });
 await native.close();
+assert.equal(getOutputStats(native).recordedEvents, 2);
+assert.equal(
+  (await analyzeRecording(Readable.from([nativeText]), { resourceUsage: true })).resourceUsage
+    .plans,
+  0,
+);
+for (const fn of [
+  baselineOverview,
+  recommendConcurrency,
+  simulateStepReduction,
+  diffRecordingPolicies,
+  recordingPolicyCoverage,
+])
+  assert.equal(typeof fn, "function");
 assert.equal(
   (
     await inspectNative(

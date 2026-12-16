@@ -230,3 +230,13 @@ Windows, Node 26.13.1, Bun 1.4.5, package 3.29.0.
 - A synthetic file with 999,998 logs plus run boundaries was read through inspectRecording(createReadStream(file)). Integrity verified for 1,000,000 events in 4,750 ms versus 11,898 ms in 3.19.0. Single local runs exclude fixture creation.
 - With a synchronous counting sink, 30,000 unit advances, flush every 512 advances, a 1,000-advance warmup per mode and GC before runs, three-run median times were 403 ms full, 64 ms balanced and 44 ms lifecycle. Approximate output sizes were 12.2 MB, 41.6 KB and 1.5 KB. Reduced detail intentionally omits intermediate progress. These observations are workload-specific.
 - Other operating systems and Node versions remain for CI. No publication, dependency, runner, CI workflow or repository hygiene changes.
+
+## 3.30–3.38 local verification
+
+Windows, Node 26.13.1, Bun 1.4.5, package 3.38.0.
+
+- bun run check passed typecheck, lint, formatting, 530 tests (zero skips) and the declaration build.
+- bun run pack:check installed the 257-entry package in a consumer, verified ESM exports, strict TypeScript, packaged CLI and 11 examples.
+- A synthetic streaming run with 1,000,000 events included 1,000 declarations of 100 unexecuted steps each, 99,000 dependency edges, log events and run boundaries. The digest verified. The declared-step limit of 100,000 accepted the input and 99,999 rejected it. The optional profile limit of 99,999 marked profiles partial. This is not a measurement of 100,000 concurrently active tasks.
+- Local comparison of aa48723 and the 3.38 development build with output statistics disabled used a synchronous NDJSON sink, 10,000 advances per run, flush every 512, alternating order, two warmups and GC before each run. Seven samples in ms for aa48723 were 139, 229, 174, 163, 184, 194, 184 (median 184). Current samples were 160, 169, 157, 139, 180, 168, 183 (median 168). This is a workload-specific smoke measurement, not a general throughput guarantee.
+- Other platforms, Node versions and hosted CI were not tested locally. No dependencies, CI runners or repository hygiene settings changed.

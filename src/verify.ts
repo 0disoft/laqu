@@ -140,7 +140,7 @@ export class Verifier {
           check(!this.declarations.has(id), "duplicate invocation");
           this.declarations.add(id);
           this.plans.set(e.sequence, plan);
-          this.remaining.set(e.sequence, remaining);
+          if (remaining.size) this.remaining.set(e.sequence, remaining);
           break;
         }
         case "task.started": {
@@ -166,6 +166,7 @@ export class Verifier {
                 remaining.delete(step.stepId),
               "undeclared or repeated step",
             );
+            if (!remaining.size) this.remaining.delete(e.planSequence);
           }
           this.active.set(e.task.id, { task: structuredClone(e.task), attempt: 0, busy: false });
           this.counts.total++;

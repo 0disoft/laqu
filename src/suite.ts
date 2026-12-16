@@ -4,13 +4,15 @@ import { packageVersion } from "./package-info.js";
 import { canonical } from "./journal.js";
 import {
   analyze,
+  comparisonSettings,
   comparison,
   explainRecordingPolicy,
   type RecordingComparisonPolicy,
   type RecordingComparisonOptions,
 } from "./journal-report.js";
 import { profileCollector, compareProfiles } from "./critical-path.js";
-import { retrySummary, simulateEvidence } from "./optimization.js";
+import { diagnoseChanges } from "./diagnosis.js";
+import { retrySummary, simulateEvidence, recommendations } from "./optimization.js";
 import { formatRecordingPolicyExplanation } from "./native-format.js";
 import { defaultMaxEventLineBytes } from "./event-decoder.js";
 import { defaultStepRetention } from "./workflow-comparison.js";
@@ -27,6 +29,9 @@ export const sections = [
   "timing",
 ] as const;
 export interface SuiteOptions {
+  diagnose?: boolean;
+  top?: number;
+  concurrency?: readonly number[];
   baseline: Source;
   candidate: Source;
   policy?: RecordingComparisonPolicy;
@@ -59,7 +64,7 @@ async function collect(
       : undefined;
   const data = await analyze(
     input,
-    { ...settings, coverage: include.includes("coverage") },
+    { ...comparisonSettings(settings), coverage: include.includes("coverage") },
     undefined,
     (event) => {
       meter?.observe(event);
@@ -108,7 +113,8 @@ export async function analyzeRecording(input: Source, options: AnalysisOptions =
   const include = [...(options.include ?? singleSections)];
   if (include.some((k) => !singleSections.includes(k)))
     throw new Error("invalid analysis sections");
-  const levels = options.concurrency && [...new Set(options.concurrency)];
+  const concurrency = options.concurrency;
+  const levels = concurrency && [...new Set(concurrency)];
   if (levels && (!levels.length || levels.some((n) => !Number.isSafeInteger(n) || n < 1)))
     throw new Error("positive concurrency levels required");
   const { data, profiles, usage } = await collect(
@@ -160,11 +166,25 @@ export async function analyzeRecordingSuite(options: SuiteOptions) {
     maxStepBytes: limits.maxStepBytes ?? defaultStepRetention.maxBytes,
   };
   const settings = { ...effective, ...(limits.signal && { signal: limits.signal }) };
+  const diagnose = options.diagnose === true,
+    top = options.top ?? 5;
+  if (
+    !Number.isSafeInteger(top) ||
+    top < 1 ||
+    (!diagnose && (options.top !== undefined || options.concurrency !== undefined))
+  )
+    throw new Error("expected --diagnose and positive top");
+  const levels = diagnose ? [...new Set(options.concurrency ?? [1, 2, 4, 8])] : [];
+  if (diagnose && (!levels.length || levels.some((n) => !Number.isSafeInteger(n) || n < 1)))
+    throw new Error("positive concurrency levels required");
+  const needed = diagnose
+    ? [...new Set([...include, "criticalPath", "comparison", "coverage"])]
+    : include;
   const diagnostics = options.resourceUsage === true;
-  const a = await collect(baseline, include, settings, diagnostics),
-    b = await collect(candidate, include, settings, diagnostics);
+  const a = await collect(baseline, needed, settings, diagnostics),
+    b = await collect(candidate, needed, settings, diagnostics);
   const report =
-    policy || include.includes("comparison") || include.includes("timing")
+    diagnose || policy || include.includes("comparison") || include.includes("timing")
       ? comparison(a.data, b.data)
       : undefined;
   const explanation =
@@ -174,6 +194,17 @@ export async function analyzeRecordingSuite(options: SuiteOptions) {
           policy,
           timingBaseline && profile ? { timingBaseline, profile } : undefined,
         )
+      : undefined;
+  const paths = a.profiles && b.profiles ? compareProfiles(a.profiles, b.profiles) : null;
+  const diagnosis =
+    diagnose && report
+      ? {
+          ...diagnoseChanges(report, paths, explanation, timingBaseline, top),
+          simulations:
+            b.data.steps.final && !b.data.steps.truncated
+              ? recommendations(simulateEvidence(b.data, levels))
+              : null,
+        }
       : undefined;
   const provenance = {
     version: packageVersion,
@@ -196,7 +227,7 @@ export async function analyzeRecordingSuite(options: SuiteOptions) {
     }),
     ...(report && include.includes("comparison") && { comparison: report }),
     ...(include.includes("criticalPath") && {
-      criticalPath: a.profiles && b.profiles ? compareProfiles(a.profiles, b.profiles) : null,
+      criticalPath: paths,
     }),
     ...(include.includes("retryCost") && {
       retryCost: { baseline: retrySummary(a.data.steps), candidate: retrySummary(b.data.steps) },
@@ -213,6 +244,7 @@ export async function analyzeRecordingSuite(options: SuiteOptions) {
           }),
         ),
       }),
+    ...(diagnosis && { diagnosis }),
     ...(explanation && { explanation }),
   };
 }
@@ -244,6 +276,82 @@ export function formatRecordingSuite(
         step.stepId,
       ].join(" / "),
     );
+  if (r.diagnosis) {
+    const d = r.diagnosis;
+    lines.push(
+      "",
+      (md ? "### " : "") +
+        "Measured changes · " +
+        (d.evidenceComplete ? "complete" : "partial") +
+        " evidence",
+      "- " +
+        d.changes.length +
+        " of " +
+        d.total +
+        " changes · " +
+        d.unresolvedSteps +
+        " unresolved steps",
+    );
+    if (d.environmentDifferences.length)
+      lines.push("- Environment changes " + text(d.environmentDifferences.join(", ")));
+    if (d.baselineEnvironmentDifferences.length)
+      lines.push(
+        "- Historical environment mismatch " + text(d.baselineEnvironmentDifferences.join(", ")),
+      );
+    const ms = (n: number | null) => (n === null ? "unknown" : (n > 0 ? "+" : "") + n + " ms");
+    for (const row of d.changes) {
+      lines.push(
+        "- " +
+          label(row) +
+          " · " +
+          row.baselineStatus +
+          " → " +
+          row.candidateStatus +
+          " · critical " +
+          (row.wasCritical ?? "unknown") +
+          " → " +
+          (row.critical ?? "unknown"),
+        "  - Execution " +
+          ms(row.executionMs) +
+          " · queue " +
+          ms(row.queueWaitMs) +
+          " · retry wait " +
+          ms(row.retryWaitMs),
+        "  - Failed attempts within execution " + ms(row.failedAttemptTimeMs),
+      );
+      if (row.statistics)
+        lines.push(
+          "  - Historical samples " +
+            row.statistics.sampleCount +
+            " · median " +
+            row.statistics.medianExecutionMs +
+            " ms · MAD " +
+            row.statistics.madExecutionMs +
+            " ms",
+        );
+      for (const c of row.checks)
+        lines.push(
+          "  - " + (c.rule ? "Rule " + c.rule + " · " : "") + text(c.check) + " " + text(c.status),
+        );
+    }
+    lines.push(
+      "",
+      (md ? "### " : "") + "Concurrency estimates · fixed durations without contention",
+    );
+    if (!d.simulations) lines.push("- Unavailable");
+    for (const w of d.simulations ?? [])
+      lines.push(
+        "- " +
+          text([w.workflowKey, ...w.workflowPath, w.invocationKey].join(" / ")) +
+          " · " +
+          (w.available
+            ? "suggested " +
+              w.recommended +
+              " · " +
+              w.estimates.map((e) => e.concurrency + " slots " + e.elapsedMs + " ms").join(", ")
+            : "unavailable"),
+      );
+  }
   if (detail === "full" && r.comparison) {
     const { matched, unresolved } = r.comparison.steps;
     lines.push(

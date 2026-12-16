@@ -235,7 +235,7 @@ export async function inspectRecording(source: Source, options: RecordingCompari
   return (await analyze(source, options)).report;
 }
 export type RecordingInspectionReport = Awaited<ReturnType<typeof inspectRecording>>;
-function comparisonSettings(
+export function comparisonSettings(
   options: RecordingComparisonOptions & import("./event-decoder.js").EventReaderOptions,
 ) {
   const {

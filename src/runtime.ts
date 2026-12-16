@@ -70,6 +70,8 @@ export function createRuntime(
   native = false,
 ): ProgressRuntime {
   assertRuntimeOptions(options);
+  if (options.outputStats !== undefined && typeof options.outputStats !== "boolean")
+    throw new TypeError("outputStats must be a boolean");
   const stats = options.outputStats === true ? createStats() : undefined;
   const timing = timingColumns(options.timing);
   const stderr = options.statusStream ?? options.stderr ?? process.stderr;

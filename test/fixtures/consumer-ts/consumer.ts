@@ -290,3 +290,30 @@ import { exportTraceBatches } from "@0disoft/laqu/export";
 const suiteOpts: SuiteOptions = { baseline: Readable.from([]), candidate: Readable.from([]) };
 void (() => runSuite(suiteOpts));
 void exportTraceBatches(Readable.from([]), { maxBytes: 10000 });
+
+import { getOutputStats, type OutputStats } from "@0disoft/laqu";
+import {
+  analyzeRecording,
+  type AnalysisOptions,
+  simulateStepReduction,
+  recommendConcurrency,
+  baselineOverview,
+  recordingPolicyCoverage,
+  diffRecordingPolicies,
+} from "@0disoft/laqu/events";
+const outputStats: Readonly<OutputStats> | undefined = getOutputStats(runtime);
+const combined: AnalysisOptions = {
+  include: ["criticalPath", "retryCost"],
+  limits: { maxPlans: 3 },
+  resourceUsage: true,
+};
+void [
+  combined,
+  outputStats,
+  analyzeRecording,
+  simulateStepReduction,
+  recommendConcurrency,
+  baselineOverview,
+  recordingPolicyCoverage,
+  diffRecordingPolicies,
+];
