@@ -32,7 +32,7 @@ export class Verifier {
   private active = new Map<string, { task: TaskData; attempt: number; busy: boolean }>();
   readonly plans = new Map<number, Plan>();
   private declarations = new Set<string>();
-  private remaining = new Map<number, Set<string>>();
+  private remaining = new Map<number, Map<string, readonly string[]>>();
   seal(record: JournalEvent) {
     sealScope(this.hash, record);
   }
@@ -128,16 +128,18 @@ export class Verifier {
           key(e.invocationKey);
           check(Array.isArray(e.workflowPath) && Array.isArray(e.steps));
           e.workflowPath.forEach(key);
+          const remaining = new Map<string, readonly string[]>();
           for (const s of e.steps) {
             key(s.id);
             check(Array.isArray(s.dependsOn));
+            remaining.set(s.id, s.dependsOn);
           }
           prepareDependencies(e.steps);
           const id = JSON.stringify([e.workflowKey, e.workflowPath, e.invocationKey]);
           check(!this.declarations.has(id), "duplicate invocation");
           this.declarations.add(id);
           this.plans.set(e.sequence, e);
-          this.remaining.set(e.sequence, new Set(e.steps.map((s) => s.id)));
+          this.remaining.set(e.sequence, remaining);
           break;
         }
         case "task.started": {
@@ -153,15 +155,14 @@ export class Verifier {
           if (step || e.planSequence !== undefined) {
             check(step && e.planSequence !== undefined && step.planSequence === e.planSequence);
             const plan = this.plans.get(e.planSequence);
-
+            const remaining = this.remaining.get(e.planSequence);
             check(
               plan &&
                 plan.workflowKey === step.workflowKey &&
+                remaining &&
                 (step.blockedBy === undefined ||
-                  plan.steps.some(
-                    (s) => s.id === step.stepId && s.dependsOn.includes(step.blockedBy!),
-                  )) &&
-                this.remaining.get(e.planSequence)?.delete(step.stepId),
+                  remaining.get(step.stepId)?.includes(step.blockedBy)) &&
+                remaining.delete(step.stepId),
               "undeclared or repeated step",
             );
           }
