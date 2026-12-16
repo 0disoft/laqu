@@ -87,7 +87,7 @@ export function runViewCommand(args: readonly string[], io: CliIO): Promise<numb
         const upper = arg === "--until" || arg === "--to-sequence";
         const raw = args[++index] ?? "";
         const time = arg === "--at" || arg === "--until";
-        const value = time ? Number(raw.slice(0, -1)) * 1000 : Number(raw);
+        const value = time ? Number(raw.slice(0, -1) + "e3") : Number(raw);
         if (
           (upper ? end : target) ||
           !(time

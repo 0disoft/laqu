@@ -12,6 +12,7 @@ import { createLaqu, type LaquEvent, type LaquTaskEvent } from "../src/compat.js
 import { AnsiLiveRenderer, PlainLogRenderer } from "../src/renderer.js";
 import { compileTheme } from "../src/theme.js";
 import { runViewCommand } from "../src/view-cli.js";
+import { createTestRecording } from "../src/testing-entry.js";
 import { parseEvent } from "../src/event-decoder.js";
 import { readViewEventRecords as readEventRecords, viewerEventLimits } from "../src/view-parse.js";
 import { ViewState } from "../src/view-state.js";
@@ -68,6 +69,31 @@ function io(text: string) {
     env: {},
   };
 }
+
+test("decimal second boundaries include the exact millisecond without rounding neighbors", async () => {
+  const recording = createTestRecording();
+  recording.clock.advance(1001);
+  recording.runtime.log("first-boundary");
+  recording.clock.advance(0.25);
+  recording.runtime.log("inner-event");
+  recording.clock.advance(1005.75);
+  recording.runtime.log("last-boundary");
+  await recording.close();
+  for (const [at, until, expected] of [
+    ["1.001s", "1.001s", "first-boundary"],
+    ["1.00125s", "1.00125s", "inner-event"],
+    ["2.007s", "2.007s", "last-boundary"],
+  ] as const) {
+    const streams = io(recording.stderr.text());
+    strictEqual(
+      await runViewCommand(["view", "--plain", "--at", at, "--until", until], streams),
+      0,
+    );
+    deepStrictEqual(streams.stderr.text().match(/first-boundary|inner-event|last-boundary/gu), [
+      expected,
+    ]);
+  }
+});
 
 test("viewer can raise its UTF-8 line limit while preserving display validation and output", async () => {
   const completed = task("compile", "succeeded");
