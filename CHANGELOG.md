@@ -5,6 +5,8 @@ Notable user-facing changes to `@0disoft/laqu` are recorded here. The project fo
 
 ## [Unreleased]
 
+- 3.26.0 Inspect sample provenance and trends under a shared baseline byte limit.
+
 - 3.25.0 Stream index creation and page checkpoint directories.
 
 - 3.24.0 Support bounded stdin spooling and portable output publication.

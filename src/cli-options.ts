@@ -26,6 +26,9 @@ export function recordingLimit(flag: keyof typeof limits, value: string | undefi
 
 const takesValue = new Set([
   "--top-regressions",
+  "--max-baseline-bytes",
+  "--workflow",
+  "--step",
   "--format",
   "--recording",
   "--max-spool-bytes",

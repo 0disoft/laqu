@@ -116,12 +116,24 @@ export async function journalCommand(args: readonly string[], io: CliIO) {
       if (raw.version !== 2) throw new Error("expected policy version 2");
       return raw as RecordingComparisonPolicy;
     };
-    const timingFile = async (name: string) =>
-      (await readCliJsonFile(
-        name,
-        { label: "timing baseline", fileLabel: "baseline file", maxBytes: 16777216 },
-        io.signal,
-      )) as TimingBaseline;
+    const maxBaselineBytes = Number(option("--max-baseline-bytes") ?? 16777216);
+    if (!Number.isSafeInteger(maxBaselineBytes) || maxBaselineBytes < 1)
+      throw new Error("invalid baseline byte limit");
+    const artifacts = new Map<string, TimingBaseline>();
+    async function timingFile(name: string) {
+      const known = artifacts.get(name);
+      if (known) return known;
+      const { prepareBaseline } = await import("./samples.js");
+      const b = prepareBaseline(
+        (await readCliJsonFile(
+          name,
+          { label: "timing baseline", fileLabel: "baseline file", maxBytes: maxBaselineBytes },
+          io.signal,
+        )) as TimingBaseline,
+      );
+      artifacts.set(name, b);
+      return b;
+    }
     const report = (value: object) => writeJsonReport(io.stdout, value);
     async function* input(name: string): AsyncGenerator<Uint8Array> {
       yield* name === "-"
@@ -267,6 +279,18 @@ export async function journalCommand(args: readonly string[], io: CliIO) {
         mergeTimingBaselines,
         validateRecordingTimingBaseline,
       } = await import("./samples.js");
+      if (mode === "samples" || mode === "trend") {
+        const { baselineSamples, timingTrend } = await import("./samples.js");
+        if (mode === "samples") await report(baselineSamples(await timingFile(files(1)[0])));
+        else {
+          const w = option("--workflow"),
+            s = option("--step"),
+            n = Number(option("--window"));
+          if (!w || !s) throw new Error("expected --workflow and --step");
+          await report(timingTrend(await timingFile(files(1)[0]), w, s, n));
+        }
+        return;
+      }
       if (mode === "inspect") {
         flag("--quality");
         const { inspectTimingBaseline } = await import("./samples.js");
@@ -290,8 +314,12 @@ export async function journalCommand(args: readonly string[], io: CliIO) {
       }
       const path = option("--output");
       const read = async (name: string) => validateRecordingTimingBaseline(await timingFile(name));
-      const emit = async (b: Awaited<ReturnType<typeof read>>) =>
-        path ? save(path, [canonical(b)]) : report(b);
+      const emit = async (b: Awaited<ReturnType<typeof read>>) => {
+        const text = canonical(b);
+        if (Buffer.byteLength(text) > maxBaselineBytes)
+          throw new Error("baseline exceeds byte limit");
+        return path ? save(path, [text]) : report(b);
+      };
       if (mode === "merge") {
         done();
         const parts = [];

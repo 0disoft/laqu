@@ -153,3 +153,12 @@ test("streamed indexes cross pages, detect staleness and rebuild", async () => {
     await rm(d, { recursive: true, force: true });
   }
 });
+
+test("timing trends keep provenance and distinguish incomplete windows", async () => {
+  const rows = [];
+  for (const duration of [1, 3, 5, 7]) rows.push(source(await run(false, "linux", duration)));
+  const b = await api.createRecordingTimingBaseline(rows, { profile: "ci" });
+  assert.equal(api.baselineSamples(b)[0]?.startedAt, 0);
+  assert.equal(api.timingTrend(b, "build", "a", 2)[0]?.deltaMs, 4);
+  assert.equal(api.timingTrend(b, "build", "a", 3)[0]?.trend, "insufficient");
+});

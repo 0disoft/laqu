@@ -45,6 +45,7 @@ export class Verifier {
   producerId = "";
   sequence = 0;
   elapsedMs = 0;
+  startedAt = 0;
   legacy = false;
   closed = false;
   env?: RecordingEnvironment;
@@ -84,6 +85,7 @@ export class Verifier {
     if (e.type === "run.started") {
       manifest({ ...e });
       if (e.recording !== undefined) this.recording = recordingOptions(e.recording);
+      this.startedAt = e.createdAt;
       this.runId = e.runId;
       this.producerId = e.producerId;
       if (e.environment !== undefined) this.env = environment(e.environment);

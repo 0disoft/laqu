@@ -55,6 +55,7 @@ export interface RecordingComparisonOptions extends RecordingInspectionOptions {
   includeStep?: (workflowKey: string, stepId: string) => boolean;
 }
 type Analysis = {
+  startedAt: number;
   report: Omit<ReturnType<RecordingState["inspect"]>, "version"> & {
     version: 2;
     runId: string;
@@ -196,7 +197,7 @@ export async function analyze(
       diagnostics,
       entries,
     };
-    return { report: { ...report, evidence: diagnostics }, steps };
+    return { report: { ...report, evidence: diagnostics }, steps, startedAt: verifier.startedAt };
   }
 }
 export async function inspectRecording(source: Source, options: RecordingComparisonOptions = {}) {

@@ -44,3 +44,5 @@ export { explainRecordingPolicy, preflightRecordingPolicy } from "./journal-repo
 export { formatRecordingPolicyExplanation } from "./native-format.js";
 
 export { workflowProfiles, compareCriticalPaths } from "./critical-path.js";
+
+export { baselineSamples, timingTrend } from "./samples.js";

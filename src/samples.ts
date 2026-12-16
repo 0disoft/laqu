@@ -5,6 +5,7 @@ import { environment, type RecordingEnvironment } from "./recording-environment.
 import { median, timingProfile } from "./timing-baseline.js";
 export interface Sample {
   runId: string;
+  startedAt?: number;
   producerId: string;
   digest: string;
   environment?: RecordingEnvironment;
@@ -30,6 +31,8 @@ export function summarize(profile: string, rows: Sample[], window?: number) {
   const groups = new Map<string, number[]>();
   for (const row of rows) {
     key(row.runId);
+    if (row.startedAt !== undefined && (!Number.isFinite(row.startedAt) || row.startedAt < 0))
+      throw new Error("invalid sample time");
     key(row.producerId);
     if (
       typeof row.digest !== "string" ||
@@ -114,7 +117,21 @@ export function summarize(profile: string, rows: Sample[], window?: number) {
   };
 }
 export type TimingBaseline = ReturnType<typeof summarize>;
+const checkedArtifacts = new WeakSet<TimingBaseline>();
+export function prepareBaseline(b: TimingBaseline) {
+  const copy = structuredClone(validateRecordingTimingBaseline(b));
+  function freeze(value: unknown) {
+    if (value && typeof value === "object") {
+      for (const v of Object.values(value)) freeze(v);
+      Object.freeze(value);
+    }
+  }
+  freeze(copy);
+  checkedArtifacts.add(copy);
+  return copy;
+}
 export function validateRecordingTimingBaseline(b: TimingBaseline) {
+  if (checkedArtifacts.has(b)) return b;
   const checked = summarize(b.profile, b.samples);
   if (b.duplicatesIgnored !== undefined) {
     if (!Number.isSafeInteger(b.duplicatesIgnored) || b.duplicatesIgnored < 0)
@@ -130,11 +147,12 @@ export async function createRecordingTimingBaseline(
 ) {
   const rows: Sample[] = [];
   for await (const source of inputs) {
-    const { report, steps } = await analyze(source, { coverage: true });
+    const { report, steps, startedAt } = await analyze(source, { coverage: true });
     if (report.integrity !== "verified" || steps.truncated)
       throw new Error("verified complete evidence required");
     const { runId, producerId, digest, recordingEnvironment } = report;
     rows.push({
+      startedAt,
       runId,
       producerId,
       digest,
@@ -262,4 +280,76 @@ export function compareTimingBaselines(
     true,
   );
   return { ...result, version: 2 as const };
+}
+
+export function baselineSamples(input: TimingBaseline) {
+  return validateRecordingTimingBaseline(input).samples.map(
+    ({ runId, producerId, digest, startedAt, environment, measurements, excluded }) => ({
+      runId,
+      producerId,
+      digest,
+      startedAt,
+      environment,
+      measurements,
+      excluded: excluded ?? null,
+    }),
+  );
+}
+export function timingTrend(
+  input: TimingBaseline,
+  workflowKey: string,
+  stepId: string,
+  window: number,
+) {
+  key(workflowKey);
+  key(stepId);
+  if (!Number.isSafeInteger(window) || window < 1) throw new Error("expected positive window");
+  const b = validateRecordingTimingBaseline(input);
+  const stats = (rows: Sample[], id: string) => {
+    const points = rows.flatMap((row) =>
+      row.measurements.filter((m) => stepKey(m) === id).map((m) => m.executionMs),
+    );
+    if (!points.length) return null;
+    const value = median(points);
+    return {
+      count: points.length,
+      medianMs: value,
+      madMs: median(points.map((n) => Math.abs(n - value))),
+      from: rows[0]?.startedAt,
+      to: rows.at(-1)?.startedAt,
+    };
+  };
+
+  return b.steps
+    .filter((s) => s.workflowKey === workflowKey && s.stepId === stepId)
+    .map((step) => {
+      const id = stepKey(step);
+      const previous = stats(b.samples.slice(-2 * window, -window), id),
+        current = stats(b.samples.slice(-window), id);
+      const deltaMs =
+        previous?.count === window && current?.count === window
+          ? current.medianMs - previous.medianMs
+          : null;
+      return {
+        workflowKey,
+        stepId,
+        workflowPath: step.workflowPath,
+        invocationKey: step.invocationKey,
+        window,
+        order: "input",
+        previous,
+        current,
+        deltaMs,
+        deltaPercent:
+          deltaMs !== null && previous?.medianMs ? (100 * deltaMs) / previous.medianMs : null,
+        trend:
+          deltaMs === null
+            ? "insufficient"
+            : deltaMs > 0
+              ? "increasing"
+              : deltaMs < 0
+                ? "decreasing"
+                : "flat",
+      };
+    });
 }
