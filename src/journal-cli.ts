@@ -190,13 +190,18 @@ export async function journalCommand(args: readonly string[], io: CliIO) {
       if (command === "recover") {
         const path = output();
         const [name] = files(1);
-        await exclusive(path, async (file) => {
-          const result = await inspectIntegrity(input(name), async (e) => {
-            await file.writeFile(canonical(e));
-          });
-          if (!result.sequence) throw new Error("no recoverable prefix");
-          await report(result);
-        });
+        await exclusive(
+          path,
+          async (file) => {
+            const result = await inspectIntegrity(input(name), async (e) => {
+              await file.writeFile(canonical(e));
+            });
+            if (!result.sequence) throw new Error("no recoverable prefix");
+            io.signal?.throwIfAborted();
+            await report(result);
+          },
+          io.signal,
+        );
       } else {
         const result = await inspectIntegrity(input(files(rest.length ? 1 : 0)[0] ?? "-"));
         await report(result);
@@ -275,9 +280,9 @@ export async function journalCommand(args: readonly string[], io: CliIO) {
           }
           if (batch) yield batch;
         }
-        await publish(path, lines(), copy);
+        await publish(path, lines(), copy, io.signal);
       }
-      if (spool) await withSpool(input("-"), Number(budget), write);
+      if (spool) await withSpool(input("-"), Number(budget), write, io.signal);
       else await write();
       return;
     }
@@ -294,7 +299,7 @@ export async function journalCommand(args: readonly string[], io: CliIO) {
       };
       const [name] = files(1);
       const { traceJson } = await import("./export-entry.js");
-      await publish(path, traceJson(input(name), options), copy);
+      await publish(path, traceJson(input(name), options), copy, io.signal);
       return;
     }
     if (command === "baseline") {
@@ -349,7 +354,7 @@ export async function journalCommand(args: readonly string[], io: CliIO) {
         const text = canonical(b);
         if (Buffer.byteLength(text) > maxBaselineBytes)
           throw new Error("baseline exceeds byte limit");
-        return save(path, [text]);
+        return save(path, [text], io.signal);
       };
       if (mode === "merge") {
         done();
@@ -408,11 +413,11 @@ export async function journalCommand(args: readonly string[], io: CliIO) {
         const policy = await policyFile(source);
         if (policy.version !== (reverse ? 2 : 1)) throw new Error("wrong policy version");
         compileRecordingPolicy({ ...policy, version: 1 });
-        await save(path, [canonical({ ...policy, version: reverse ? 1 : 2 })]);
+        await save(path, [canonical({ ...policy, version: reverse ? 1 : 2 })], io.signal);
       } else if (mode === "recording") {
         if ((await detectNativeFile(source, io.signal)) !== reverse)
           throw new Error("wrong input recording version");
-        await save(path, migrate(source, reverse, io.signal));
+        await save(path, migrate(source, reverse, io.signal), io.signal);
       } else throw new Error("expected recording, policy or check");
       return;
     }
@@ -456,7 +461,7 @@ export async function journalCommand(args: readonly string[], io: CliIO) {
       if (format === "json" && !path) await report(result);
       else {
         const body = format === "json" ? canonical(result) : formatRecordingSuite(result, format);
-        if (path) await publish(path, [body], true);
+        if (path) await publish(path, [body], true, io.signal);
         else {
           const { writeLines } = await import("./cli-io.js");
           await writeLines(io.stdout, body.trimEnd().split("\n"));
@@ -532,7 +537,7 @@ export async function journalCommand(args: readonly string[], io: CliIO) {
         const path = io.env["GITHUB_STEP_SUMMARY"];
         if (!path) throw new Error("GITHUB_STEP_SUMMARY required");
         await import("node:fs/promises").then((fs) => fs.appendFile(path, "\n" + body + "\n"));
-      } else await save(summary!, [body]);
+      } else await save(summary!, [body], io.signal);
     }
     await report(explain && explanation ? explanation : decision && result ? result : r);
     if (result?.status === "indeterminate") throw new Error("indeterminate comparison");

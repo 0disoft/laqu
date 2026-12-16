@@ -267,7 +267,7 @@ function runReportCommand(
     if (summaryPath && explanation) {
       const body = formatRecordingPolicyExplanation(explanation, format ?? "markdown");
       if (github) await appendFile(summaryPath, "\n" + body + "\n", "utf8");
-      else await save(summaryPath, [body]);
+      else await save(summaryPath, [body], io.signal);
     }
     await writeJsonReport(
       io.stdout,

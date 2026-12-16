@@ -425,16 +425,17 @@ export async function writeIndex(
     const footer = canonical({ data: root, hash: checksum(root) });
     yield block(footer + String(Buffer.byteLength(footer)).padStart(12, "0"));
   }
-  if (!rebuild) await publish(name, lines(), true);
+  if (!rebuild) await publish(name, lines(), true, signal);
   else {
     const current = await inspectIndex(path);
-    if (current.status === "missing") await publish(name, lines(), true);
+    if (current.status === "missing") await publish(name, lines(), true, signal);
     else {
       if (!("format" in current) || current.status === "legacy-or-stale")
         throw new Error("unrecognized index, refusing replacement");
       const temp = name + "." + randomUUID() + ".tmp";
-      await save(temp, lines());
+      await save(temp, lines(), signal);
       try {
+        signal?.throwIfAborted();
         await rename(temp, name);
       } catch (error) {
         await unlink(temp);
