@@ -98,7 +98,8 @@ async function* merge(
     check.seal(record);
     check.apply(record);
     lastCreated = record.createdAt;
-    return record;
+    // The verifier retains live tasks and plans, and producer events share their causes.
+    return structuredClone(record);
   };
   for (let n = 0; n < ids.length; n++) {
     const index = ready ? ready.take()! : n;

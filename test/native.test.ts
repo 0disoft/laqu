@@ -219,6 +219,37 @@ test("coverage distinguishes downstream block from invalid input and preserves i
 });
 
 import { mergeRecordingStreams, mergeRecordings } from "../src/events-entry.js";
+test("editing merged events cannot change later origins or the active plan", async () => {
+  async function producer(producerId: string) {
+    const t = createTestRecording({
+      recordingManifest: {
+        runId: "run",
+        producerId,
+        producers: ["a", "b"],
+        ...(producerId === "b" && { causes: [{ producerId: "a", sequence: 2 }] }),
+      },
+    });
+    await t.runtime.workflow([{ id: "work", title: "Work", task() {} }], { recordingKey: "ci" });
+    await t.close();
+    return () => source(t.stderr.text());
+  }
+  const inputs = [await producer("a"), await producer("b")];
+  const expected = await mergeRecordings(inputs);
+  const observed = [];
+  for await (const event of mergeRecordingStreams(inputs)) {
+    observed.push(structuredClone(event));
+    if (event.type === "workflow.declared") event.workflowKey = "display";
+    const cause = event.origin?.causes?.[0];
+    if (cause) cause.sequence = 0;
+  }
+  assert.deepEqual(observed, expected);
+  assertRunFinished(observed);
+  const refs = expected.flatMap((event) => event.origin?.causes ?? []);
+  assert.ok(refs.length > 1);
+  refs[0]!.sequence = 1;
+  assert.equal(refs[1]!.sequence, 2);
+});
+
 test("streaming merge matches one-shot and detects changed input", async () => {
   const text = (await fixture()).stderr.text();
   const inputs = [() => source(text)];
