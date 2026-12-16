@@ -398,7 +398,49 @@ test("simulation includes retry occupancy without counting queue twice", async (
   assert.ok(api.baselineStability(b).steps.some((s) => s.repeatedRetries));
 });
 
-import { exportTraceBatches } from "../src/export-entry.js";
+import { exportTraceBatches, traceJson, type TraceSpan } from "../src/export-entry.js";
+test("OTLP batches honor exact UTF-8 byte limits without losing or duplicating spans", async () => {
+  const t = createTestRecording();
+  for (const message of ["\uD55C\uAE00", "second", "third"]) t.runtime.log(message);
+  await t.close();
+  const text = t.stderr.text();
+  let json = "";
+  for await (const chunk of traceJson(source(text), { logs: true })) json += chunk;
+  const reference = JSON.parse(json);
+  const expected: TraceSpan[] = reference.resourceSpans[0].scopeSpans[0].spans;
+  assert.equal(expected.length, 4);
+  assert.equal(new Set(expected.map((s) => s.spanId)).size, 4);
+  const compact = JSON.stringify(reference);
+  const limit = Buffer.byteLength(compact);
+  assert.ok(limit > compact.length);
+  async function batches(maxBytes: number) {
+    const groups: TraceSpan[][] = [];
+    for await (const request of exportTraceBatches(source(text), { logs: true, maxBytes })) {
+      assert.ok(Buffer.byteLength(JSON.stringify(request)) <= maxBytes);
+      const spans = request.resourceSpans[0]!.scopeSpans[0]!.spans;
+      assert.ok(spans.length > 0);
+      groups.push(spans);
+    }
+    return groups;
+  }
+  assert.deepEqual(await batches(limit), [expected]);
+  const split = await batches(limit - 1);
+  assert.deepEqual(
+    split.map((group) => group.length),
+    [3, 1],
+  );
+  assert.deepEqual(split.flat(), expected);
+  const largest = Math.max(
+    ...expected.map((span) => {
+      const single = structuredClone(reference);
+      single.resourceSpans[0].scopeSpans[0].spans = [span];
+      return Buffer.byteLength(JSON.stringify(single));
+    }),
+  );
+  assert.deepEqual((await batches(largest)).flat(), expected);
+  await assert.rejects(batches(largest - 1), /single span exceeds byte limit/);
+});
+
 test("OTLP request limits and merged origin survive export", async () => {
   const text = await run();
   const merged = (await api.mergeRecordings([() => source(text)]))
