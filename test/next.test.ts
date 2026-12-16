@@ -135,3 +135,28 @@ test("paged seek visits only consumed pages and verifies cross-page ranges", asy
     await rm(dir, { recursive: true, force: true });
   }
 });
+test("policy coverage and diff use actual selector priority on identical evidence", async () => {
+  const text = await sample(),
+    candidate = await sample(20);
+  const old = { version: 2 as const, rules: [{ workflowKey: "ci", failOnNewFailure: true }] };
+  const next = {
+    version: 2 as const,
+    rules: [
+      ...old.rules,
+      {
+        workflowKey: "ci",
+        stepId: "build",
+        executionTime: { maxIncreaseMs: 1, maxIncreasePercent: 5 },
+      },
+    ],
+  };
+  const coverage = await api.recordingPolicyCoverage(source(text), next);
+  assert.deepEqual(coverage.steps[0]?.shadowed, [1]);
+  assert.equal(coverage.steps[0]?.rule, 2);
+  const report = await api.compareRecordings(source(text), source(candidate));
+  const diff = api.diffRecordingPolicies(report, old, next);
+  assert.deepEqual(diff.before, api.evaluateRecordingPolicy(report, old));
+  assert.deepEqual(diff.after, api.evaluateRecordingPolicy(report, next));
+  assert.equal(diff.steps.filter((s) => s.changed).length, 2);
+  assert.equal(diff.after.status, "regression");
+});

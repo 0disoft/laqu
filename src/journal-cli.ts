@@ -208,6 +208,42 @@ export async function journalCommand(args: readonly string[], io: CliIO) {
     flag("--v2");
     flag("--json");
     if (command === "policy") {
+      if (rest[0] === "coverage" || rest[0] === "diff") {
+        const { recordingPolicyCoverage, diffRecordingPolicies } =
+          await import("./policy-analysis.js");
+        if (rest[0] === "coverage") {
+          const recording = option("--recording");
+          if (!recording) throw new Error("expected --recording");
+          const [, name] = files(2);
+          await report(await recordingPolicyCoverage(input(recording), await rulesFile(name)));
+        } else {
+          const before = option("--baseline"),
+            after = option("--candidate"),
+            timing = option("--timing-baseline"),
+            profile = option("--profile");
+          if (!before || !after || (before === "-" && after === "-") || (profile && !timing))
+            throw new Error("invalid policy diff inputs");
+          done();
+          if (rest.length !== 3) throw new Error("expected policy diff OLD NEW");
+          const left = await rulesFile(rest[1]!),
+            right = await rulesFile(rest[2]!);
+          const base = timing ? await timingFile(timing) : undefined;
+          const data = await compareRecordings(
+            input(before),
+            input(after),
+            io.signal ? { signal: io.signal } : {},
+          );
+          await report(
+            diffRecordingPolicies(
+              data,
+              left,
+              right,
+              base ? { timingBaseline: base, profile: profile ?? base.profile } : undefined,
+            ),
+          );
+        }
+        return;
+      }
       const strictCoverage = flag("--require-complete-coverage");
       const recording = option("--recording"),
         base = option("--baseline"),

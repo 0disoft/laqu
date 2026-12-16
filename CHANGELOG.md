@@ -5,6 +5,8 @@ Notable user-facing changes to `@0disoft/laqu` are recorded here. The project fo
 
 ## [Unreleased]
 
+- 3.35.0 Show effective policy selectors and compare policy decisions.
+
 - 3.34.0 Load LQ3 checkpoint pages on demand.
 
 - 3.33.0 Expose opt-in output and journal statistics.

@@ -57,3 +57,4 @@ export {
   type RecordingSuite,
   type SuiteOptions,
 } from "./suite.js";
+export { recordingPolicyCoverage, diffRecordingPolicies } from "./policy-analysis.js";

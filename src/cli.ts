@@ -73,7 +73,11 @@ try {
     args[0] === "export" ||
     args[0] === "recover" ||
     (args[0] === "inspect" && options.includes("--integrity")) ||
-    (args[0] === "policy" && (options.includes("--v2") || options.includes("--recording"))) ||
+    (args[0] === "policy" &&
+      (args[1] === "diff" ||
+        args[1] === "coverage" ||
+        options.includes("--v2") ||
+        options.includes("--recording"))) ||
     args[0] === "analyze" ||
     args[0] === "index" ||
     args[0] === "merge" ||

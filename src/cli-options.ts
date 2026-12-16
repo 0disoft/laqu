@@ -70,6 +70,7 @@ const takesValue = new Set([
   "--summary-format",
   "--output",
   "--window",
+  "--candidate",
   "--baseline",
   ...Object.keys(limits),
 ]);
