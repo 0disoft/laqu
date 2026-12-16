@@ -6,7 +6,7 @@ Machine output defaults to laqu.event v2. Use the root createLaqu and /events re
 for lifecycle NDJSON. JSON arrays use the same events. Supply recordingKey and unique step IDs
 on recorded workflows, with distinct invocationKey values for repeats. See [v3](v3.md).
 For the v1 snapshot examples, policies, reports and decoders below, import from
-`@0disoft/laqu/compat/v1` instead of the root or /events. The testing helpers retain snapshot mode.
+`@0disoft/laqu/compat/v1` instead of the root or /events. Use createTestRecording() from /testing for lifecycle events. createTestProgress() retains snapshot mode.
 
 This document summarizes the public package surface for `@0disoft/laqu`.
 
@@ -32,7 +32,12 @@ This repository type owns public API surface, package compatibility, semantic ve
 - `@0disoft/laqu/compat/v1` (v1 runtime and events)
 - `@0disoft/laqu/theme`
 - `@0disoft/laqu/width`
-- `@0disoft/laqu/testing`
+- `@0disoft/laqu/testing` includes createTestRecording, assertRunFinished and assertAttemptSequence.
+- `@0disoft/laqu/export` exposes exportTraceRecords, traceJson, TraceSpan and TraceOptions.
+- Native /events additions include mergeRecordingStreams, inspectTimingBaseline,
+  compareTimingBaselines, preflightRecordingPolicy, explainRecordingPolicy,
+  formatRecordingPolicyExplanation, workflowProfiles and compareCriticalPaths.
+  See [CLI examples and migration notes](v3.md).
 
 The package root exports `LaquOutputError` and `LaquOutputErrorCode` so callers can distinguish
 status-output delivery failure from application task failure.

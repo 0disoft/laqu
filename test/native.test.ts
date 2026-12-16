@@ -266,3 +266,62 @@ test("trace export emits stable linked spans, decimal nanos and explicit fields 
   assert.match(await exportText(t.stderr.text(), true), /private log/);
   await assert.rejects(exportText(text.trim().split("\n").slice(0, -1).join("\n")), /verified/);
 });
+
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { readFile, readdir } from "node:fs/promises";
+test("native analysis CLI publishes complete artifacts, preserves existing files and supports stdin", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "laqu-cli-v3-"));
+  try {
+    const cli = fileURLToPath(new URL("../src/cli.js", import.meta.url));
+    const text = (await fixture()).stderr.text();
+    function run(args: string, code = 0, input = "") {
+      const child = spawnSync(process.execPath, [cli, ...args.split(" ")], {
+        cwd: dir,
+        input,
+        encoding: "utf8",
+      });
+      assert.equal(child.status, code, args + " " + child.stderr);
+      return child;
+    }
+    const write = (name: string, data: string) => writeFile(join(dir, name), data);
+    await write("run", text);
+    await write(
+      "p",
+      JSON.stringify({ version: 2, rules: [{ workflowKey: "ci", failOnNewFailure: true }] }),
+    );
+    assert.equal(
+      JSON.parse(run("inspect --coverage -", 0, text).stdout).analysis.workflow,
+      "complete",
+    );
+    run("index run --interval 2 --max-index-bytes 100000");
+    assert.match(
+      run("view run --step b --from-sequence 4 --to-sequence 100 --plain").stderr,
+      /No final summary/,
+    );
+    run("analyze run --parallelism");
+    run("analyze run run --critical-path-diff");
+    run("compare run run --top-regressions 2");
+    run("baseline create --profile ci run --output base");
+    run("baseline inspect base --quality");
+    run("policy validate p --recording run");
+    const r = run(
+      "compare run run --policy p --explain-json --summary-format markdown --summary-file report",
+    );
+    assert.equal(JSON.parse(r.stdout).decision.status, "pass");
+    assert.match(await readFile(join(dir, "report"), "utf8"), /### Laqu comparison/);
+    run("export run --format otlp-json --output traces");
+    run("export run --format otlp-json --output traces", 2);
+    assert.ok(JSON.parse(await readFile(join(dir, "traces"), "utf8")).resourceSpans.length);
+    run(
+      "export - --format otlp-json --output rejected",
+      2,
+      text.trim().split("\n").slice(0, -1).join("\n"),
+    );
+    assert.ok(
+      (await readdir(dir)).every((name) => !name.includes("rejected") && !name.endsWith(".tmp")),
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

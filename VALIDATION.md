@@ -197,3 +197,25 @@ library validation must protect public API compatibility, runtime compatibility,
   sequentially and 1,956 ms indexed, excluding the 15,723 ms index build and terminal rendering.
   Seek measurements used the build before the final writer optimization. No general throughput
   guarantee is inferred from this single workload. The optional bench:quick suite was not run.
+
+## 3.19.0 local verification
+
+- Windows x64, Node 26.13.1 and Bun 1.4.5. bun run check passed including 465 tests,
+  no skipped tests. bun run pack:check passed for 3.19.0 with strict types, installed ESM
+  consumers, native trace import and 11 examples. bun run bench:quick passed.
+- Native CLI integration covered paged replay, scope reports, baseline quality, stdin
+  inspection, critical path comparisons, OTLP export and failed output cleanup.
+  An isolated OpenTelemetry Python protobuf 1.46.1 smoke check decoded six spans and
+  one dependency link after translating OTLP hex identifiers to protobuf JSON base64.
+  No live collector, hosted CI, alternative Node releases or operating systems were used.
+- node --expose-gc benchmarks/recordings.mjs, 3 samples per mode after warmup.
+  Median milliseconds for v1 / v2 were 80 / 113 (30,000 logs), 55 / 837 (30,000 advances),
+  115 / 146 (2,000 child tasks), 1,739 / 1,516 (slow sink). The 2x log budget passed;
+  85 ms was missed. Output volumes differ substantially. A progress sample emitted
+  19,206 bytes in snapshot mode and about 12.2 MB with all lifecycle deltas.
+- A two-producer file replay experiment sampled process.memoryUsage every 512 emitted
+  records during streaming merge. At 20,002 and 200,002 outputs the observed peak heap
+  was 16.6 and 46.0 MB respectively, and peak RSS was 85.7 and 144.2 MB. This measures
+  the output iteration on this machine, not a hard memory bound or a production workload.
+  CLI merge and export require support for hard links in the output directory.
+- No publication, dependency, repository hygiene, CI workflow or runner changes.

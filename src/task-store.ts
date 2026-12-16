@@ -254,7 +254,10 @@ export class TaskStore {
 
   addLog(message: string): void {
     assertString(message, "message");
-    this.journal?.emit({ type: "log.recorded", message });
+    if (this.journal) {
+      this.journal.emit({ type: "log.recorded", message });
+      return;
+    }
     if (this.#maxLogs === 0) {
       this.#nextLogSequence += 1;
       return;
@@ -288,7 +291,7 @@ export class TaskStore {
     return this.journal?.overflow ?? this.#outputOverflow;
   }
   snapshot(mode: boolean | "live" = false): RuntimeSnapshot {
-    if (this.#trackTiming) {
+    if (this.#trackTiming && !this.journal) {
       for (const node of this.#tasks.values()) {
         if (!isTerminalStatus(node.status)) this.#markChanged(node);
       }
@@ -297,9 +300,14 @@ export class TaskStore {
       mode === "live" ? (this.#taskStructureChanged ? "full" : "changed") : undefined;
     const incremental = mode === true && this.#recordOutput;
     const snapshot: RuntimeSnapshot = {
-      tasks: incremental
-        ? this.#snapshotTasks([...this.#changedTaskIds]).map((task) => ({ ...task, children: [] }))
-        : this.#snapshotTasks(liveTasks === "changed" ? [...this.#changedTaskIds] : undefined),
+      tasks: this.journal
+        ? []
+        : incremental
+          ? this.#snapshotTasks([...this.#changedTaskIds]).map((task) => ({
+              ...task,
+              children: [],
+            }))
+          : this.#snapshotTasks(liveTasks === "changed" ? [...this.#changedTaskIds] : undefined),
       logs: this.#snapshotLogs(),
       summary: { ...this.#summaryCounts },
       createdAt: this.#wallNow(),

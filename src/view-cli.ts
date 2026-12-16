@@ -20,7 +20,14 @@ import { readViewEventRecords } from "./view-parse.js";
 import { defaultMaxRecordingTasks, defaultMaxRetainedBytes } from "./recording-state.js";
 import { ViewState } from "./view-state.js";
 
-const usage = `Usage: laqu view [file|-] [--plain] [--max-rows N] ${recordingLimitUsage} [--require-summary]\n       ${inspectUsage}\n       ${compareUsage}\n       ${policyUsage}\n       ${baselineUsage}\n       ${validateUsage}\n       ${repeatedUsage}\n       laqu --help\n\nlaqu index FILE | laqu view FILE [--from-sequence N | --at 120s]\nlaqu inspect FILE --integrity | laqu recover FILE --output PREFIX
+const usage = `Usage: laqu view [file|-] [--plain] [--max-rows N] ${recordingLimitUsage} [--require-summary]\n       ${inspectUsage}\n       ${compareUsage}\n       ${policyUsage}\n       ${baselineUsage}\n       ${validateUsage}\n       ${repeatedUsage}\n       laqu --help\n\nlaqu index FILE [--interval N] [--max-index-bytes N]
+       laqu view FILE [--from-sequence N --to-sequence N | --at 120s --until 135s] [--workflow KEY] [--step ID]
+       laqu inspect FILE --coverage
+       laqu analyze A B --critical-path-diff | laqu analyze FILE --parallelism
+       laqu compare A B --top-regressions N
+       laqu policy validate P --recording FILE [--baseline BASE --profile NAME]
+       laqu baseline inspect FILE --quality | laqu baseline compare A B --policy P
+       laqu export FILE --format otlp-json --output FILE [--include-logs] [--include-titles] [--include-messages] [--include-locations] [--include-environment]\nlaqu inspect FILE --integrity | laqu recover FILE --output PREFIX
        laqu migrate recording|policy OLD --output NEW [--to-v1] | laqu migrate check DIR
        laqu analyze FILE --critical-path | laqu merge FILE... --output FILE
        laqu policy validate FILE --v2 | laqu compare A B --policy FILE --incremental-decisions

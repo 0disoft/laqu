@@ -98,7 +98,9 @@ export async function workflowProfiles(source: Source) {
 }
 type Profile = Awaited<ReturnType<typeof workflowProfiles>>[number];
 export async function criticalPaths(source: Source) {
-  return (await workflowProfiles(source)).map(({ parallelism, steps, ...path }) => path);
+  return (await workflowProfiles(source)).map(
+    ({ parallelism: _parallelism, steps: _steps, ...path }) => path,
+  );
 }
 function totals(profile: Profile) {
   if (!profile.complete) return;

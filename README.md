@@ -6,7 +6,7 @@ Machine output defaults to laqu.event v2. Use the root createLaqu and /events re
 for lifecycle NDJSON. JSON arrays use the same events. Supply recordingKey and unique step IDs
 on recorded workflows, with distinct invocationKey values for repeats. See the [v3 migration guide](docs/library/v3.md).
 For the v1 snapshot examples, policies, reports and decoders below, import from
-`@0disoft/laqu/compat/v1` instead of the root or /events. The testing helpers retain snapshot mode.
+`@0disoft/laqu/compat/v1` instead of the root or /events. Use createTestRecording() from /testing for lifecycle events. createTestProgress() retains snapshot mode.
 
 [![npm version](https://img.shields.io/npm/v/@0disoft/laqu?logo=npm)](https://www.npmjs.com/package/@0disoft/laqu)
 [![Node.js 22+](https://img.shields.io/badge/Node.js-22%2B-5FA04E?logo=nodedotjs&logoColor=white)](package.json)
@@ -29,7 +29,7 @@ your terminal width; colors follow your terminal theme. Regenerate it with
 `bun run build && node tools/generate-terminal-preview.mjs`.
 
 ```text
-laqu 3.9.0  ───────────────────────────────────────────────────────────────────
+laqu 3.19.0  ───────────────────────────────────────────────────────────────────
 TASK                    PROGRESS                 COUNT      %  STATE
 ────────────────────────────────────────────────────────────────────────────────
 › install packages      [███████████████░░░░░]  76/100    76%  downloading
@@ -54,7 +54,7 @@ later screen redraws or task retention do not erase already-written scrollback.
 Standalone indeterminate tasks use the theme's indeterminate symbol at every terminal width;
 `mixed` describes an aggregate containing children with unknown progress.
 
-The live header displays the package version, for example `laqu 3.9.0`. Builds embed the version from
+The live header displays the package version, for example `laqu 3.19.0`. Builds embed the version from
 `package.json`, so bundled CLIs do not need Laqu's package files at runtime to display it.
 Interactive human output on the default stderr checks npm's public registry for a newer stable
 version in the background. A successful check is cached for 24 hours in the user's cache directory
@@ -64,7 +64,7 @@ Checks use a 1.5-second network timeout, accept at most 8 KiB, and never wait du
 At most one notice is displayed per process, through live scrollback on the status stream:
 
 ```text
-Update available: laqu 2.12.0 → 3.9.0. Run npm install @0disoft/laqu@latest
+Update available: laqu 2.12.0 → 3.19.0. Run npm install @0disoft/laqu@latest
 ```
 
 CI, dumb terminals,
@@ -764,6 +764,22 @@ laqu compare before.ndjson run.ndjson --fail-on-new-failure
 laqu policy validate policy.json --v2
 ```
 
+### Analyze, compare and export native recordings
+
+```sh
+laqu inspect run.ndjson --coverage
+laqu index run.ndjson --interval 1024
+laqu view run.ndjson --at 10s --until 30s --workflow ci
+laqu analyze before.ndjson run.ndjson --critical-path-diff
+laqu compare before.ndjson run.ndjson --top-regressions 5
+laqu compare before.ndjson run.ndjson --policy ci.json --explain-json --summary-file result.md --summary-format markdown
+laqu export run.ndjson --format otlp-json --output traces.json
+```
+
+The export contains workflow identifiers and timings. Titles, messages, source locations,
+logs and environment values require explicit opt-in. Review identifiers before sharing.
+The streaming merge API reads each source twice. Keep sources stable until completion.
+
 ## GitHub Actions Output
 
 Opt in to GitHub Actions commands while keeping caller stdout clean:
@@ -888,14 +904,14 @@ supported runtime, Node.js 22. The three-platform matrix runs on Node.js 24.
 ## Release
 
 GitHub Actions publishes npm releases from maintainer-created version tags. The tag must match
-`package.json` exactly, for example `v3.9.0` for version `3.9.0`. Push the release commit to
+`package.json` exactly, for example `v3.19.0` for version `3.19.0`. Push the release commit to
 `main` and wait for its CI checks before creating the tag.
 
 ```sh
 git push origin main
 # After main-branch CI passes
-git tag -a v3.9.0 -m "v3.9.0"
-git push origin v3.9.0
+git tag -a v3.19.0 -m "v3.19.0"
+git push origin v3.19.0
 ```
 
 The npm package must define a Trusted Publisher connection for GitHub Actions with organization/user
