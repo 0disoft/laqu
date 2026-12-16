@@ -129,7 +129,8 @@ export class Verifier {
           check(Array.isArray(e.workflowPath) && Array.isArray(e.steps));
           e.workflowPath.forEach(key);
           const remaining = new Map<string, readonly string[]>();
-          for (const s of e.steps) {
+          const plan = structuredClone(e);
+          for (const s of plan.steps) {
             key(s.id);
             check(Array.isArray(s.dependsOn));
             remaining.set(s.id, s.dependsOn);
@@ -138,7 +139,7 @@ export class Verifier {
           const id = JSON.stringify([e.workflowKey, e.workflowPath, e.invocationKey]);
           check(!this.declarations.has(id), "duplicate invocation");
           this.declarations.add(id);
-          this.plans.set(e.sequence, e);
+          this.plans.set(e.sequence, plan);
           this.remaining.set(e.sequence, remaining);
           break;
         }
@@ -166,7 +167,7 @@ export class Verifier {
               "undeclared or repeated step",
             );
           }
-          this.active.set(e.task.id, { task: e.task, attempt: 0, busy: false });
+          this.active.set(e.task.id, { task: structuredClone(e.task), attempt: 0, busy: false });
           this.counts.total++;
           this.counts.running++;
           break;
@@ -176,7 +177,8 @@ export class Verifier {
           const id = e.type === "task.updated" ? e.id : e.task.id;
           const state = this.active.get(id);
           check(state, "inactive task");
-          const task = e.type === "task.finished" ? e.task : { ...state.task, ...e.changes };
+          const task =
+            e.type === "task.finished" ? e.task : { ...state.task, ...structuredClone(e.changes) };
           if (e.type === "task.updated") {
             check(Array.isArray(e.removed) && e.changes && typeof e.changes === "object");
             for (const k of e.removed) {
@@ -320,8 +322,8 @@ export async function inspectIntegrity(
           : "invalid event");
       break;
     }
-    await accept?.(event);
     sequence = event.sequence;
+    await accept?.(event);
   }
   return {
     integrity: gap ? "gap" : failure || !sequence ? "inconsistent" : state.integrity,

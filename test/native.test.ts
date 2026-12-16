@@ -69,6 +69,8 @@ test("batched digest survives flushes, progress deltas and display escaping", as
 
 import {
   compareRecordings,
+  inspectIntegrity,
+  readEventRecords,
   evaluateRecordingPolicy,
   incrementalDecisions,
   createRecordingTimingBaseline,
@@ -219,6 +221,29 @@ test("coverage distinguishes downstream block from invalid input and preserves i
 });
 
 import { mergeRecordingStreams, mergeRecordings } from "../src/events-entry.js";
+test("reader and integrity callbacks cannot change retained plans, tasks or sequence", async () => {
+  const t = await fixture();
+  const text = t.stderr.text();
+  const count = t.events().length;
+  function editEvent(event: import("../src/journal.js").JournalEvent) {
+    if (event.type === "workflow.declared") event.workflowKey = "display";
+    if (event.type === "task.started") event.task = { ...event.task, title: "display" };
+    event.sequence = 0;
+  }
+  let seen = 0;
+  for await (const { event } of readEventRecords(source(text))) {
+    if (event.type === "task.started" && event.task.workflowStep) {
+      Object.assign(event.task.workflowStep, { stepId: "display" });
+    }
+    editEvent(event);
+    seen++;
+  }
+  assert.equal(seen, count);
+  const result = await inspectIntegrity(source(text), async (event) => editEvent(event));
+  assert.equal(result.integrity, "verified");
+  assert.equal(result.sequence, count);
+});
+
 test("editing merged events cannot change later origins or the active plan", async () => {
   async function producer(producerId: string) {
     const t = createTestRecording({
