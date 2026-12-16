@@ -5,6 +5,8 @@ Notable user-facing changes to `@0disoft/laqu` are recorded here. The project fo
 
 ## [Unreleased]
 
+- 3.20.0 Unify declared and observed workflow evidence.
+
 - 3.19.0 Export verified recording spans to OTLP JSON without a network client.
 
 - 3.18.0 Compare critical paths, rank slowdowns and report concurrent work.

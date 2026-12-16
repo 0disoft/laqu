@@ -130,7 +130,7 @@ export async function createRecordingTimingBaseline(
 ) {
   const rows: Sample[] = [];
   for await (const source of inputs) {
-    const { report, steps } = await analyze(source, {});
+    const { report, steps } = await analyze(source, { coverage: true });
     if (report.integrity !== "verified" || steps.truncated)
       throw new Error("verified complete evidence required");
     const { runId, producerId, digest, recordingEnvironment } = report;
@@ -139,12 +139,28 @@ export async function createRecordingTimingBaseline(
       producerId,
       digest,
       ...(recordingEnvironment && { environment: recordingEnvironment }),
-      excluded: [...steps.entries.values()]
-        .filter((s) => s.status !== "succeeded" || !s.metrics?.attempts || s.ambiguous)
-        .map((s) => ({
-          ...s.identity,
-          reason: s.status === "failed" ? "failed" : !s.metrics ? "missingMetrics" : "notExecuted",
-        })),
+      excluded: [
+        ...report
+          .analysis!.steps.filter((s) => !s.observed)
+          .map(({ workflowKey, workflowPath, invocationKey, stepId }) => ({
+            workflowKey,
+            workflowPath,
+            invocationKey,
+            stepId,
+            reason: "notExecuted" as const,
+          })),
+        ...[...steps.entries.values()]
+          .filter((s) => s.status !== "succeeded" || !s.metrics?.attempts || s.ambiguous)
+          .map((s) => ({
+            ...s.identity,
+            reason:
+              s.status === "failed"
+                ? ("failed" as const)
+                : !s.metrics
+                  ? ("missingMetrics" as const)
+                  : ("notExecuted" as const),
+          })),
+      ],
       measurements: [...steps.entries.values()].flatMap((s) =>
         s.status === "succeeded" && !s.ambiguous && s.metrics?.attempts
           ? [{ ...s.identity, executionMs: s.metrics.executionMs }]

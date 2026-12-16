@@ -19,7 +19,7 @@ import {
   evaluateRecordingComparison as evaluate,
   type RecordingInspectionOptions,
 } from "./recording-inspection.js";
-import { coverage } from "./coverage.js";
+import { workflowEvidence as coverage } from "./coverage.js";
 export type { RecordingInspectionOptions };
 export type RecordingComparisonPolicy = {
   version: 2;

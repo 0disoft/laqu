@@ -1,13 +1,42 @@
 import type { Verifier } from "./verify.js";
 import type { ObservedStep } from "./workflow-comparison.js";
 import { stepKey } from "./workflow-comparison.js";
-export function coverage(state: Verifier, entries: Map<string, ObservedStep>, loss: boolean) {
+export function workflowEvidence(
+  state: Verifier,
+  entries: Map<string, ObservedStep>,
+  loss: boolean,
+) {
   const trusted = state.integrity === "verified" && !loss;
   const steps = [...state.plans.values()].flatMap(
     ({ workflowKey, invocationKey, workflowPath, steps }) => {
       const id = (stepId: string) => ({ workflowKey, invocationKey, workflowPath, stepId });
       const get = (key: string) => entries.get(stepKey(id(key)));
+      const downstream = new Map<string, string[]>();
+      const previous = new Map<string, string>();
+      const queue: string[] = [];
+      if (trusted) {
+        for (const step of steps) {
+          if (get(step.id)?.status === "failed") queue.push(step.id);
+          for (const dep of step.dependsOn) {
+            const list = downstream.get(dep) ?? [];
+            list.push(step.id);
+            downstream.set(dep, list);
+          }
+        }
+        for (let i = 0; i < queue.length; i++) {
+          const parent = queue[i]!;
+          for (const child of downstream.get(parent) ?? []) {
+            const entry = get(child);
+            if (previous.has(child) || (entry && entry.identity.blockedBy !== parent)) continue;
+            previous.set(child, parent);
+            queue.push(child);
+          }
+        }
+      }
       return steps.map((step) => {
+        const chain = [step.id];
+        while (previous.has(chain[0]!)) chain.unshift(previous.get(chain[0]!)!);
+
         const entry = get(step.id);
         const blockedBy =
           entry?.identity.blockedBy ??
@@ -26,6 +55,12 @@ export function coverage(state: Verifier, entries: Map<string, ObservedStep>, lo
         return {
           ...id(step.id),
           status,
+          observed: !!entry,
+          ...(chain.length > 1 && {
+            dependencyChain: chain,
+            rootFailure: chain[0],
+            inferred: !entry,
+          }),
           blockedBy,
           measured: !!entry?.metrics?.attempts,
           waits: entry?.metrics?.queueWaitMs !== undefined,
@@ -43,6 +78,8 @@ export function coverage(state: Verifier, entries: Map<string, ObservedStep>, lo
           : "unavailable";
   return {
     steps,
+    declared: steps.length,
+    observed: steps.filter((s) => s.observed).length,
     workflow: grade(
       steps.every(
         (s) => s.status !== "unknown" && s.status !== "not-started" && s.status !== "blocked",
