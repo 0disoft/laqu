@@ -199,7 +199,10 @@ export class Verifier {
             this.counts[task.status]++;
           }
           for (const k of ["id", "parentId", "depth", "title", "workflowStep"] as const)
-            check(canonical(state.task[k]) === canonical(task[k]), "changed task identity");
+            check(
+              state.task[k] === task[k] || canonical(state.task[k]) === canonical(task[k]),
+              "changed task identity",
+            );
           if (mode === "native") decodeTask(task, limits, false);
           else projected = decode({ type: "task", task });
           state.task = task;
