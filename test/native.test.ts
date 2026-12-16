@@ -45,3 +45,24 @@ test("native testing helpers verify retry and closing contracts", async () => {
   assert.deepEqual(recordingArgs(["compare", "--profile", "ci", "a", "b"]).rest, ["a", "b"]);
   assert.throws(() => recordingArgs(["inspect", "--json", "--json"]));
 });
+
+test("batched digest survives flushes, progress deltas and display escaping", async () => {
+  const t = createTestRecording();
+  const task = t.runtime.createTask("x", { total: 10 });
+  task.advance(3);
+  task.setMessage("한글\u2028");
+  await t.flush();
+  task.setDetail("detail");
+  task.succeed();
+  await t.close();
+  const events = t.events();
+  assertRunFinished(events);
+  assert.ok(
+    events.some(
+      (e) =>
+        e.type === "task.updated" &&
+        e.changes.ownProgress?.kind === "determinate" &&
+        e.changes.ownProgress.current === 3,
+    ),
+  );
+});

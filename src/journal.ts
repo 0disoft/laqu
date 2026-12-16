@@ -109,6 +109,13 @@ export function canonical(value: unknown): string {
 export class Journal {
   private hash = createHash("sha256");
   private pending: JournalEvent[] = [];
+  private encoded: string[] = [];
+  private hashed = 0;
+  private commitHash() {
+    if (this.hashed < this.encoded.length)
+      this.hash.update(this.encoded.slice(this.hashed).join(""));
+    this.hashed = this.encoded.length;
+  }
   private seq = 0;
   private bytes = 0;
   private start: number;
@@ -152,6 +159,7 @@ export class Journal {
       elapsedMs: this.now() - this.start,
       ...payload,
     };
+    if (event.type === "task.finished" && event.task.workflowStep) this.commitHash();
     sealScope(this.hash, event);
     // The flat log envelope has a fixed key order and no nested payload.
     const line =
@@ -168,12 +176,12 @@ export class Journal {
             version: event.version,
           }) + "\n"
         : canonical(event);
-    const size = Buffer.byteLength(line);
+    const size = this.budget ? Buffer.byteLength(line) : 0;
     if (this.pending.length >= 4096) this.overflow = "records";
     else if (this.budget && !this.budget.replace(0, size)) this.overflow = "bytes";
     else {
       this.bytes += size;
-      this.hash.update(line);
+      this.encoded.push(line);
       this.pending.push(event);
     }
   }
@@ -189,7 +197,7 @@ export class Journal {
     this.emit({ type: "workflow.declared", ...structuredClone(plan) });
     return this.seq;
   }
-  task(snapshot: TaskSnapshot, scoped: boolean) {
+  task(snapshot: TaskSnapshot, scoped: boolean, update?: object) {
     const task = taskEvent(snapshot).task;
     const { id } = task;
     const old = this.active.get(id);
@@ -207,12 +215,37 @@ export class Journal {
       this.emit({ type: "task.finished", task });
       return;
     } else {
-      const changes = Object.fromEntries(
-        Object.entries(task).filter(
-          ([k, v]) => JSON.stringify(v) !== JSON.stringify(Reflect.get(old, k)),
-        ),
-      );
-      const removed = Object.keys(old).filter((k) => !Object.hasOwn(task, k));
+      const changes: Record<string, unknown> = {};
+      const removed: string[] = [];
+      for (const k of [
+        "progress",
+        "ownProgress",
+        "timing",
+        "message",
+        "detail",
+        "title",
+      ] as const) {
+        if (
+          update &&
+          k !== "progress" &&
+          k !== "timing" &&
+          !Object.hasOwn(update, k === "ownProgress" ? "progress" : k)
+        )
+          continue;
+        const before = old[k],
+          after = task[k];
+        if (before === after) continue;
+        if (after === undefined) removed.push(k);
+        else if (
+          typeof after !== "object" ||
+          !before ||
+          Object.keys(before).length !== Object.keys(after).length ||
+          Object.entries(after).some(
+            ([field, value]) => Reflect.get(Object(before), field) !== value,
+          )
+        )
+          changes[k] = after;
+      }
       if (removed.length || Object.keys(changes).length)
         this.emit({ type: "task.updated", id, changes, removed });
     }
@@ -221,11 +254,16 @@ export class Journal {
   render(): Frame {
     this.budget?.release(this.bytes);
     this.bytes = 0;
+    this.commitHash();
+    const encoded = this.encoded;
+    this.hashed = 0;
+    this.encoded = [];
     const events = this.pending;
     this.pending = [];
-    return events.length ? { kind: "json", events } : { kind: "none" };
+    return events.length ? { kind: "json", events, encoded } : { kind: "none" };
   }
   finalize(snapshot: RuntimeSnapshot): Frame {
+    this.commitHash();
     const tasks = snapshot.summary;
     this.emit({
       type: "run.finished",

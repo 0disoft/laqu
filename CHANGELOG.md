@@ -5,6 +5,8 @@ Notable user-facing changes to `@0disoft/laqu` are recorded here. The project fo
 
 ## [Unreleased]
 
+- 3.11.0 Reuse canonical journal output, batch hashing and compare only mutable task fields.
+
 - 3.10.0 Unify recording option parsing and add native testing helpers.
 
 - 3.9.0 Stream incremental CI decisions for independently sealed task occurrences.

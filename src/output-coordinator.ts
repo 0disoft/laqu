@@ -181,7 +181,11 @@ export class OutputCoordinator {
       return;
     }
     const chunk =
-      frame.kind === "plain" ? `${frame.lines.join("\n")}\n` : this.#serializeJson(frame.events);
+      frame.kind === "plain"
+        ? `${frame.lines.join("\n")}\n`
+        : frame.encoded
+          ? this.#encoded(frame.encoded)
+          : this.#serializeJson(frame.events);
     if (chunk.length === 0) return;
     const bytes = this.#bytes(chunk);
     if (!this.#reserveBytes(0, bytes)) return;
@@ -361,6 +365,15 @@ export class OutputCoordinator {
     this.#pendingCount = 0;
   }
 
+  #encoded(lines: readonly string[]) {
+    let chunk: string;
+    if (this.jsonSerialization === "array") {
+      chunk = (this.#jsonArrayStarted ? "," : "[") + lines.map((l) => l.slice(0, -1)).join(",");
+      this.#jsonArrayStarted = this.#jsonArrayNeedsComma = true;
+    } else chunk = lines.join("");
+    const json = escapeJsonDisplayControls(chunk);
+    return this.#protectWorkflowOutput ? json.replaceAll("##[", "\\u0023#[") : json;
+  }
   #serializeJson(events: JsonEvents): string {
     if (events.length === 0) {
       return "";

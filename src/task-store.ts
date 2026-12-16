@@ -461,7 +461,7 @@ export class TaskStore {
     node.timing?.update(node.progress, isTerminalStatus(node.status));
     this.#markChanged(node);
     this.#recordStatusTransition(node, previousStatus);
-    this.#capture(node);
+    this.#capture(node, update);
   }
 
   #recordStatusTransition(node: TaskNode, previousStatus: TaskStatus): void {
@@ -483,9 +483,13 @@ export class TaskStore {
     this.#recordTaskOutput(node);
   }
 
-  #capture(node: TaskNode) {
+  #capture(node: TaskNode, update?: TaskNodeUpdate) {
     if (this.journal && !this.journal.overflow)
-      this.journal.task(this.#snapshotTasks([node.id])[0]!, this.#activeScopes.has(node.id));
+      this.journal.task(
+        this.#snapshotTasks([node.id])[0]!,
+        this.#activeScopes.has(node.id),
+        update,
+      );
   }
   #recordTaskOutput(node: TaskNode): void {
     if (!this.#recordOutput || this.outputOverflowed) {
