@@ -32,6 +32,24 @@ test("declared steps survive fail-fast and missing metrics", async () => {
   assert.equal(api.inspectTimingBaseline(b).steps.filter((s) => s.notExecuted).length, 2);
 });
 
+test("first-attempt policy allows the exact percentage limit", async () => {
+  const baseline = await run(false, "linux", 100);
+  for (const duration of [114, 115, 116]) {
+    const comparison = await api.compareRecordings(
+      source(baseline),
+      source(await run(false, "linux", duration)),
+    );
+    const decision = api.evaluateRecordingPolicy(comparison, {
+      version: 2,
+      rules: [{ workflowKey: "build", stepId: "a", failOnNewFailure: true }],
+      attemptPolicy: { maxFirstAttemptIncreasePercent: 15 },
+    });
+    assert.equal(decision.attemptChecks.length, 1);
+    assert.equal(decision.attemptChecks[0]?.limit, 115);
+    assert.equal(decision.status, duration > 115 ? "regression" : "pass");
+  }
+});
+
 test("preflight respects exact selectors and optional strict coverage", async () => {
   const text = await run(true);
   const rule = { workflowKey: "build", failOnNewFailure: true };

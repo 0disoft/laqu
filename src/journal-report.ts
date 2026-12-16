@@ -323,7 +323,7 @@ function preparePolicy(
               failed === undefined ? "indeterminate" : failed > budget ? "regression" : "pass",
           });
         if (pct !== undefined) {
-          const limit = a === undefined ? undefined : a * (1 + pct / 100);
+          const limit = a === undefined ? undefined : a + (a * pct) / 100;
           attemptChecks.push({
             ...scope,
             check: "first-attempt",
