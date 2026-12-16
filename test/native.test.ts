@@ -75,6 +75,35 @@ import {
 } from "../src/events-entry.js";
 import { Readable } from "node:stream";
 const source = (text: string) => Readable.from([text]);
+test("editing emitted decisions cannot change subsequent scopes or the returned decision", async () => {
+  const text = (await fixture()).stderr.text();
+  const policy = {
+    version: 2 as const,
+    rules: [{ workflowKey: "ci", workflowPath: [], failOnNewFailure: true }],
+  };
+  const seen: string[] = [];
+  const result = await incrementalDecisions(source(text), source(text), policy, async (row) => {
+    if ("scope" in row) {
+      const scope = row.scope;
+      assert.ok(
+        scope &&
+          typeof scope === "object" &&
+          "workflowPath" in scope &&
+          Array.isArray(scope.workflowPath),
+      );
+      assert.ok("stepId" in scope && typeof scope.stepId === "string");
+      seen.push(scope.stepId);
+      scope.workflowPath.push("display");
+    } else {
+      assert.ok("issues" in row && Array.isArray(row.issues));
+      row.issues.push({ reason: "display" });
+    }
+  });
+  assert.deepEqual(seen, ["a", "b"]);
+  assert.equal(result.status, "pass");
+  assert.deepEqual(result.issues, []);
+});
+
 test("incremental and aggregate decisions agree and timing data is not reread per step", async () => {
   const text = (await fixture()).stderr.text();
   const baseline = await createRecordingTimingBaseline([source(text)], { profile: "local" });

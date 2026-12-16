@@ -409,20 +409,22 @@ export async function incrementalDecisions(
       [],
       rule,
     );
-    await emit({
-      schema: "laqu.scope-decision",
-      version: 2,
-      sequence: state.sequence,
-      scope: entry.identity,
-      phase: sealed ? "final" : "provisional",
-      status: scopeDecision.status,
-      issues: scopeDecision.issues,
-      violations: scopeDecision.violations,
-      attemptChecks: scopeDecision.attemptChecks,
-    });
+    await emit(
+      structuredClone({
+        schema: "laqu.scope-decision",
+        version: 2,
+        sequence: state.sequence,
+        scope: entry.identity,
+        phase: sealed ? "final" : "provisional",
+        status: scopeDecision.status,
+        issues: scopeDecision.issues,
+        violations: scopeDecision.violations,
+        attemptChecks: scopeDecision.attemptChecks,
+      }),
+    );
   });
   const decision = session.evaluate(comparison(a, b));
-  await emit({ ...decision, phase: "final" });
+  await emit(structuredClone({ ...decision, phase: "final" }));
   return decision;
 }
 
