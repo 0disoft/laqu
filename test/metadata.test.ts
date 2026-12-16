@@ -31,6 +31,39 @@ async function trace(events: readonly JournalEvent[], options?: TraceOptions) {
   for await (const span of exportTraceRecords(source(events), options)) spans.push(span);
   return spans;
 }
+test("rejected run headers cannot leak metadata into a corrected recording", async () => {
+  const t = createTestRecording();
+  await t.close();
+  const events = t.events();
+  const head = events[0];
+  assert.ok(head?.type === "run.started");
+  const state = new RecordingVerifier();
+  const digest = state.digest;
+  assert.throws(
+    () =>
+      state.apply({
+        ...head,
+        runId: "rejected",
+        producerId: "other",
+        producers: ["other"],
+        createdAt: 123,
+        recording: { detail: "balanced" },
+        environment: { concurrency: 0 },
+      }),
+    /invalid numeric recording environment field/,
+  );
+  assert.equal(state.sequence, 0);
+  assert.equal(state.digest, digest);
+  assert.equal(state.startedAt, 0);
+  assert.equal(state.runId, "");
+  assert.equal(state.producerId, "");
+  assert.equal(state.recording, undefined);
+  for (const event of events) state.apply(event);
+  assert.equal(state.integrity, "verified");
+  assert.equal(state.runId, head.runId);
+  assert.equal(state.recording, undefined);
+});
+
 test("a rejected finish preserves the active task for a corrected event", async () => {
   const t = createTestRecording();
   t.runtime.createTask("compile").succeed();

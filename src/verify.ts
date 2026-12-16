@@ -109,15 +109,15 @@ export class Verifier {
     let projected: LaquEvent | undefined;
     if (e.type === "run.started") {
       manifest({ ...e });
-      if (e.recording !== undefined) this.recording = recordingOptions(e.recording);
+      const recording = e.recording === undefined ? undefined : recordingOptions(e.recording);
+      const env = e.environment === undefined ? undefined : environment(e.environment);
+      if (e.legacy !== undefined) check(e.legacy === true);
+      if (recording !== undefined) this.recording = recording;
       this.startedAt = e.createdAt;
       this.runId = e.runId;
       this.producerId = e.producerId;
-      if (e.environment !== undefined) this.env = environment(e.environment);
-      if (e.legacy !== undefined) {
-        check(e.legacy === true);
-        this.legacy = true;
-      }
+      if (env !== undefined) this.env = env;
+      this.legacy = e.legacy === true;
     } else if (this.legacy) {
       check(e.type === "legacy.snapshot");
       projected = decodeEvent(e.event, limits);
