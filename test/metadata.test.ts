@@ -4,6 +4,10 @@ import { Readable } from "node:stream";
 import { createTestRecording } from "../src/testing-entry.js";
 import {
   RecordingVerifier,
+  createRecordingTimingBaseline,
+  baselineSamples,
+  mergeTimingBaselines,
+  validateRecordingTimingBaseline,
   mergeRecordings,
   compareRecordings,
   workflowProfiles,
@@ -118,4 +122,32 @@ test("comparison, critical path and trace outputs restrict external step metrics
     ),
   );
   assert.doesNotMatch(JSON.stringify([report, profiles, spans]), /extraLabel|extraNote/);
+});
+
+test("baseline validation rejects undeclared sample fields before listing or merging", async () => {
+  const t = createTestRecording();
+  await t.runtime.workflow(
+    [
+      { id: "a", title: "a", task() {} },
+      { id: "b", title: "b", skip: true, task() {} },
+      { id: "c", title: "c", dependsOn: ["b"], task() {} },
+    ],
+    { recordingKey: "ci" },
+  );
+  await t.close();
+  const base = await createRecordingTimingBaseline([source(t.events())], { profile: "ci" });
+  assert.deepEqual(validateRecordingTimingBaseline(base), base);
+  assert.ok(
+    baselineSamples(base)[0]?.excluded?.some((e) => "blockedBy" in e && e.blockedBy === "b"),
+  );
+  for (const field of ["sample", "measurements", "excluded", "retryEvidence"] as const) {
+    const changed = structuredClone(base);
+    const row = changed.samples[0]!;
+    const target = field === "sample" ? row : row[field]?.[0];
+    assert.ok(target);
+    Object.assign(target, { extraLabel: "sample" });
+    assert.throws(() => validateRecordingTimingBaseline(changed), /invalid timing sample fields/);
+    assert.throws(() => baselineSamples(changed), /invalid timing sample fields/);
+    assert.throws(() => mergeTimingBaselines([changed]), /invalid timing sample fields/);
+  }
 });

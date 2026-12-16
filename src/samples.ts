@@ -26,17 +26,60 @@ export interface Sample {
     executionMs: number;
   }[];
 }
+const sampleFields = new Set([
+  "runId",
+  "producerId",
+  "digest",
+  "startedAt",
+  "environment",
+  "measurements",
+  "excluded",
+  "retryEvidence",
+]);
+const identityFields = ["workflowKey", "workflowPath", "invocationKey", "stepId"];
+const measurementFields = new Set([...identityFields, "executionMs"]);
+const exclusionFields = new Set([...identityFields, "reason", "blockedBy"]);
+const retryFields = new Set([
+  ...identityFields,
+  "planSequence",
+  "blockedBy",
+  "attempts",
+  "failedAttempts",
+  "failedAttemptTimeMs",
+  "retryWaitMs",
+  "recovered",
+  "succeeded",
+]);
+
+function checkFields(value: unknown, allowed: ReadonlySet<string>) {
+  if (
+    !value ||
+    typeof value !== "object" ||
+    Array.isArray(value) ||
+    Object.keys(value).some((name) => !allowed.has(name))
+  )
+    throw new Error("invalid timing sample fields");
+  if ("blockedBy" in value && value.blockedBy !== undefined) key(value.blockedBy);
+}
+
 export function summarize(profile: string, rows: Sample[], window?: number) {
   timingProfile(profile);
   if (!rows.length) throw new Error("no samples");
   const seen = new Map<string, Sample>();
   const groups = new Map<string, number[]>();
   for (const row of rows) {
+    checkFields(row, sampleFields);
     key(row.runId);
     if (row.retryEvidence !== undefined) {
       if (!Array.isArray(row.retryEvidence)) throw new Error("invalid retry evidence");
       const seenRetry = new Set<string>();
       for (const e of row.retryEvidence) {
+        checkFields(e, retryFields);
+        if (
+          e.planSequence !== undefined &&
+          (!Number.isSafeInteger(e.planSequence) || e.planSequence < 1)
+        )
+          throw new Error("invalid retry evidence");
         key(e.workflowKey);
         key(e.invocationKey);
         key(e.stepId);
@@ -82,6 +125,7 @@ export function summarize(profile: string, rows: Sample[], window?: number) {
     if (row.excluded !== undefined) {
       if (!Array.isArray(row.excluded)) throw new Error("invalid exclusions");
       for (const entry of row.excluded) {
+        checkFields(entry, exclusionFields);
         key(entry.workflowKey);
         key(entry.stepId);
         key(entry.invocationKey);
@@ -95,13 +139,9 @@ export function summarize(profile: string, rows: Sample[], window?: number) {
         steps.add(stepKey(entry));
       }
     }
-    for (const {
-      workflowKey,
-      stepId,
-      workflowPath,
-      invocationKey,
-      executionMs,
-    } of row.measurements) {
+    for (const measurement of row.measurements) {
+      checkFields(measurement, measurementFields);
+      const { workflowKey, stepId, workflowPath, invocationKey, executionMs } = measurement;
       key(workflowKey);
       key(stepId);
       key(invocationKey);
