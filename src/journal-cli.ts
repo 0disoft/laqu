@@ -1,7 +1,7 @@
 import { recordingArgs } from "./cli-options.js";
 import { createReadStream } from "node:fs";
 import { save, publish, exclusive, withSpool } from "./artifacts.js";
-import { readdir } from "node:fs/promises";
+import { readdir, type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
 import { readCliJsonFile, runRecordingCommand, writeJsonReport, type CliIO } from "./cli-io.js";
 import { Journal, canonical } from "./journal.js";
@@ -57,6 +57,25 @@ export async function peekStdin(input: Readable, signal: AbortSignal) {
     yield* iterator;
   }
   return { native: !!line && nativeLine(line), stdin: Readable.from(replay()) };
+}
+
+function recordingWriter(file: FileHandle, signal?: AbortSignal) {
+  let batch = "";
+  async function flush() {
+    signal?.throwIfAborted();
+    if (batch.length > 0) {
+      await file.writeFile(batch);
+      batch = "";
+    }
+  }
+  return {
+    async append(line: string) {
+      signal?.throwIfAborted();
+      batch += line;
+      if (batch.length >= 65536) await flush();
+    },
+    flush,
+  };
 }
 
 async function* migrate(input: string, reverse: boolean, signal?: AbortSignal) {
@@ -193,10 +212,10 @@ export async function journalCommand(args: readonly string[], io: CliIO) {
         await exclusive(
           path,
           async (file) => {
-            const result = await inspectIntegrity(input(name), async (e) => {
-              await file.writeFile(canonical(e));
-            });
+            const writer = recordingWriter(file, io.signal);
+            const result = await inspectIntegrity(input(name), (e) => writer.append(canonical(e)));
             if (!result.sequence) throw new Error("no recoverable prefix");
+            await writer.flush();
             io.signal?.throwIfAborted();
             await report(result);
           },
@@ -417,7 +436,15 @@ export async function journalCommand(args: readonly string[], io: CliIO) {
       } else if (mode === "recording") {
         if ((await detectNativeFile(source, io.signal)) !== reverse)
           throw new Error("wrong input recording version");
-        await save(path, migrate(source, reverse, io.signal), io.signal);
+        await exclusive(
+          path,
+          async (file) => {
+            const writer = recordingWriter(file, io.signal);
+            for await (const line of migrate(source, reverse, io.signal)) await writer.append(line);
+            await writer.flush();
+          },
+          io.signal,
+        );
       } else throw new Error("expected recording, policy or check");
       return;
     }
