@@ -248,6 +248,27 @@ test("a child output pipe error preserves the cause and releases the process", a
   }
 });
 
+test("capture overflow preserves the binary prefix up to maxBuffer", async () => {
+  const f = fixture();
+  const bytes = [255, 0, 128, 65];
+  try {
+    for (const maxBuffer of [0, 3]) {
+      const process = child(`process.stdout.write(Buffer.from(${JSON.stringify(bytes)}))`);
+      await rejects(
+        f.runtime.trackProcess(process, { stdout: "capture", maxBuffer }),
+        (error: unknown) => {
+          if (!(error instanceof LaquProcessError)) return false;
+          strictEqual(error.code, "LAQU_PROCESS_OUTPUT_LIMIT");
+          deepStrictEqual(error.result.stdout, Buffer.from(bytes.slice(0, maxBuffer)));
+          return true;
+        },
+      );
+    }
+  } finally {
+    await f.close();
+  }
+});
+
 test("capture limits bound memory and terminate output-producing children", async () => {
   const f = fixture();
   const process = child("process.stdout.write(Buffer.alloc(10000)); setInterval(()=>{},1000);");
@@ -256,7 +277,7 @@ test("capture limits bound memory and terminate output-producing children", asyn
     (error) =>
       error instanceof LaquProcessError &&
       error.code === "LAQU_PROCESS_OUTPUT_LIMIT" &&
-      (error.result.stdout?.length ?? 0) <= 100,
+      error.result.stdout?.length === 100,
   );
   await f.close();
   ok(process.exitCode !== null || process.signalCode !== null);
@@ -280,7 +301,15 @@ test("the combined capture limit is inclusive across stdout and stderr", async (
       if (!(error instanceof LaquProcessError)) return false;
       strictEqual(error.code, "LAQU_PROCESS_OUTPUT_LIMIT");
       const captured = (error.result.stdout?.length ?? 0) + (error.result.stderr?.length ?? 0);
-      ok(captured > 0 && captured < totalBytes);
+      strictEqual(captured, totalBytes - 1);
+      deepStrictEqual(
+        error.result.stdout,
+        Buffer.from(stdout.slice(0, error.result.stdout?.length)),
+      );
+      deepStrictEqual(
+        error.result.stderr,
+        Buffer.from(stderr.slice(0, error.result.stderr?.length)),
+      );
       return true;
     });
   } finally {

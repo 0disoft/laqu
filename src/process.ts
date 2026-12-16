@@ -148,7 +148,9 @@ export async function trackChildProcess(
           ? chunk
           : Buffer.from(chunk as string, stream.readableEncoding ?? "utf8");
         if (mode === "capture") {
-          if (bytes.length > maxBuffer - capturedBytes) {
+          const remaining = maxBuffer - capturedBytes;
+          if (bytes.length > remaining) {
+            if (remaining > 0) captured[channel].push(Buffer.from(bytes.subarray(0, remaining)));
             fail(
               new LaquProcessError(
                 "LAQU_PROCESS_OUTPUT_LIMIT",
