@@ -10,7 +10,7 @@ import {
 import {
   decideEvidence,
   selectRule,
-  unstableTiming,
+  timingEvidenceIssue,
   type ExplanationDetails,
   recordingComparisonEvidence,
   compileRecordingPolicy,
@@ -442,7 +442,6 @@ export function explainRecordingPolicy(
   };
 }
 import { environmentDifferences } from "./recording-environment.js";
-import { minTimingSamples } from "./timing-baseline.js";
 export async function preflightRecordingPolicy(
   input: Source,
   policy: RecordingComparisonPolicy,
@@ -492,20 +491,12 @@ export async function preflightRecordingPolicy(
     )
       missingAttempts.push(step);
     if (rule.executionTime) {
-      const s = stats.get(stepKey(step));
-      if (b && (!s || s.sampleCount < minTimingSamples))
-        issues.push({
-          ...scope,
-          reason: s ? "insufficient-timing-samples" : "missing-timing-baseline-step",
-        });
-      else if (s && unstableTiming(s, rule.executionTime.maxRelativeMad))
-        issues.push({ ...scope, reason: "unstable-baseline" });
-      else if (
-        !b &&
-        (rule.executionTime.madMultiplier !== undefined ||
-          rule.executionTime.maxRelativeMad !== undefined)
-      )
-        issues.push({ ...scope, reason: "missing-timing-statistics" });
+      const reason = timingEvidenceIssue(
+        rule.executionTime,
+        b !== undefined,
+        stats.get(stepKey(step)),
+      );
+      if (reason) issues.push({ ...scope, reason });
     }
   }
   for (const rule of compiled.rules)

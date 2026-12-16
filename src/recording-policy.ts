@@ -510,29 +510,15 @@ function checkMatchedStep(
     });
   }
   if (executionTime !== undefined) {
-    let referenceMs = baseline?.executionMs ?? null;
-    let stats: TimingStepStats | undefined;
-    if (timing !== undefined) {
-      stats = timing.byStep.get(stepKey(step));
-      referenceMs = null;
-      if (timing.profile !== timing.candidateProfile)
-        issues.push({ ...scope, reason: "timing-baseline-profile-mismatch" });
-      else if (environmentMismatch)
-        issues.push({ ...scope, reason: "timing-baseline-environment-mismatch" });
-      else if (stats === undefined)
-        issues.push({ ...scope, reason: "missing-timing-baseline-step" });
-      else if (stats.sampleCount < minTimingSamples)
-        issues.push({ ...scope, reason: "insufficient-timing-samples" });
-      else if (unstableTiming(stats, executionTime.maxRelativeMad))
-        issues.push({ ...scope, reason: "unstable-baseline" });
-      else referenceMs = stats.medianExecutionMs;
-    } else if (
-      executionTime.madMultiplier !== undefined ||
-      executionTime.maxRelativeMad !== undefined
-    ) {
-      issues.push({ ...scope, reason: "missing-timing-statistics" });
-      referenceMs = null;
-    }
+    const stats = timing?.byStep.get(stepKey(step));
+    const reason =
+      timing && timing.profile !== timing.candidateProfile
+        ? "timing-baseline-profile-mismatch"
+        : environmentMismatch
+          ? "timing-baseline-environment-mismatch"
+          : timingEvidenceIssue(executionTime, timing !== undefined, stats);
+    if (reason) issues.push({ ...scope, reason });
+    const referenceMs = reason ? null : (stats?.medianExecutionMs ?? baseline?.executionMs ?? null);
     const candidateMs = candidate?.executionMs ?? null;
     const { increaseMs, relativeIncrease, regression } = executionIncrease(
       referenceMs,
@@ -740,6 +726,22 @@ export function executionIncrease(
       (stats !== undefined && increaseMs > stats.madExecutionMs * executionTime.madMultiplier)) &&
     (relativeIncrease === null || relativeIncrease > executionTime.maxIncreasePercent / 100);
   return { increaseMs, relativeIncrease, regression };
+}
+
+export function timingEvidenceIssue(
+  rule: NonNullable<RecordingPolicyRule["executionTime"]>,
+  hasBaseline: boolean,
+  stats: TimingStepStats | undefined,
+) {
+  if (!hasBaseline) {
+    if (rule.madMultiplier !== undefined || rule.maxRelativeMad !== undefined)
+      return "missing-timing-statistics";
+    return;
+  }
+  if (!stats) return "missing-timing-baseline-step";
+  if (stats.sampleCount < minTimingSamples) return "insufficient-timing-samples";
+  if (unstableTiming(stats, rule.maxRelativeMad)) return "unstable-baseline";
+  return undefined;
 }
 
 export function unstableTiming(stats: TimingStepStats, maxRelativeMad: number | undefined) {
