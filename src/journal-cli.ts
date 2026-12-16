@@ -1,3 +1,4 @@
+import { runNativeBaseline } from "./native-baseline-cli.js";
 import { recordingArgs } from "./cli-options.js";
 import { createReadStream } from "node:fs";
 import { save, publish, exclusive, withSpool } from "./artifacts.js";
@@ -127,7 +128,8 @@ export async function nativeFile(path: string | undefined) {
 }
 export async function journalCommand(args: readonly string[], io: CliIO) {
   return runRecordingCommand(io, "recording failed", async () => {
-    const { command, rest, flag, option, files, done, literalCount } = recordingArgs(args);
+    const parsed = recordingArgs(args);
+    const { command, rest, flag, option, files, done, literalCount } = parsed;
     const output = () => {
       const path = option("--output");
       if (!path) throw new Error("--output required");
@@ -321,82 +323,8 @@ export async function journalCommand(args: readonly string[], io: CliIO) {
       await publish(path, traceJson(input(name), options), copy, io.signal);
       return;
     }
-    if (command === "baseline") {
-      const mode = rest.shift();
-      const {
-        createRecordingTimingBaseline,
-        mergeTimingBaselines,
-        validateRecordingTimingBaseline,
-      } = await import("./samples.js");
-      if (mode === "stability") {
-        const { baselineStability } = await import("./optimization.js");
-        await report(baselineStability(await timingFile(files(1)[0])));
-        return;
-      }
-      if (mode === "samples" || mode === "trend") {
-        const { baselineSamples, timingTrend } = await import("./samples.js");
-        if (mode === "samples") await report(baselineSamples(await timingFile(files(1)[0])));
-        else {
-          const w = option("--workflow"),
-            s = option("--step"),
-            n = Number(option("--window"));
-          if (!w || !s) throw new Error("expected --workflow and --step");
-          await report(timingTrend(await timingFile(files(1)[0]), w, s, n));
-        }
-        return;
-      }
-      if (mode === "inspect") {
-        flag("--quality");
-        const { inspectTimingBaseline } = await import("./samples.js");
-        await report(inspectTimingBaseline(await timingFile(files(1)[0])));
-        return;
-      }
-      if (mode === "compare") {
-        const policy = option("--policy");
-        if (!policy) throw new Error("expected --policy");
-        const [a, b] = files(2);
-        const { compareTimingBaselines } = await import("./samples.js");
-        const result = compareTimingBaselines(
-          await timingFile(a),
-          await timingFile(b),
-          await rulesFile(policy),
-        );
-        await report(result);
-        if (result.status === "indeterminate") throw new Error("indeterminate timing comparison");
-        if (result.status === "regression") return 1;
-        return;
-      }
-      const path = option("--output");
-      const read = async (name: string) => validateRecordingTimingBaseline(await timingFile(name));
-      const emit = async (b: Awaited<ReturnType<typeof read>>) => {
-        if (!path) return writeJsonReport(io.stdout, b, maxBaselineBytes);
-        const text = canonical(b);
-        if (Buffer.byteLength(text) > maxBaselineBytes)
-          throw new Error("baseline exceeds byte limit");
-        return save(path, [text], io.signal);
-      };
-      if (mode === "merge") {
-        done();
-        const parts = [];
-        for (const file of rest) parts.push(await read(file));
-        await emit(mergeTimingBaselines(parts));
-        return;
-      }
-      const current = mode === "update" ? option("--baseline") : undefined;
-      const window = mode === "update" ? Number(option("--window")) : undefined;
-      if (mode === "update" ? !current : mode !== "create")
-        throw new Error("expected create or update --baseline FILE --window N");
-      const base = current ? await read(current) : undefined;
-      const profile = base?.profile ?? option("--profile");
-      done();
-      if (!profile || !rest.length) throw new Error("profile and recordings required");
-      async function* sources() {
-        for (const name of rest) yield input(name);
-      }
-      const next = await createRecordingTimingBaseline(sources(), { profile });
-      await emit(base ? mergeTimingBaselines([base, next], window) : next);
-      return;
-    }
+    if (command === "baseline")
+      return runNativeBaseline(parsed, io, { input, timingFile, rulesFile, maxBaselineBytes });
     if (command === "migrate") {
       const mode = rest.shift();
       if (mode === "check") {

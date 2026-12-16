@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { recordingArgs } from "./cli-options.js";
+import { usesNativeBaseline } from "./native-baseline-cli.js";
 import { runBaselineCommand } from "./baseline-cli.js";
 import { runCompareCommand, runInspectCommand } from "./inspect-cli.js";
 import { runPolicyCommand } from "./policy-cli.js";
@@ -72,16 +73,7 @@ try {
     args[0] === "analyze" ||
     args[0] === "index" ||
     args[0] === "merge" ||
-    (args[0] === "baseline" &&
-      (options.includes("--v2") ||
-        options.includes("--output") ||
-        args[1] === "stability" ||
-        args[1] === "samples" ||
-        args[1] === "trend" ||
-        args[1] === "inspect" ||
-        args[1] === "compare" ||
-        args[1] === "merge" ||
-        args[1] === "update")) ||
+    (args[0] === "baseline" && usesNativeBaseline(args[1], options)) ||
     args[0] === "migrate" ||
     (["inspect", "compare"].includes(args[0] ?? "") && (options.includes("--v2") || native))
   )
