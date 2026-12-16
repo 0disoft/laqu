@@ -457,6 +457,28 @@ test("concurrency estimates wait for every branch and stop at the critical path"
   );
 });
 
+test("simulation uses the validated levels even when the caller reuses the array", async () => {
+  const text = await run();
+  const levels = [2, 1, 2];
+  const pending = api.simulateConcurrency(source(text), levels);
+  levels.splice(0, levels.length, 0);
+  const [result] = await pending;
+  assert.ok(result?.available);
+  assert.deepEqual(
+    result.estimates.map((estimate) => estimate.concurrency),
+    [2, 1],
+  );
+
+  const sparse: number[] = [];
+  sparse[1] = 2;
+  const input = source(text);
+  await assert.rejects(
+    api.simulateConcurrency(input, sparse),
+    /positive concurrency levels required/,
+  );
+  assert.equal(input.readableDidRead, false);
+});
+
 test("simulation includes retry occupancy without counting queue twice", async () => {
   async function trial() {
     const t = createTestRecording();

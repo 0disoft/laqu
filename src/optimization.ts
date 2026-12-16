@@ -71,7 +71,8 @@ export function baselineStability(input: TimingBaseline) {
   };
 }
 export async function simulateConcurrency(input: Source, levels: readonly number[]) {
-  if (!levels.length || levels.some((n) => !Number.isSafeInteger(n) || n < 1))
+  const concurrencyLevels = [...new Set(levels)];
+  if (!concurrencyLevels.length || concurrencyLevels.some((n) => !Number.isSafeInteger(n) || n < 1))
     throw new Error("positive concurrency levels required");
   const { steps, plans } = await analyze(input, {});
   if (!steps.final || steps.truncated) throw new Error("complete verified evidence required");
@@ -89,7 +90,7 @@ export async function simulateConcurrency(input: Source, levels: readonly number
       dependents: durations.map(() => []),
     };
     const serial = durations.reduce((a, b) => a + b, 0);
-    const estimates = [...new Set(levels)].map((concurrency) => {
+    const estimates = concurrencyLevels.map((concurrency) => {
       const ready = new WorkflowReadySteps(graph);
       const running: { end: number; index: number }[] = [];
       let elapsedMs = 0,
