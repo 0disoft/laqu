@@ -5,6 +5,8 @@ Notable user-facing changes to `@0disoft/laqu` are recorded here. The project fo
 
 ## [Unreleased]
 
+- 3.18.0 Compare critical paths, rank slowdowns and report concurrent work.
+
 - 3.17.0 Explain native policy decisions and preflight policy evidence.
 
 - 3.16.0 Inspect sample quality, update exact windows and compare native timing baselines.

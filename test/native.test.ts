@@ -214,3 +214,30 @@ test("explanation matches decision and preflight detects absent rules", async ()
     false,
   );
 });
+
+import { compareCriticalPaths, workflowProfiles } from "../src/events-entry.js";
+test("path comparison separates queue, execution and retries", async () => {
+  async function run(duration: number) {
+    const t = createTestRecording();
+    await t.runtime.workflow(
+      [
+        {
+          title: "X",
+          id: "x",
+          task: () => {
+            t.clock.advance(duration);
+          },
+        },
+      ],
+      { recordingKey: "ci" },
+    );
+    await t.close();
+    return source(t.stderr.text());
+  }
+  const result = await compareCriticalPaths(await run(2), await run(13));
+  assert.ok(result.workflows[0]?.complete);
+  assert.equal(result.workflows[0]?.executionMs, 11);
+  assert.equal(result.regressions[0]?.increaseMs, 11);
+  const [w] = await workflowProfiles(await run(10));
+  assert.equal(w?.parallelism.mean, 1);
+});

@@ -1,6 +1,6 @@
 {
   "name": "@0disoft/laqu",
-  "version": "3.17.0",
+  "version": "3.18.0",
   "description": "Reliable CLI progress on stderr with clean stdout and versioned events.",
   "keywords": [
     "ci",

@@ -33,19 +33,145 @@ export function longestPath({ steps }: Plan, metrics: Map<string, LaquWorkflowSt
   }
   return { complete: true as const, durationMs, path: path.reverse() };
 }
-export async function criticalPaths(source: Source) {
-  const state = new Verifier();
-  const groups = new Map<number, Map<string, LaquWorkflowStepMetrics>>();
+interface Group {
+  metrics: Map<string, LaquWorkflowStepMetrics>;
+  active: number;
+  peak: number;
+  start: number | undefined;
+  last: number;
+  area: number;
+  queue: number;
+  retry: number;
+}
+export async function workflowProfiles(source: Source) {
+  const state = new Verifier(),
+    groups = new Map<number, Group>();
   for await (const { event: e } of readEventRecords(source, {}, state)) {
-    if (e.type === "workflow.declared") groups.set(e.sequence, new Map());
-    if (e.type === "task.finished" && e.task.workflowStep) {
+    if (e.type === "workflow.declared")
+      groups.set(e.sequence, {
+        metrics: new Map(),
+        active: 0,
+        peak: 0,
+        start: undefined,
+        last: 0,
+        area: 0,
+        queue: 0,
+        retry: 0,
+      });
+    if ((e.type === "task.started" || e.type === "task.finished") && e.task.workflowStep) {
       const { planSequence, stepId } = e.task.workflowStep;
-      groups.get(planSequence!)!.set(stepId, e.task.workflowStepMetrics!);
+      const g = groups.get(planSequence!)!;
+      g.start ??= e.elapsedMs;
+      g.area += g.active * (e.elapsedMs - g.last);
+      g.last = e.elapsedMs;
+      if (e.type === "task.started") g.peak = Math.max(g.peak, ++g.active);
+      else {
+        g.active--;
+        const m = e.task.workflowStepMetrics!;
+        g.metrics.set(stepId, m);
+        g.queue += m.queueWaitMs ?? 0;
+        g.retry += m.retryWaitMs;
+      }
     }
   }
   if (state.integrity !== "verified") throw new Error("complete verified recording required");
   return [...state.plans].map(([seq, plan]) => {
     const { workflowKey, workflowPath, invocationKey } = plan;
-    return { workflowKey, workflowPath, invocationKey, ...longestPath(plan, groups.get(seq)!) };
+    const g = groups.get(seq)!;
+    const elapsedMs = g.last - (g.start ?? g.last);
+    const path = longestPath(plan, g.metrics);
+    return {
+      workflowKey,
+      workflowPath,
+      invocationKey,
+      ...path,
+      parallelism: {
+        elapsedMs,
+        peak: g.peak,
+        mean: elapsedMs ? g.area / elapsedMs : null,
+        queueRatio: path.complete && g.area + g.queue ? g.queue / (g.area + g.queue) : null,
+        retryWaitMs: g.retry,
+      },
+      steps: [...g.metrics].map(([id, m]) => ({ id, ...m })),
+    };
   });
+}
+type Profile = Awaited<ReturnType<typeof workflowProfiles>>[number];
+export async function criticalPaths(source: Source) {
+  return (await workflowProfiles(source)).map(({ parallelism, steps, ...path }) => path);
+}
+function totals(profile: Profile) {
+  if (!profile.complete) return;
+  let executionMs = 0,
+    queueWaitMs = 0,
+    retryWaitMs = 0;
+  for (const m of profile.path) {
+    executionMs += m.executionMs;
+    queueWaitMs += m.queueWaitMs!;
+    retryWaitMs += m.retryWaitMs;
+  }
+  return { executionMs, queueWaitMs, retryWaitMs };
+}
+export async function compareCriticalPaths(before: Source, after: Source, limit = 5) {
+  if (!Number.isSafeInteger(limit) || limit < 1) throw new Error("expected positive ranking limit");
+  const index = (profiles: Profile[]) =>
+    new Map(
+      profiles.map((p) => [JSON.stringify([p.workflowKey, p.workflowPath, p.invocationKey]), p]),
+    );
+  const a = index(await workflowProfiles(before)),
+    b = index(await workflowProfiles(after));
+  const regressions = [];
+  const workflows = [];
+  for (const key of new Set([...a.keys(), ...b.keys()])) {
+    const left = a.get(key),
+      right = b.get(key);
+    const { workflowKey, workflowPath, invocationKey } = (left ?? right)!;
+    const scope = { workflowKey, workflowPath, invocationKey };
+    if (!left?.complete || !right?.complete) {
+      workflows.push({
+        ...scope,
+        complete: false as const,
+        reason: !left || !right ? "missing-invocation" : "incomplete-path",
+      });
+      continue;
+    }
+    const x = totals(left)!,
+      y = totals(right)!;
+    const baseline = left.path.map((s) => s.id),
+      candidate = right.path.map((s) => s.id);
+    workflows.push({
+      ...scope,
+      complete: true as const,
+      baseline,
+      candidate,
+      durationMs: right.durationMs - left.durationMs,
+      executionMs: y.executionMs - x.executionMs,
+      queueWaitMs: y.queueWaitMs - x.queueWaitMs,
+      retryWaitMs: y.retryWaitMs - x.retryWaitMs,
+    });
+    const previous = new Map(left.steps.map((m) => [m.id, m]));
+    const critical = new Set(candidate);
+    for (const m of right.steps) {
+      const l = previous.get(m.id);
+      if (!l) continue;
+      const executionMs = m.executionMs - l.executionMs,
+        queueWaitMs = m.queueWaitMs! - l.queueWaitMs!,
+        retryWaitMs = m.retryWaitMs - l.retryWaitMs;
+      const increaseMs = executionMs + queueWaitMs + retryWaitMs;
+      if (increaseMs > 0)
+        regressions.push({
+          ...scope,
+          stepId: m.id,
+          critical: critical.has(m.id),
+          increaseMs,
+          executionMs,
+          queueWaitMs,
+          retryWaitMs,
+        });
+    }
+  }
+  regressions.sort(
+    (a, b) => Number(b.critical) - Number(a.critical) || b.increaseMs - a.increaseMs,
+  );
+  return { workflows, regressions: regressions.slice(0, limit) };
 }

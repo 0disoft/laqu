@@ -199,10 +199,23 @@ export async function journalCommand(args: readonly string[], io: CliIO) {
       }
       return;
     }
-    if (command === "analyze") {
-      if (!flag("--critical-path")) throw new Error("expected --critical-path");
-      const { criticalPaths } = await import("./critical-path.js");
-      await report({ workflows: await criticalPaths(input(files(1)[0])) });
+    const top = command === "compare" ? option("--top-regressions") : undefined;
+    if (command === "analyze" || top !== undefined) {
+      const { criticalPaths, workflowProfiles, compareCriticalPaths } =
+        await import("./critical-path.js");
+      if (top !== undefined || flag("--critical-path-diff")) {
+        const [a, b] = files(2);
+        if (a === "-" && b === "-") throw new Error("expected distinct inputs");
+        await report(
+          await compareCriticalPaths(input(a), input(b), top === undefined ? 5 : Number(top)),
+        );
+        return;
+      }
+      const parallel = flag("--parallelism");
+      if (!parallel && !flag("--critical-path"))
+        throw new Error("expected --critical-path or --parallelism");
+      const [path] = files(1);
+      await report({ workflows: await (parallel ? workflowProfiles : criticalPaths)(input(path)) });
       return;
     }
     if (command === "index") {

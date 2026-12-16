@@ -42,3 +42,5 @@ export { inspectTimingBaseline, compareTimingBaselines } from "./samples.js";
 
 export { explainRecordingPolicy, preflightRecordingPolicy } from "./journal-report.js";
 export { formatRecordingPolicyExplanation } from "./native-format.js";
+
+export { workflowProfiles, compareCriticalPaths } from "./critical-path.js";
