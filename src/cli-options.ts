@@ -25,6 +25,8 @@ export function recordingLimit(flag: keyof typeof limits, value: string | undefi
 }
 
 const takesValue = new Set([
+  "--interval",
+  "--max-index-bytes",
   "--policy",
   "--profile",
   "--timing-baseline",

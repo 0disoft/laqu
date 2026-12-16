@@ -137,3 +137,31 @@ test("streaming merge matches one-shot and detects changed input", async () => {
       assert.notEqual(e.type, "run.finished");
   }, /changed/);
 });
+
+import { mkdtemp, writeFile, rm } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { buildIndex, indexLines, seekInput } from "../src/seek.js";
+test("paged and sequential bounded replay agree and omit whole-run summary", async () => {
+  const text = (await fixture()).stderr.text();
+  const dir = await mkdtemp(join(tmpdir(), "laqu-range-"));
+  try {
+    const path = join(dir, "events");
+    await writeFile(path, text);
+    const index = await buildIndex(path, 2);
+    assert.throws(() => indexLines(index, 10));
+    await writeFile(path + ".laqu-index", indexLines(index, 1000000).join(""));
+    const target = {
+      field: "sequence" as const,
+      value: 5,
+      end: index.data.points.at(-1)!.sequence,
+      step: "b",
+    };
+    const rows = await seekInput(path, source("invalid"), target).toArray();
+    assert.deepEqual(rows, await seekInput(undefined, source(text), target).toArray());
+    assert.match(rows.join(""), /"stepId":"b"/);
+    assert.doesNotMatch(rows.join(""), /"type":"summary"|"stepId":"a"/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

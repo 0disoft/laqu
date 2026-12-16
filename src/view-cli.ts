@@ -38,6 +38,8 @@ export function runViewCommand(args: readonly string[], io: CliIO): Promise<numb
     if (args[0] !== "view") throw new Error("expected the view command; use laqu --help");
     let path: string | undefined;
     let target: import("./seek.js").Target | undefined;
+    let end: import("./seek.js").Target | undefined;
+    let workflow: string | undefined, step: string | undefined;
     let plain = false;
     let requireSummary = false;
     let maxRows = 12;
@@ -57,18 +59,28 @@ export function runViewCommand(args: readonly string[], io: CliIO): Promise<numb
         await message(io.stdout, usage.trimEnd());
         return;
       }
-      if (!literal && (arg === "--from-sequence" || arg === "--at")) {
+      if (!literal && (arg === "--workflow" || arg === "--step")) {
+        const value = args[++index];
+        if (!value?.trim() || value.startsWith("--") || (arg === "--step" ? step : workflow))
+          throw new Error("invalid filter");
+        if (arg === "--workflow") workflow = value;
+        else step = value;
+        continue;
+      }
+      if (!literal && ["--from-sequence", "--to-sequence", "--at", "--until"].includes(arg)) {
+        const upper = arg === "--until" || arg === "--to-sequence";
         const raw = args[++index] ?? "";
-        const time = arg === "--at";
+        const time = arg === "--at" || arg === "--until";
         const value = time ? Number(raw.slice(0, -1)) * 1000 : Number(raw);
         if (
-          target ||
+          (upper ? end : target) ||
           !(time
             ? /^\d+(?:\.\d+)?s$/u.test(raw) && Number.isFinite(value)
             : /^\d+$/u.test(raw) && Number.isSafeInteger(value) && value > 0)
         )
           throw new Error("invalid seek target");
-        target = { field: time ? "elapsedMs" : "sequence", value };
+        if (upper) end = { field: time ? "elapsedMs" : "sequence", value };
+        else target = { field: time ? "elapsedMs" : "sequence", value };
         continue;
       }
       if (!literal && arg === "--plain") {
@@ -90,6 +102,14 @@ export function runViewCommand(args: readonly string[], io: CliIO): Promise<numb
       if (!literal && arg.startsWith("-") && arg !== "-") throw new Error(`unknown option ${arg}`);
       if (path !== undefined) throw new Error("view accepts one input file");
       path = arg;
+    }
+    if (end || workflow || step) {
+      target ??= { field: end?.field ?? "sequence", value: 0 };
+      if (requireSummary || (end && (end.field !== target.field || end.value < target.value)))
+        throw new Error("incompatible range or summary");
+      if (end) target.end = end.value;
+      if (workflow) target.workflow = workflow;
+      if (step) target.step = step;
     }
     await withRecordingInput(path, io, async (input) =>
       view(

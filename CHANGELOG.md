@@ -5,6 +5,8 @@ Notable user-facing changes to `@0disoft/laqu` are recorded here. The project fo
 
 ## [Unreleased]
 
+- 3.15.0 Add bounded range and workflow replay with paged checkpoint lookup.
+
 - 3.14.0 Stream and verify merged producer recordings with bounded log retention.
 
 - 3.13.0 Explain workflow coverage independently of recording integrity.

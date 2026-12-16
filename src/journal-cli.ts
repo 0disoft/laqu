@@ -187,10 +187,12 @@ export async function journalCommand(args: readonly string[], io: CliIO) {
       return;
     }
     if (command === "index") {
+      const interval = Number(option("--interval") ?? 1024),
+        budget = Number(option("--max-index-bytes") ?? Number.MAX_SAFE_INTEGER);
       const [path] = files(1);
-      const { buildIndex } = await import("./seek.js");
-      const index = await buildIndex(path);
-      await save(path + ".laqu-index", [canonical(index)]);
+      const { buildIndex, indexLines } = await import("./seek.js");
+      const index = await buildIndex(path, interval, budget);
+      await save(path + ".laqu-index", indexLines(index, budget));
       await report({ checkpoints: index.data.points.length });
       return;
     }

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { stat, readFile } from "node:fs/promises";
+import { open, stat, readFile } from "node:fs/promises";
 import { createReadStream } from "node:fs";
 import { Readable } from "node:stream";
 import { scanLines, defaultMaxEventLineBytes, parseEvent } from "./event-decoder.js";
@@ -20,7 +20,19 @@ async function stamp(path: string) {
   return [s.ino, s.size, s.mtimeNs, s.ctimeNs].join("/");
 }
 const checksum = (value: unknown) => createHash("sha256").update(canonical(value)).digest("hex");
-export async function buildIndex(path: string) {
+export async function buildIndex(
+  path: string,
+  interval = 1024,
+  maxBytes = Number.MAX_SAFE_INTEGER,
+) {
+  if (
+    !Number.isSafeInteger(interval) ||
+    interval < 1 ||
+    !Number.isSafeInteger(maxBytes) ||
+    maxBytes < 1
+  )
+    throw new Error("invalid index limits");
+  let used = 0;
   const state = new Verifier();
   const data: Index = { stamp: await stamp(path), points: [] };
   let hash = createHash("sha256");
@@ -29,7 +41,7 @@ export async function buildIndex(path: string) {
     defaultMaxEventLineBytes,
   )) {
     const event: JournalEvent = JSON.parse(text);
-    if (state.sequence % 1024 === 0) {
+    if (state.sequence % interval === 0) {
       const prior = data.points.at(-1);
       if (prior) prior.hash = hash.digest("hex");
       hash = createHash("sha256");
@@ -41,6 +53,8 @@ export async function buildIndex(path: string) {
         active: state.checkpoint(),
         hash: "",
       });
+      used += Buffer.byteLength(canonical(data.points.at(-1)));
+      if (used > maxBytes) throw new Error("index exceeds budget");
     }
     hash.update(text).update("\n");
     state.apply(event, viewerEventLimits);
@@ -51,36 +65,146 @@ export async function buildIndex(path: string) {
   return { data, checksum: checksum(data) };
 }
 export interface Target {
+  end?: number;
+  workflow?: string;
+  step?: string;
   field: "sequence" | "elapsedMs";
   value: number;
 }
+type Directory = Omit<Point, "active"> & { start: number; size: number; digest: string };
+export function indexLines(index: Awaited<ReturnType<typeof buildIndex>>, maxBytes: number) {
+  let start = 0;
+  const blocks: string[] = [];
+  const points = index.data.points.map(({ active, ...p }) => {
+    const block = canonical(active),
+      size = Buffer.byteLength(block);
+    blocks.push(block);
+    const entry = { ...p, start, size, digest: checksum(active) };
+    start += size;
+    return entry;
+  });
+  const data = { stamp: index.data.stamp, points };
+  const header = canonical({ data, checksum: checksum(data) });
+  const length = Buffer.byteLength(header);
+  if (start + length + 16 > maxBytes) throw new Error("index exceeds budget");
+  return ["LQ2:" + String(length).padStart(12, "0"), header, ...blocks];
+}
+function locate(points: readonly Omit<Point, "active">[], target: Target) {
+  let lo = 0,
+    hi = points.length;
+  while (lo < hi) {
+    const mid = Math.floor((lo + hi) / 2);
+    const p = points[mid]!;
+    if (target.field === "sequence" ? p.sequence <= target.value : p.elapsedMs < target.value)
+      lo = mid + 1;
+    else hi = mid;
+  }
+  return lo - 1;
+}
 async function cached(path: string, target: Target) {
+  const name = path + ".laqu-index";
   try {
-    const { data, checksum: expected }: { data: Index; checksum: string } = JSON.parse(
-      await readFile(path + ".laqu-index", "utf8"),
-    );
-    if (data.stamp !== (await stamp(path)) || checksum(data) !== expected) return;
-    const i = data.points.findLastIndex((p) =>
-      target.field === "sequence" ? p.sequence <= target.value : p.elapsedMs < target.value,
-    );
-    if (i > 0) return data.points.slice(i);
-    return;
+    const file = await open(name, "r");
+    try {
+      const size = (await file.stat()).size;
+      async function read(pos: number, n: number) {
+        if (!Number.isSafeInteger(n) || n < 0 || pos + n > size || n > 67108864)
+          throw new Error("invalid cache range");
+        const b = Buffer.alloc(n);
+        if ((await file.read(b, 0, n, pos)).bytesRead !== n) throw new Error("short index");
+        return b.toString();
+      }
+      const prefix = await read(0, 16);
+      if (prefix.startsWith("LQ2:")) {
+        const n = Number(prefix.slice(4));
+        const {
+          data,
+          checksum: expected,
+        }: { data: { stamp: string; points: Directory[] }; checksum: string } = JSON.parse(
+          await read(16, n),
+        );
+        if (data.stamp !== (await stamp(path)) || checksum(data) !== expected) return;
+        const i = locate(data.points, target);
+        if (i <= 0) return;
+        const first = data.points[i]!;
+        const active: TaskData[] = JSON.parse(await read(16 + n + first.start, first.size));
+        if (checksum(active) !== first.digest) return;
+        return { points: data.points.slice(i), active };
+      }
+      if (size > 67108864) return;
+      const { data, checksum: expected }: { data: Index; checksum: string } = JSON.parse(
+        await readFile(name, "utf8"),
+      );
+      if (data.stamp !== (await stamp(path)) || checksum(data) !== expected) return;
+      const i = locate(data.points, target);
+      return i > 0 ? { points: data.points.slice(i), active: data.points[i]!.active } : undefined;
+    } finally {
+      await file.close();
+    }
   } catch {
     return;
   }
 }
 async function* seek(path: string | undefined, input: Source, target: Target, limit: number) {
-  const points =
+  const cache =
     path && path !== "-" && limit === defaultMaxEventLineBytes
       ? await cached(path, target)
       : undefined;
-  if (!points) {
-    for await (const { event, projection } of readEventRecords(input, { maxLineBytes: limit }))
-      if (event[target.field] >= target.value && projection) yield canonical(projection);
+  const shown = new Set<string>();
+  const parents = new Map<string, TaskData>();
+  const partial =
+    target.end !== undefined || target.workflow !== undefined || target.step !== undefined;
+  function* select(event: JournalEvent, projection: import("./events.js").LaquEvent | undefined) {
+    if (!projection) return;
+    if (!partial) {
+      if (event[target.field] >= target.value) yield canonical(projection);
+      return;
+    }
+    if (projection.type === "summary") return;
+    const filtered = target.workflow !== undefined || target.step !== undefined;
+    if (projection.type === "task") {
+      const t = projection.task;
+      if (event.type === "task.finished") {
+        parents.delete(t.id);
+        shown.delete(t.id);
+      } else parents.set(t.id, t);
+      if (event[target.field] < target.value) return;
+      if (
+        filtered &&
+        (!t.workflowStep ||
+          (target.workflow !== undefined && t.workflowStep.workflowKey !== target.workflow) ||
+          (target.step !== undefined && t.workflowStep.stepId !== target.step))
+      )
+        return;
+      const ancestors = [];
+      let parent = t.parentId;
+      const visited = new Set<string>();
+      while (parent && !shown.has(parent) && !visited.has(parent)) {
+        visited.add(parent);
+        const ancestor = parents.get(parent);
+        if (!ancestor) break;
+        ancestors.push(ancestor);
+        parent = ancestor.parentId;
+      }
+      for (const task of ancestors.reverse()) {
+        shown.add(task.id);
+        yield canonical({ ...projection, task });
+      }
+      if (event.type !== "task.finished") shown.add(t.id);
+      yield canonical(projection);
+    } else if (!filtered && event[target.field] >= target.value) yield canonical(projection);
+  }
+  if (!cache) {
+    for await (const { event, projection } of readEventRecords(input, { maxLineBytes: limit })) {
+      if (target.end !== undefined && event[target.field] > target.end) return;
+      yield* select(event, projection);
+    }
     return;
   }
+  const { points, active } = cache;
   const first = points[0]!;
-  const tasks = new Map(first.active.map((t) => [t.id, t]));
+  for (const t of active) parents.set(t.id, t);
+  const tasks = new Map(active.map((t) => [t.id, t]));
   let sequence = first.sequence;
   let hash = createHash("sha256");
   let i = 0;
@@ -92,6 +216,10 @@ async function* seek(path: string | undefined, input: Source, target: Target, li
     if (points[i + 1]?.sequence === sequence || e.type === "run.finished") {
       if (hash.digest("hex") !== points[i++]?.hash) throw new Error("index block mismatch");
       hash = createHash("sha256");
+    }
+    if (target.end !== undefined && e[target.field] > target.end) {
+      if (points[i]?.sequence === sequence || e.type === "run.finished") return;
+      continue;
     }
     let payload: object | undefined;
     if (e.type === "task.started") {
@@ -110,8 +238,9 @@ async function* seek(path: string | undefined, input: Source, target: Target, li
     }
     if (e.type === "log.recorded") payload = { type: "log", message: e.message };
     if (e.type === "run.finished") payload = { type: "summary", tasks: e.tasks };
-    if (payload && e[target.field] >= target.value)
-      yield canonical(
+    if (payload)
+      yield* select(
+        e,
         parseEvent(
           JSON.stringify({ schema: e.schema, version: 1, createdAt: e.createdAt, ...payload }),
           viewerEventLimits,
