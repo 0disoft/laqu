@@ -83,7 +83,7 @@ export function manifest(m: Manifest) {
     new Set(m.producers).size !== m.producers.length
   )
     throw new Error("invalid producer manifest");
-  m.producers.forEach(key);
+  for (const producer of m.producers) key(producer);
   if (m.causes !== undefined) {
     if (!Array.isArray(m.causes)) throw new Error("invalid causes");
     for (const ref of m.causes)
@@ -252,7 +252,7 @@ export class Journal {
     key(plan.workflowKey);
     key(plan.invocationKey);
     if (!Array.isArray(plan.workflowPath)) throw new Error("invalid workflow path");
-    plan.workflowPath.forEach(key);
+    for (const segment of plan.workflowPath) key(segment);
     plan.steps.forEach((s) => key(s.id));
     const id = JSON.stringify([plan.workflowKey, plan.workflowPath, plan.invocationKey]);
     if (this.plans.has(id)) throw new Error("repeated workflow needs a distinct invocationKey");

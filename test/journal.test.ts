@@ -48,6 +48,36 @@ async function sample(options: RuntimeOptions = {}) {
   );
   return finish();
 }
+test("sparse producer and workflow keys are rejected before writing invalid records", async () => {
+  const sparse: string[] = [];
+  sparse[1] = "main";
+  await assert.rejects(
+    capture({ recordingManifest: { runId: "run", producerId: "main", producers: sparse } }),
+    /expected nonblank recording key/,
+  );
+  const { runtime, finish } = await capture();
+  let calls = 0;
+  const steps = [
+    {
+      id: "build",
+      title: "Build",
+      task() {
+        calls++;
+      },
+    },
+  ];
+  await assert.rejects(
+    runtime.workflow(steps, { recordingKey: "ci", workflowPath: sparse }),
+    /expected nonblank recording key/,
+  );
+  assert.equal(calls, 0);
+  await runtime.workflow(steps, { recordingKey: "ci", workflowPath: ["main"] });
+  const text = await finish();
+  assert.equal(calls, 1);
+  assert.equal(events(text).filter((e) => e.type === "workflow.declared").length, 1);
+  assert.equal((await inspectRecording(source(text))).integrity, "verified");
+});
+
 test("v2 journals seal empty runs and actual retry transitions", async () => {
   const empty = await (await capture({ format: "json" })).finish();
   assert.deepEqual(
