@@ -5,6 +5,8 @@ Notable user-facing changes to `@0disoft/laqu` are recorded here. The project fo
 
 ## [Unreleased]
 
+- 3.34.0 Load LQ3 checkpoint pages on demand.
+
 - 3.33.0 Expose opt-in output and journal statistics.
 
 - 3.32.0 Bound analysis evidence and expose section completeness.

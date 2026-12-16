@@ -107,3 +107,31 @@ test("journal diagnostics count bytes without changing recorded events", async (
   await off.close();
   assert.equal(getOutputStats(off.runtime), undefined);
 });
+import { mkdtemp, writeFile, rm } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { writeIndex, seekInput, type SeekInfo } from "../src/seek.js";
+test("paged seek visits only consumed pages and verifies cross-page ranges", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "laqu-pages-"));
+  try {
+    const t = createTestRecording();
+    for (let i = 0; i < 400; i++) t.runtime.log("row" + i);
+    await t.close();
+    const path = join(dir, "run"),
+      text = t.stderr.text();
+    await writeFile(path, text);
+    await writeIndex(path, 1, 1000000);
+    for (const end of [20, 134, 400]) {
+      const target = { field: "sequence" as const, value: 10, end };
+      const info: SeekInfo = { format: "", pages: 0, offset: 0, restored: 0, reason: null };
+      assert.deepEqual(
+        await seekInput(path, source("bad"), target, undefined, info).toArray(),
+        await seekInput(undefined, source(text), target).toArray(),
+      );
+      assert.equal(info.pages, Math.ceil(end / 128));
+      assert.equal(info.format, "LQ3");
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

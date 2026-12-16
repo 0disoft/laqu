@@ -56,6 +56,7 @@ export function runViewCommand(args: readonly string[], io: CliIO): Promise<numb
     let target: import("./seek.js").Target | undefined;
     let end: import("./seek.js").Target | undefined;
     let workflow: string | undefined, step: string | undefined;
+    let seekInfo = false;
     let plain = false;
     let requireSummary = false;
     let maxRows = 12;
@@ -99,6 +100,10 @@ export function runViewCommand(args: readonly string[], io: CliIO): Promise<numb
         else target = { field: time ? "elapsedMs" : "sequence", value };
         continue;
       }
+      if (!literal && arg === "--seek-info") {
+        seekInfo = true;
+        continue;
+      }
       if (!literal && arg === "--plain") {
         plain = true;
         continue;
@@ -127,15 +132,19 @@ export function runViewCommand(args: readonly string[], io: CliIO): Promise<numb
       if (workflow) target.workflow = workflow;
       if (step) target.step = step;
     }
+    const info: import("./seek.js").SeekInfo | undefined = seekInfo
+      ? { format: "sequential", pages: 0, offset: 0, restored: 0, reason: "no-target" }
+      : undefined;
     await withRecordingInput(path, io, async (input) =>
       view(
         target
-          ? (await import("./seek.js")).seekInput(path, input, target, limits.maxLineBytes)
+          ? (await import("./seek.js")).seekInput(path, input, target, limits.maxLineBytes, info)
           : input,
         io,
         { plain, maxRows, ...limits, requireSummary, projected: target !== undefined },
       ),
     );
+    if (info) await message(io.stderr, JSON.stringify(info));
   });
 }
 

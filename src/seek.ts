@@ -102,7 +102,14 @@ function locate(points: readonly Pick<Point, "sequence" | "elapsedMs">[], target
   }
   return lo - 1;
 }
-async function cached(path: string, target: Target) {
+export interface SeekInfo {
+  format: string;
+  pages: number;
+  offset: number;
+  restored: number;
+  reason: string | null;
+}
+async function cached(path: string, target: Target, info?: SeekInfo) {
   const name = path + ".laqu-index";
   try {
     const file = await open(name, "r");
@@ -118,31 +125,26 @@ async function cached(path: string, target: Target) {
       const prefix = await read(0, 16);
       if (prefix.startsWith("LQ3:")) {
         const root = await directory(size, read);
-        if (root.stamp !== (await stamp(path))) return;
-        const page = locate(root.pages, target);
-        if (page < 0) return;
-        const points: Directory[] = [];
-        for (let j = page; j < root.pages.length; j++) {
-          const block = root.pages[j]!;
-          const entries: Directory[] = JSON.parse(await read(block.start, block.size));
-          if (checksum(entries) !== block.digest) return;
-          // The next sequence delimits the last checkpoint block for hash verification.
-          if (
-            target.end !== undefined &&
-            points.length &&
-            points.at(-1)![target.field] > target.end
-          ) {
-            points.push(entries[0]!);
-            break;
-          }
-          points.push(...entries);
+        if (root.stamp !== (await stamp(path))) {
+          if (info) info.reason = "stale";
+          return;
         }
+        const page = locate(root.pages, target);
+        if (page < 0) {
+          if (info) info.reason = "before-first-checkpoint";
+          return;
+        }
+        const initial = root.pages[page]!;
+        const points: Directory[] = JSON.parse(await read(initial.start, initial.size));
+        if (checksum(points) !== initial.digest) return;
+        if (info) info.pages++;
         const i = locate(points, target);
         if (i < 0) return;
         const first = points[i]!;
         const active: TaskData[] = JSON.parse(await read(first.start, first.size));
         if (checksum(active) !== first.digest) return;
-        return { points: points.slice(i), active };
+        const remaining = root.pages.slice(page + 1);
+        return { format: "LQ3", points: points.slice(i), active, remaining };
       }
       if (prefix.startsWith("LQ2:")) {
         const n = Number(prefix.slice(4));
@@ -158,7 +160,7 @@ async function cached(path: string, target: Target) {
         const first = data.points[i]!;
         const active: TaskData[] = JSON.parse(await read(16 + n + first.start, first.size));
         if (checksum(active) !== first.digest) return;
-        return { points: data.points.slice(i), active };
+        return { format: "LQ2", points: data.points.slice(i), active };
       }
       if (size > 67108864) return;
       const { data, checksum: expected }: { data: Index; checksum: string } = JSON.parse(
@@ -166,18 +168,51 @@ async function cached(path: string, target: Target) {
       );
       if (data.stamp !== (await stamp(path)) || checksum(data) !== expected) return;
       const i = locate(data.points, target);
-      return i >= 0 ? { points: data.points.slice(i), active: data.points[i]!.active } : undefined;
+      return i >= 0
+        ? { format: "legacy", points: data.points.slice(i), active: data.points[i]!.active }
+        : undefined;
     } finally {
       await file.close();
     }
-  } catch {
+  } catch (error) {
+    if (info && error instanceof Error && "code" in error && error.code === "ENOENT")
+      info.reason = "missing";
     return;
   }
 }
-async function* seek(path: string | undefined, input: Source, target: Target, limit: number) {
+async function loadPage(path: string, page: Page) {
+  const file = await open(path + ".laqu-index", "r");
+  try {
+    if (!Number.isSafeInteger(page.size) || page.size < 1 || page.size > 67108864)
+      throw new Error("invalid page size");
+    const buffer = Buffer.alloc(page.size);
+    if ((await file.read(buffer, 0, page.size, page.start)).bytesRead !== page.size)
+      throw new Error("short index");
+    const entries: Directory[] = JSON.parse(buffer.toString());
+    if (checksum(entries) !== page.digest || entries[0]?.sequence !== page.sequence)
+      throw new Error("invalid directory page");
+    return entries;
+  } finally {
+    await file.close();
+  }
+}
+async function* seek(
+  path: string | undefined,
+  input: Source,
+  target: Target,
+  limit: number,
+  info?: SeekInfo,
+) {
+  if (info)
+    info.reason =
+      !path || path === "-"
+        ? "stdin"
+        : limit !== defaultMaxEventLineBytes
+          ? "custom-limit"
+          : "invalid-cache";
   const cache =
     path && path !== "-" && limit === defaultMaxEventLineBytes
-      ? await cached(path, target)
+      ? await cached(path, target, info)
       : undefined;
   const shown = new Set<string>();
   const parents = new Map<string, TaskData>();
@@ -230,7 +265,17 @@ async function* seek(path: string | undefined, input: Source, target: Target, li
     }
     return;
   }
-  const { points, active } = cache;
+  const { active } = cache;
+  let points = cache.points;
+  const pages = "remaining" in cache ? cache.remaining : undefined;
+  let pageIndex = 0;
+  if (info)
+    Object.assign(info, {
+      format: cache.format,
+      offset: points[0]!.offset,
+      restored: active.length,
+      reason: null,
+    });
   const first = points[0]!;
   for (const t of active) parents.set(t.id, t);
   const tasks = new Map(active.map((t) => [t.id, t]));
@@ -242,14 +287,21 @@ async function* seek(path: string | undefined, input: Source, target: Target, li
     const e: JournalEvent = JSON.parse(text);
     if (e.sequence !== sequence++) throw new Error("index sequence mismatch");
     hash.update(text).update("\n");
-    if (points[i + 1]?.sequence === sequence || e.type === "run.finished") {
+    const boundary =
+      (points[i + 1]?.sequence ?? pages?.[pageIndex]?.sequence) === sequence ||
+      e.type === "run.finished";
+    if (boundary) {
       if (hash.digest("hex") !== points[i++]?.hash) throw new Error("index block mismatch");
       hash = createHash("sha256");
     }
-    if (target.end !== undefined && e[target.field] > target.end) {
-      if (points[i]?.sequence === sequence || e.type === "run.finished") return;
-      continue;
+    if (target.end !== undefined && e[target.field] > target.end && boundary) return;
+    if (i === points.length && pages?.[pageIndex]) {
+      points.length = 0;
+      points = await loadPage(path!, pages[pageIndex++]!);
+      i = 0;
+      if (info) info.pages++;
     }
+    if (target.end !== undefined && e[target.field] > target.end) continue;
     let payload: object | undefined;
     if (e.type === "task.started") {
       tasks.set(e.task.id, e.task);
@@ -276,15 +328,17 @@ async function* seek(path: string | undefined, input: Source, target: Target, li
         ),
       );
   }
-  if (i !== points.length) throw new Error("truncated indexed input");
+  if (i !== points.length || pageIndex !== (pages?.length ?? 0))
+    throw new Error("truncated indexed input");
 }
 export function seekInput(
   path: string | undefined,
   input: Source,
   target: Target,
   limit = defaultMaxEventLineBytes,
+  info?: SeekInfo,
 ) {
-  return Readable.from(seek(path, input, target, limit));
+  return Readable.from(seek(path, input, target, limit, info));
 }
 
 import { publish, save, rollbackFile } from "./artifacts.js";
