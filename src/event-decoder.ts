@@ -68,6 +68,7 @@ export async function* scanEventRecords(
   source: AsyncIterable<Uint8Array | string>,
   maxLineBytes: number,
   limits: EventFieldLimits,
+  byteMode: "source" | "retained" = "source",
 ): AsyncGenerator<EventRecord> {
   let verifier: Verifier | undefined;
   let legacy = false;
@@ -77,7 +78,13 @@ export async function* scanEventRecords(
       if (raw?.version === 2 && !legacy) {
         verifier ??= new Verifier();
         const event = verifier.apply(raw, limits);
-        if (event) yield { event, line: record.line, bytes: record.bytes };
+        if (event) {
+          const bytes =
+            byteMode === "retained" && event.type === "task"
+              ? Buffer.byteLength(JSON.stringify(event))
+              : record.bytes;
+          yield { event, line: record.line, bytes };
+        }
       } else {
         if (verifier) throw new Error("mixed event versions");
         legacy = true;

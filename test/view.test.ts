@@ -129,6 +129,35 @@ test("viewer can raise its UTF-8 line limit while preserving display validation 
   ok(invalid.stderr.text().includes("line 1: invalid title"));
 });
 
+test("native updates charge the restored task without changing reader line bytes", async () => {
+  const t = createTestRecording();
+  const job = t.runtime.createTask("a".repeat(1000));
+  job.setMessage("b".repeat(1000));
+  job.succeed();
+  await t.close();
+  const lines = t.stderr.text().trim().split("\n").slice(0, 3);
+  const input = lines.join("\n");
+  const compat = await import("../src/compat.js");
+  const records = [];
+  for await (const record of compat.readEventRecords(Readable.from([input]))) records.push(record);
+  const update = records.at(-1)!;
+  strictEqual(update.bytes, Buffer.byteLength(lines[2]!));
+  const restored = Buffer.byteLength(JSON.stringify(update.event));
+  ok(lines.every((line) => Buffer.byteLength(line) < restored - 1));
+  await rejects(
+    compat.inspectRecording(Readable.from([input]), { maxRetainedBytes: restored - 1 }),
+    /retention limit/,
+  );
+  for (const limit of [restored - 1, restored]) {
+    const streams = io(input);
+    strictEqual(
+      await runViewCommand(["view", "--plain", "--max-retained-bytes", String(limit)], streams),
+      limit === restored ? 0 : 2,
+    );
+    if (limit < restored) ok(streams.stderr.text().includes("retained bytes exceed"));
+  }
+});
+
 test("viewer byte retention evicts old terminal tasks and rejects an oversized active set", async () => {
   const first = task("작업1", "succeeded");
   const second = task("작업2", "succeeded");

@@ -17,5 +17,5 @@ export function readViewEventRecords(
   source: AsyncIterable<Uint8Array | string>,
   maxLineBytes = defaultMaxEventLineBytes,
 ) {
-  return scanEventRecords(source, maxLineBytes, viewerEventLimits);
+  return scanEventRecords(source, maxLineBytes, viewerEventLimits, "retained");
 }

@@ -1,4 +1,4 @@
-import { readEventRecords } from "./event-decoder.js";
+import { defaultMaxEventLineBytes, scanEventRecords } from "./event-decoder.js";
 import type { LaquEvent } from "./events.js";
 import { isNewStepFailure, recordingComparisonEvidence } from "./recording-policy.js";
 import {
@@ -216,7 +216,7 @@ async function readRecordingState(
   const {
     maxTasks = defaultMaxRecordingTasks,
     maxRetainedBytes = defaultMaxRetainedBytes,
-    maxLineBytes,
+    maxLineBytes = defaultMaxEventLineBytes,
     signal,
   } = options;
   if (!Number.isSafeInteger(maxTasks) || maxTasks < 1)
@@ -227,7 +227,9 @@ async function readRecordingState(
   const state = new RecordingState({ maxTasks, maxBytes: maxRetainedBytes });
   signal?.throwIfAborted();
   try {
-    const reader = readEventRecords(source, maxLineBytes === undefined ? {} : { maxLineBytes });
+    if (!Number.isSafeInteger(maxLineBytes) || maxLineBytes < 1)
+      throw new RangeError("maxLineBytes must be a positive safe integer");
+    const reader = scanEventRecords(source, maxLineBytes, {}, "retained");
     for await (const record of reader) {
       signal?.throwIfAborted();
       const task =
