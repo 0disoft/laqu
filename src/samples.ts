@@ -372,18 +372,31 @@ export function timingTrend(
   key(stepId);
   if (!Number.isSafeInteger(window) || window < 1) throw new Error("expected positive window");
   const b = validateRecordingTimingBaseline(input);
-  const stats = (rows: Sample[], id: string) => {
-    const points = rows.flatMap((row) =>
-      row.measurements.filter((m) => stepKey(m) === id).map((m) => m.executionMs),
-    );
-    if (!points.length) return null;
+  const groupWindow = (rows: Sample[]) => {
+    const groups = new Map<string, number[]>();
+    for (const row of rows) {
+      for (const m of row.measurements) {
+        if (m.workflowKey !== workflowKey || m.stepId !== stepId) continue;
+        const id = stepKey(m);
+        const points = groups.get(id);
+        if (points) points.push(m.executionMs);
+        else groups.set(id, [m.executionMs]);
+      }
+    }
+    return { groups, from: rows[0]?.startedAt, to: rows.at(-1)?.startedAt };
+  };
+  const before = groupWindow(b.samples.slice(-2 * window, -window));
+  const after = groupWindow(b.samples.slice(-window));
+  const stats = ({ groups, from, to }: ReturnType<typeof groupWindow>, id: string) => {
+    const points = groups.get(id);
+    if (!points) return null;
     const value = median(points);
     return {
       count: points.length,
       medianMs: value,
       madMs: median(points.map((n) => Math.abs(n - value))),
-      from: rows[0]?.startedAt,
-      to: rows.at(-1)?.startedAt,
+      from,
+      to,
     };
   };
 
@@ -391,8 +404,8 @@ export function timingTrend(
     .filter((s) => s.workflowKey === workflowKey && s.stepId === stepId)
     .map((step) => {
       const id = stepKey(step);
-      const previous = stats(b.samples.slice(-2 * window, -window), id),
-        current = stats(b.samples.slice(-window), id);
+      const previous = stats(before, id),
+        current = stats(after, id);
       const deltaMs =
         previous?.count === window && current?.count === window
           ? current.medianMs - previous.medianMs
