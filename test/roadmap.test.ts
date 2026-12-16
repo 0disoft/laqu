@@ -238,6 +238,52 @@ test("message deltas restore sampled direct progress before the task finishes", 
   }
 });
 
+test("balanced recording measures time and ratio from the last emitted update", async () => {
+  const t = createTestRecording({
+    recording: { detail: "balanced", minIntervalMs: 80, minRatioChange: 0.25 },
+  });
+  const task = t.runtime.createTask("copy", { total: 16 });
+  t.clock.advance(79);
+  task.setCompleted(1);
+  t.clock.advance(1);
+  task.setCompleted(2);
+  t.clock.advance(10);
+  task.setCompleted(5);
+  task.setCompleted(6);
+  task.setCompleted(3);
+  task.setCompleted(2);
+  t.clock.advance(79);
+  task.setCompleted(3);
+  t.clock.advance(1);
+  task.setCompleted(4);
+  task.setRatio(0.25);
+  task.setIndeterminate();
+  task.setRatio(0.5);
+  task.setRatio(0.5625);
+  task.succeed();
+  await t.close();
+
+  const events = t.events();
+  const updates = events
+    .filter((e) => e.type === "task.updated")
+    .map((e) => {
+      const p = e.changes.ownProgress;
+      assert.ok(p);
+      return [e.elapsedMs, p.kind, "ratio" in p ? p.ratio : null];
+    });
+  assert.deepEqual(updates, [
+    [80, "determinate", 0.125],
+    [90, "determinate", 0.375],
+    [90, "determinate", 0.125],
+    [170, "determinate", 0.25],
+    [170, "ratio", 0.25],
+    [170, "indeterminate", null],
+    [170, "ratio", 0.5],
+  ]);
+  const end = events.find((e) => e.type === "task.finished");
+  assert.deepEqual(end?.task.ownProgress, { kind: "ratio", ratio: 0.5625, overrun: false });
+});
+
 test("recording detail preserves the terminal snapshot and messages", async () => {
   for (const detail of ["full", "balanced", "lifecycle"] as const) {
     const t = createTestRecording({ recording: { detail } });
