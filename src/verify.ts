@@ -10,7 +10,8 @@ import {
   type Plan,
 } from "./journal.js";
 import {
-  parseEvent,
+  decodeEvent,
+  string as textField,
   scanLines,
   defaultMaxEventLineBytes,
   type EventFieldLimits,
@@ -52,7 +53,11 @@ export class Verifier {
   get digest() {
     return this.hash.copy().digest("hex");
   }
-  apply(e: JournalEvent, limits: EventFieldLimits = {}): LaquEvent | undefined {
+  apply(
+    e: JournalEvent,
+    limits: EventFieldLimits = {},
+    mode: "all" | "analysis" | "native" = "all",
+  ): LaquEvent | undefined {
     check(
       e?.schema === "laqu.event" && e.version === 2 && !this.closed,
       "invalid envelope or closed run",
@@ -72,7 +77,7 @@ export class Verifier {
       "invalid run identity",
     );
     const base = { schema: e.schema, version: 1, createdAt: e.createdAt };
-    const decode = (data: object) => parseEvent(JSON.stringify({ ...base, ...data }), limits);
+    const decode = (data: object) => decodeEvent({ ...base, ...data }, limits);
     let projected: LaquEvent | undefined;
     if (e.type === "run.started") {
       manifest({ ...e });
@@ -85,7 +90,7 @@ export class Verifier {
       }
     } else if (this.legacy) {
       check(e.type === "legacy.snapshot");
-      projected = parseEvent(JSON.stringify(e.event), limits);
+      projected = decodeEvent(e.event, limits);
     } else
       switch (e.type) {
         case "workflow.declared": {
@@ -186,7 +191,8 @@ export class Verifier {
           break;
         }
         case "log.recorded":
-          projected = decode({ type: "log", message: e.message });
+          if (mode === "all") projected = decode({ type: "log", message: e.message });
+          else textField(e.message, "message", limits.log ?? limits.text ?? Infinity);
           break;
         case "run.finished":
           check(
@@ -202,10 +208,24 @@ export class Verifier {
         default:
           throw new Error("unknown journal event");
       }
-    this.hash.update(canonical(e));
+    if (e.type === "log.recorded" && Object.keys(e).length === 9) {
+      this.hash.update(
+        JSON.stringify({
+          createdAt: e.createdAt,
+          elapsedMs: e.elapsedMs,
+          message: e.message,
+          producerId: e.producerId,
+          runId: e.runId,
+          schema: e.schema,
+          sequence: e.sequence,
+          type: e.type,
+          version: e.version,
+        }) + "\n",
+      );
+    } else this.hash.update(canonical(e));
     this.sequence = e.sequence;
     this.elapsedMs = e.elapsedMs;
-    return projected;
+    return mode === "native" ? undefined : projected;
   }
 }
 export type Source = AsyncIterable<string | Uint8Array>;
@@ -213,6 +233,7 @@ export async function* readEventRecords(
   source: Source,
   options: EventReaderOptions = {},
   state = new Verifier(),
+  mode: "all" | "analysis" | "native" = "all",
 ) {
   const { maxLineBytes = defaultMaxEventLineBytes, maxFieldChars, maxTaskDepth } = options;
   for (const n of [maxLineBytes - 1, maxFieldChars, maxTaskDepth])
@@ -221,7 +242,7 @@ export async function* readEventRecords(
   for await (const { line, bytes, text } of scanLines(source, maxLineBytes)) {
     try {
       const event: JournalEvent = JSON.parse(text);
-      const projection = state.apply(event, { text: maxFieldChars, depth: maxTaskDepth });
+      const projection = state.apply(event, { text: maxFieldChars, depth: maxTaskDepth }, mode);
       yield { event, line, bytes, projection };
     } catch (error) {
       throw new Error(

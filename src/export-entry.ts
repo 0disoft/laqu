@@ -44,7 +44,7 @@ export async function* exportTraceRecords(
   const deps = new Map<string, readonly string[]>();
   let anchor = 0n,
     traceId = "";
-  for await (const { event: e } of readEventRecords(source, {}, state)) {
+  for await (const { event: e } of readEventRecords(source, {}, state, "native")) {
     if (e.type === "run.started") {
       if (e.legacy) throw new Error("native recording required");
       anchor = ns(e.createdAt) - ns(e.elapsedMs);

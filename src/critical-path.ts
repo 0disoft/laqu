@@ -46,7 +46,7 @@ interface Group {
 export async function workflowProfiles(source: Source) {
   const state = new Verifier(),
     groups = new Map<number, Group>();
-  for await (const { event: e } of readEventRecords(source, {}, state)) {
+  for await (const { event: e } of readEventRecords(source, {}, state, "native")) {
     if (e.type === "workflow.declared")
       groups.set(e.sequence, {
         metrics: new Map(),

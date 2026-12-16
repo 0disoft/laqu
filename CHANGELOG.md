@@ -5,6 +5,8 @@ Notable user-facing changes to `@0disoft/laqu` are recorded here. The project fo
 
 ## [Unreleased]
 
+- 3.22.0 Validate decoded fields directly and omit unused projections.
+
 - 3.21.0 Scope native policy rules to workflowPath and invocationKey.
 
 - 3.20.0 Unify declared and observed workflow evidence.

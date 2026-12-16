@@ -25,7 +25,7 @@ async function* merge(
     const state = new Verifier();
     let start: Part["head"] | undefined;
     const cache: string[] = [];
-    for await (const { event } of readEventRecords(input(), {}, state)) {
+    for await (const { event } of readEventRecords(input(), {}, state, "native")) {
       if (event.type === "run.started") start = event;
       if (singleUse) cache.push(canonical(event));
     }
@@ -113,7 +113,7 @@ async function* merge(
       }),
     });
     const replay = new Verifier();
-    for await (const { event: e } of readEventRecords(part.replay(), {}, replay)) {
+    for await (const { event: e } of readEventRecords(part.replay(), {}, replay, "native")) {
       const origin = {
         producerId: e.producerId,
         sequence: e.sequence,

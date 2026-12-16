@@ -89,13 +89,18 @@ export async function analyze(
   for (const n of [maxTasks, maxRetainedBytes, maxStepTasks, maxStepBytes])
     if (!Number.isSafeInteger(n) || n < 1) throw new Error("invalid retention limit");
   const state = new RecordingState({ maxTasks, maxBytes: maxRetainedBytes });
-  for await (const { event, projection, line } of readEventRecords(source, options, verifier)) {
+  for await (const { event, projection, line } of readEventRecords(
+    source,
+    options,
+    verifier,
+    "analysis",
+  )) {
     signal?.throwIfAborted();
     if (projection)
       state.applyRecord({
         event: projection,
         line,
-        bytes: Buffer.byteLength(JSON.stringify(projection)),
+        bytes: projection.type === "task" ? Buffer.byteLength(JSON.stringify(projection)) : 0,
       });
     peakActive = Math.max(peakActive, verifier.activeTasks);
     if (event.type === "attempt.started") {

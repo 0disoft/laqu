@@ -61,3 +61,18 @@ test("preflight respects exact selectors and optional strict coverage", async ()
     /overlapping/,
   );
 });
+
+test("native reader validates fields even without projections", async () => {
+  const text = await run();
+  await assert.rejects(
+    api.inspectRecording(source(text.replace('"title":"a"', '"title":12'))),
+    /invalid title/,
+  );
+  const t = createTestRecording();
+  t.runtime.log("hi");
+  await t.close();
+  await assert.rejects(
+    api.inspectRecording(source(t.stderr.text().replace('"message":"hi"', '"message":0'))),
+    /invalid message/,
+  );
+});

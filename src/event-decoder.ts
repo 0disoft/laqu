@@ -81,7 +81,7 @@ export async function* scanEventRecords(
       } else {
         if (verifier) throw new Error("mixed event versions");
         legacy = true;
-        yield { event: parseEvent(record.text, limits), line: record.line, bytes: record.bytes };
+        yield { event: decodeEvent(raw, limits), line: record.line, bytes: record.bytes };
       }
     } catch (error) {
       throw new Error(
@@ -189,13 +189,16 @@ async function* byteChunks(source: AsyncIterable<Uint8Array | string>): AsyncGen
 }
 
 export function parseEvent(text: string, limits: EventFieldLimits = {}): LaquEvent {
-  const textLimit = limits.text ?? Infinity;
   let raw: unknown;
   try {
     raw = JSON.parse(text);
   } catch {
     throw new Error("invalid JSON");
   }
+  return decodeEvent(raw, limits);
+}
+export function decodeEvent(raw: unknown, limits: EventFieldLimits = {}): LaquEvent {
+  const textLimit = limits.text ?? Infinity;
   const event = object(raw);
   if (event["schema"] !== LAQU_EVENT_SCHEMA || event["version"] !== LAQU_EVENT_SCHEMA_VERSION)
     throw new Error("unsupported event schema or version");
@@ -294,7 +297,7 @@ function object(value: unknown): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
-function string(value: unknown, field: string, limit: number): string {
+export function string(value: unknown, field: string, limit: number): string {
   if (typeof value !== "string" || value.length > limit) throw new Error(`invalid ${field}`);
   return value;
 }

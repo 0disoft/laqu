@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { open, stat, readFile } from "node:fs/promises";
 import { createReadStream } from "node:fs";
 import { Readable } from "node:stream";
-import { scanLines, defaultMaxEventLineBytes, parseEvent } from "./event-decoder.js";
+import { scanLines, defaultMaxEventLineBytes, decodeEvent } from "./event-decoder.js";
 import { type JournalEvent, type TaskData, canonical } from "./journal.js";
 import { Verifier, readEventRecords, type Source } from "./verify.js";
 import { viewerEventLimits } from "./view-parse.js";
@@ -241,8 +241,8 @@ async function* seek(path: string | undefined, input: Source, target: Target, li
     if (payload)
       yield* select(
         e,
-        parseEvent(
-          JSON.stringify({ schema: e.schema, version: 1, createdAt: e.createdAt, ...payload }),
+        decodeEvent(
+          { schema: e.schema, version: 1, createdAt: e.createdAt, ...payload },
           viewerEventLimits,
         ),
       );
