@@ -246,13 +246,22 @@ export async function journalCommand(args: readonly string[], io: CliIO) {
         }
         if (batch) yield batch;
       }
-      const temp = path + "." + randomUUID() + ".tmp";
-      await save(temp, lines());
-      try {
-        await link(temp, path);
-      } finally {
-        await unlink(temp);
-      }
+      await publish(path, lines());
+      return;
+    }
+    if (command === "export") {
+      const path = output();
+      if (option("--format") !== "otlp-json") throw new Error("expected --format otlp-json");
+      const options = {
+        logs: flag("--include-logs"),
+        messages: flag("--include-messages"),
+        titles: flag("--include-titles"),
+        locations: flag("--include-locations"),
+        environment: flag("--include-environment"),
+      };
+      const [name] = files(1);
+      const { traceJson } = await import("./export-entry.js");
+      await publish(path, traceJson(input(name), options));
       return;
     }
     if (command === "baseline") {
@@ -436,4 +445,14 @@ export async function journalCommand(args: readonly string[], io: CliIO) {
     if (result?.status === "regression") return 1;
     return;
   });
+}
+
+async function publish(path: string, lines: AsyncIterable<string>) {
+  const temp = path + "." + randomUUID() + ".tmp";
+  await save(temp, lines);
+  try {
+    await link(temp, path);
+  } finally {
+    await unlink(temp);
+  }
 }

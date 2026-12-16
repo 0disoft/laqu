@@ -280,3 +280,7 @@ import {
 const nativeCapture = createTestRecording();
 const nativeEvents = nativeCapture.events();
 void (() => [assertRunFinished(nativeEvents), assertAttemptSequence(nativeEvents, "task-1", [])]);
+
+import { exportTraceRecords, type TraceSpan } from "@0disoft/laqu/export";
+const traceSpans: AsyncIterable<TraceSpan> = exportTraceRecords(Readable.from([]));
+void traceSpans;

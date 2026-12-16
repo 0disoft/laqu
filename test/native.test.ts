@@ -241,3 +241,28 @@ test("path comparison separates queue, execution and retries", async () => {
   const [w] = await workflowProfiles(await run(10));
   assert.equal(w?.parallelism.mean, 1);
 });
+
+import { traceJson } from "../src/export-entry.js";
+test("trace export emits stable linked spans, decimal nanos and explicit fields only", async () => {
+  const text = (await fixture()).stderr.text();
+  async function exportText(s: string, logs = false) {
+    let output = "";
+    for await (const line of traceJson(source(s), { logs })) output += line;
+    return output;
+  }
+  const json = await exportText(text);
+  assert.equal(json, await exportText(text));
+  const spans = JSON.parse(json).resourceSpans[0].scopeSpans[0].spans;
+  assert.equal(spans.length, 7);
+  assert.match(spans[0].traceId, /^[a-f0-9]{32}$/u);
+  assert.match(spans[0].spanId, /^[a-f0-9]{16}$/u);
+  assert.equal(spans[0].endTimeUnixNano, "10000000");
+  assert.equal(spans.filter((s: { links?: unknown[] }) => s.links?.length).length, 1);
+  const t = createTestRecording();
+  t.runtime.log("private log");
+  t.runtime.createTask("private title").succeed("private message");
+  await t.close();
+  assert.doesNotMatch(await exportText(t.stderr.text()), /private/);
+  assert.match(await exportText(t.stderr.text(), true), /private log/);
+  await assert.rejects(exportText(text.trim().split("\n").slice(0, -1).join("\n")), /verified/);
+});

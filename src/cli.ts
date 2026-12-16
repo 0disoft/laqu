@@ -60,6 +60,7 @@ try {
       break;
   }
   if (
+    args[0] === "export" ||
     args[0] === "recover" ||
     (args[0] === "inspect" && args.includes("--integrity")) ||
     (args[0] === "policy" && (args.includes("--v2") || args.includes("--recording"))) ||

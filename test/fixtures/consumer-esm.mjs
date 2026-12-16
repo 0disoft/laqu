@@ -343,3 +343,13 @@ process.stdout.write(Buffer.from([0x00, 0x0a, 0x0d, 0xff]));
 assert.match(formatRecordingPolicyExplanation(explanation, "markdown"), /Laqu comparison/u);
 assert.equal(typeof createRecordingTimingBaseline, "function");
 assert.equal(typeof validateRecordingTimingBaseline, "function");
+
+import { exportTraceRecords } from "@0disoft/laqu/export";
+const spans = [];
+for await (const span of exportTraceRecords(
+  (async function* () {
+    yield nativeText;
+  })(),
+))
+  spans.push(span);
+assert.equal(spans[0].name, "laqu.run");
