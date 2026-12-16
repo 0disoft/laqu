@@ -8,7 +8,9 @@ import {
   type ObservedStep,
 } from "./workflow-comparison.js";
 import {
-  evaluateCompiledRecordingPolicy as decide,
+  decideEvidence,
+  ruleForStep,
+  recordingComparisonEvidence,
   compileRecordingPolicy,
   type RecordingPolicyRule,
 } from "./recording-policy.js";
@@ -60,12 +62,7 @@ type Analysis = {
 export async function analyze(
   source: Source,
   options: RecordingComparisonOptions,
-  onStep?: (
-    id: string,
-    entry: ObservedStep,
-    sealed: boolean,
-    snapshot: () => Analysis,
-  ) => Promise<void>,
+  onStep?: (id: string, entry: ObservedStep, sealed: boolean, state: Verifier) => Promise<void>,
 ) {
   const verifier = new Verifier();
   const {
@@ -143,7 +140,7 @@ export async function analyze(
           ambiguous: false,
         });
         bytesUsed += size;
-        if (onStep) await onStep(id, entries.get(id)!, event.scopeDigest !== undefined, snapshot);
+        if (onStep) await onStep(id, entries.get(id)!, event.scopeDigest !== undefined, verifier);
       }
     }
   }
@@ -233,21 +230,18 @@ export function evaluateRecordingPolicy(
   policy: RecordingComparisonPolicy,
   options?: { timingBaseline: TimingBaseline; profile: string },
 ) {
-  return decidePolicy(r, policy, options, false);
+  return preparePolicy(policy, options).evaluate(r);
 }
-function decidePolicy(
-  r: RecordingComparisonReport,
+function preparePolicy(
   policy: RecordingComparisonPolicy,
-  options: { timingBaseline: TimingBaseline; profile: string } | undefined,
-  closedScope: boolean,
+  options?: { timingBaseline: TimingBaseline; profile: string },
 ) {
+  const compiled = compileRecordingPolicy(policyV1(policy));
   const baseline = options && validateRecordingTimingBaseline(options.timingBaseline);
   const env = baseline?.samples[0]?.environment;
   if (options && !policy.rules.some((rule) => rule.executionTime))
     throw new Error("timing rule required");
-  const decision = decide(
-    evidence(r, closedScope),
-    compileRecordingPolicy(policyV1(policy)),
+  const stats =
     baseline && options
       ? {
           profile: baseline.profile,
@@ -256,62 +250,72 @@ function decidePolicy(
           ...(env && { environment: env }),
           byStep: new Map(baseline.steps.map((step) => [stepKey(step), step])),
         }
-      : undefined,
-  );
-  const attemptChecks = [];
-  if (policy.attemptPolicy && decision.status !== "indeterminate") {
-    const { maxFailedAttemptTimeMs: budget, maxFirstAttemptIncreasePercent: pct } =
-      policy.attemptPolicy;
-    for (const { workflowKey, workflowPath, invocationKey, stepId, metrics } of r.steps.matched) {
-      if (
-        !policy.rules.some(
-          (rule) =>
-            rule.workflowKey === workflowKey &&
-            (rule.stepId === undefined || rule.stepId === stepId),
-        )
-      )
-        continue;
-      const a = metrics?.baseline?.firstAttemptMs,
-        b = metrics?.candidate?.firstAttemptMs,
-        failed = metrics?.candidate?.failedAttemptTimeMs;
-      const scope = { workflowKey, workflowPath, invocationKey, stepId };
-      if (budget !== undefined)
-        attemptChecks.push({
-          ...scope,
-          check: "failed-attempt-time",
-          value: failed,
-          limit: budget,
-          status: failed === undefined ? "indeterminate" : failed > budget ? "regression" : "pass",
-        });
-      if (pct !== undefined) {
-        const limit = a === undefined ? undefined : a * (1 + pct / 100);
-        attemptChecks.push({
-          ...scope,
-          check: "first-attempt",
-          value: b,
-          limit,
-          status:
-            limit === undefined || b === undefined
-              ? "indeterminate"
-              : b > limit
-                ? "regression"
-                : "pass",
-        });
+      : undefined;
+  function evaluate(r: RecordingComparisonReport) {
+    return apply(recordingComparisonEvidence(evidence(r)), r.candidate.recordingEnvironment, [
+      r.baseline.integrity,
+      r.candidate.integrity,
+    ]);
+  }
+  function apply(
+    input: ReturnType<typeof recordingComparisonEvidence>,
+    environment: Verifier["env"],
+    integrity: string[],
+    only?: (typeof compiled.rules)[number],
+  ) {
+    const decision = decideEvidence(input, environment, compiled, stats, undefined, only);
+    const attemptChecks = [];
+    if (policy.attemptPolicy && decision.status !== "indeterminate") {
+      const { maxFailedAttemptTimeMs: budget, maxFirstAttemptIncreasePercent: pct } =
+        policy.attemptPolicy;
+      for (const { workflowKey, workflowPath, invocationKey, stepId, metrics } of "steps" in input
+        ? input.steps.matched
+        : []) {
+        if (!ruleForStep(compiled.workflows.get(workflowKey), stepId)) continue;
+        const a = metrics?.baseline?.firstAttemptMs,
+          b = metrics?.candidate?.firstAttemptMs,
+          failed = metrics?.candidate?.failedAttemptTimeMs;
+        const scope = { workflowKey, workflowPath, invocationKey, stepId };
+        if (budget !== undefined)
+          attemptChecks.push({
+            ...scope,
+            check: "failed-attempt-time",
+            value: failed,
+            limit: budget,
+            status:
+              failed === undefined ? "indeterminate" : failed > budget ? "regression" : "pass",
+          });
+        if (pct !== undefined) {
+          const limit = a === undefined ? undefined : a * (1 + pct / 100);
+          attemptChecks.push({
+            ...scope,
+            check: "first-attempt",
+            value: b,
+            limit,
+            status:
+              limit === undefined || b === undefined
+                ? "indeterminate"
+                : b > limit
+                  ? "regression"
+                  : "pass",
+          });
+        }
       }
     }
+    const status = attemptChecks.some((x) => x.status === "indeterminate")
+      ? "indeterminate"
+      : attemptChecks.some((x) => x.status === "regression")
+        ? "regression"
+        : decision.status;
+    return {
+      ...decision,
+      status,
+      attemptChecks,
+      version: 2 as const,
+      integrity,
+    };
   }
-  const status = attemptChecks.some((x) => x.status === "indeterminate")
-    ? "indeterminate"
-    : attemptChecks.some((x) => x.status === "regression")
-      ? "regression"
-      : decision.status;
-  return {
-    ...decision,
-    status,
-    attemptChecks,
-    version: 2 as const,
-    integrity: [r.baseline.integrity, r.candidate.integrity],
-  };
+  return { compiled, evaluate, apply };
 }
 
 export async function incrementalDecisions(
@@ -322,34 +326,27 @@ export async function incrementalDecisions(
   options: RecordingComparisonOptions = {},
   timing?: { timingBaseline: TimingBaseline; profile: string },
 ) {
-  policyV1(policy);
+  const session = preparePolicy(policy, timing);
   const a = await analyze(left, options);
   if (a.report.integrity !== "verified") throw new Error("verified baseline required");
-  const b = await analyze(right, options, async (id, entry, sealed, snapshot) => {
+  const b = await analyze(right, options, async (id, entry, sealed, state) => {
     const { workflowKey, stepId } = entry.identity;
-    const rule =
-      policy.rules.find((r) => r.workflowKey === workflowKey && r.stepId === stepId) ??
-      policy.rules.find((r) => r.workflowKey === workflowKey && r.stepId === undefined);
+    const rule = ruleForStep(session.compiled.workflows.get(workflowKey), stepId);
     if (!rule) return;
-    const current = snapshot();
-    const single = (steps: WorkflowSteps): WorkflowSteps => {
-      const match = steps.entries.get(id);
-      return { ...steps, final: true, entries: new Map(match ? [[id, match]] : []) };
-    };
-    const report = comparison(
-      { ...a, steps: single(a.steps) },
-      { ...current, steps: single(current.steps) },
-    );
-    const scopeDecision = decidePolicy(
-      report,
-      { ...policy, rules: [rule] },
-      rule.executionTime ? timing : undefined,
-      true,
+    const match = a.steps.entries.get(id);
+    const left = { ...a.steps, entries: new Map(match ? [[id, match]] : []) };
+    const right = { ...a.steps, truncated: false, entries: new Map([[id, entry]]) };
+    const steps = compareWorkflowSteps(left, right, true);
+    const scopeDecision = session.apply(
+      left.truncated ? { reason: "truncated-steps" } : { steps },
+      state.env,
+      [],
+      rule,
     );
     await emit({
       schema: "laqu.scope-decision",
       version: 2,
-      sequence: current.report.sequence,
+      sequence: state.sequence,
       scope: entry.identity,
       phase: sealed ? "final" : "provisional",
       status: scopeDecision.status,
@@ -358,7 +355,7 @@ export async function incrementalDecisions(
       attemptChecks: scopeDecision.attemptChecks,
     });
   });
-  const decision = evaluateRecordingPolicy(comparison(a, b), policy, timing);
+  const decision = session.evaluate(comparison(a, b));
   await emit({ ...decision, phase: "final" });
   return decision;
 }

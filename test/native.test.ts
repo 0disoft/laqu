@@ -66,3 +66,41 @@ test("batched digest survives flushes, progress deltas and display escaping", as
     ),
   );
 });
+
+import {
+  compareRecordings,
+  evaluateRecordingPolicy,
+  incrementalDecisions,
+  createRecordingTimingBaseline,
+} from "../src/events-entry.js";
+import { Readable } from "node:stream";
+const source = (text: string) => Readable.from([text]);
+test("incremental and aggregate decisions agree and timing data is not reread per step", async () => {
+  const text = (await fixture()).stderr.text();
+  const baseline = await createRecordingTimingBaseline([source(text)], { profile: "local" });
+  let reads = 0;
+  const options = {
+    profile: "local",
+    get timingBaseline() {
+      reads++;
+      return baseline;
+    },
+  };
+  const policy = {
+    version: 2 as const,
+    rules: [{ workflowKey: "ci", executionTime: { maxIncreaseMs: 1, maxIncreasePercent: 1 } }],
+  };
+  const result = await incrementalDecisions(
+    source(text),
+    source(text),
+    policy,
+    async () => {},
+    {},
+    options,
+  );
+  assert.equal(reads, 1);
+  assert.deepEqual(
+    result,
+    evaluateRecordingPolicy(await compareRecordings(source(text), source(text)), policy, options),
+  );
+});

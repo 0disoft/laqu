@@ -338,7 +338,22 @@ export function evaluateCompiledRecordingPolicy(
   timing?: TimingBaselineEvaluation,
   details?: ExplanationDetails,
 ): PolicyDecisionWithTiming {
-  const evidence = recordingComparisonEvidence(report);
+  return decideEvidence(
+    recordingComparisonEvidence(report),
+    report.candidate.recordingEnvironment,
+    policy,
+    timing,
+    details,
+  );
+}
+export function decideEvidence(
+  evidence: ReturnType<typeof recordingComparisonEvidence>,
+  env: RecordingComparisonReport["candidate"]["recordingEnvironment"],
+  policy: CompiledPolicy,
+  timing?: TimingBaselineEvaluation,
+  details?: ExplanationDetails,
+  only?: CompiledRule,
+): PolicyDecisionWithTiming {
   const issues: (RecordingPolicyIssue | TimingIssue)[] = [];
   const violations: RecordingPolicyViolation[] = [];
   if ("reason" in evidence) issues.push(evidence);
@@ -356,7 +371,7 @@ export function evaluateCompiledRecordingPolicy(
 
     const environmentMismatch =
       timing?.environment !== undefined &&
-      environmentDifferences(timing.environment, report.candidate.recordingEnvironment).length > 0;
+      environmentDifferences(timing.environment, env).length > 0;
     for (const step of matched) {
       const rule = ruleFor(step);
       if (rule !== undefined)
@@ -389,7 +404,7 @@ export function evaluateCompiledRecordingPolicy(
         candidate: { ...step.candidate },
       });
     }
-    for (const { number, workflowKey, stepId } of policy.rules) {
+    for (const { number, workflowKey, stepId } of only ? [only] : policy.rules) {
       if (!seenRules.has(number))
         issues.push({
           rule: number,
