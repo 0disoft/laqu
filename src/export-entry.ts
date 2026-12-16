@@ -1,3 +1,4 @@
+import { recordedMetrics } from "./event-decoder.js";
 import { locationFields } from "./task-location.js";
 import { causeFields } from "./journal.js";
 import { createHash } from "node:crypto";
@@ -139,7 +140,7 @@ export async function* exportTraceRecords(
             attr("laqu.invocation", plan.invocationKey),
             attr("laqu.workflow.path", JSON.stringify(plan.workflowPath)),
           );
-          for (const [k, v] of Object.entries(t.workflowStepMetrics ?? {}))
+          for (const [k, v] of Object.entries(recordedMetrics(t)))
             if (typeof v === "number") attributes.push(attr("laqu." + k, v));
           record.links = (deps.get(JSON.stringify([s.planSequence, s.stepId])) ?? []).flatMap(
             (k) => {

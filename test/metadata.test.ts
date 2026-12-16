@@ -2,7 +2,12 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Readable } from "node:stream";
 import { createTestRecording } from "../src/testing-entry.js";
-import { RecordingVerifier, mergeRecordings } from "../src/events-entry.js";
+import {
+  RecordingVerifier,
+  mergeRecordings,
+  compareRecordings,
+  workflowProfiles,
+} from "../src/events-entry.js";
 import { exportTraceRecords, type TraceOptions } from "../src/export-entry.js";
 import type { JournalEvent } from "../src/journal.js";
 
@@ -80,4 +85,37 @@ test("recorded and exported locations contain only file, line and column", async
     .flatMap((s) => s.attributes)
     .find((a) => a.key === "laqu.location");
   assert.deepEqual(JSON.parse(attr?.value.stringValue ?? "null"), location);
+});
+
+test("comparison, critical path and trace outputs restrict external step metrics", async () => {
+  const t = createTestRecording();
+  await t.runtime.workflow(
+    [
+      {
+        id: "a",
+        title: "a",
+        task() {
+          t.clock.advance(10);
+        },
+      },
+    ],
+    { recordingKey: "ci" },
+  );
+  await t.close();
+  const events = t.events();
+  const step = events.find((e) => e.type === "task.finished" && e.task.workflowStep);
+  assert.ok(step?.type === "task.finished" && step.task.workflowStepMetrics);
+  Object.assign(step.task.workflowStepMetrics, { extraLabel: 42, extraNote: "sample" });
+  reseal(events);
+  const report = await compareRecordings(source(events), source(events));
+  const profiles = await workflowProfiles(source(events));
+  const spans = await trace(events);
+  assert.equal(report.steps.matched[0]?.metrics?.candidate?.executionMs, 10);
+  assert.equal(profiles[0]?.steps[0]?.executionMs, 10);
+  assert.ok(
+    spans.some((s) =>
+      s.attributes.some((a) => a.key === "laqu.executionMs" && a.value.doubleValue === 10),
+    ),
+  );
+  assert.doesNotMatch(JSON.stringify([report, profiles, spans]), /extraLabel|extraNote/);
 });

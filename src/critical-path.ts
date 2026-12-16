@@ -1,3 +1,4 @@
+import { recordedMetrics } from "./event-decoder.js";
 import { Verifier, readEventRecords, type Source } from "./verify.js";
 import { prepareDependencies, WorkflowReadySteps } from "./workflow-dependencies.js";
 import type { LaquWorkflowStepMetrics } from "./events.js";
@@ -66,7 +67,7 @@ export function profileCollector() {
       if (e.type === "task.started") g.peak = Math.max(g.peak, ++g.active);
       else {
         g.active--;
-        const m = e.task.workflowStepMetrics!;
+        const m = recordedMetrics(e.task);
         g.metrics.set(stepId, m);
         g.queue += m.queueWaitMs ?? 0;
         g.retry += m.retryWaitMs;

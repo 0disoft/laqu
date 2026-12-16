@@ -136,10 +136,13 @@ export async function analyze(
       }
     }
     if (event.type === "task.finished" && event.task.workflowStep) {
+      if (projection?.type !== "task" || !projection.task.workflowStepMetrics)
+        throw new Error("missing workflow step metrics");
+      const metrics = projection.task.workflowStepMetrics;
       const stats = attempts.get(event.task.id);
       // Older journals closed a cancelled attempt after callback cleanup.
-      if (stats?.firstCancelled && event.task.workflowStepMetrics?.attempts === 1)
-        stats.firstAttemptMs = event.task.workflowStepMetrics.executionMs;
+      if (stats?.firstCancelled && metrics.attempts === 1)
+        stats.firstAttemptMs = metrics.executionMs;
       attempts.delete(event.task.id);
       if (reason) continue;
       const { workflowKey, stepId } = event.task.workflowStep;
@@ -168,7 +171,7 @@ export async function analyze(
           identity,
           status: event.task.status,
           metrics: {
-            ...event.task.workflowStepMetrics!,
+            ...metrics,
             failedAttempts: stats?.failedAttempts ?? 0,
             failedAttemptTimeMs: stats?.failedAttemptTimeMs ?? 0,
             ...(stats?.firstAttemptMs !== undefined && { firstAttemptMs: stats.firstAttemptMs }),

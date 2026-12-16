@@ -342,6 +342,27 @@ function workflowStep(value: unknown, limit: number): LaquWorkflowStepIdentity {
   return { workflowKey, stepId };
 }
 
+export function recordedMetrics(task: LaquTaskEvent["task"]): LaquWorkflowStepMetrics {
+  const raw = task.workflowStepMetrics;
+  if (!raw) throw new Error("missing workflow step metrics");
+  const metrics = workflowStepMetrics(raw, task.status);
+  return {
+    ...metrics,
+    ...(raw.firstAttemptMs !== undefined && {
+      firstAttemptMs: number(raw.firstAttemptMs, "workflowStepMetrics.firstAttemptMs"),
+    }),
+    ...(raw.failedAttempts !== undefined && {
+      failedAttempts: integer(raw.failedAttempts, "workflowStepMetrics.failedAttempts"),
+    }),
+    ...(raw.failedAttemptTimeMs !== undefined && {
+      failedAttemptTimeMs: number(
+        raw.failedAttemptTimeMs,
+        "workflowStepMetrics.failedAttemptTimeMs",
+      ),
+    }),
+  };
+}
+
 function workflowStepMetrics(
   value: unknown,
   status: LaquTaskEvent["task"]["status"],
