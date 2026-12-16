@@ -724,7 +724,10 @@ export function executionIncrease(
     increaseMs !== null &&
     increaseMs > executionTime.maxIncreaseMs &&
     (executionTime.madMultiplier === undefined ||
-      (stats !== undefined && increaseMs > stats.madExecutionMs * executionTime.madMultiplier)) &&
+      (stats !== undefined &&
+        (stats.madExecutionMs === 0 ||
+          executionTime.madMultiplier === 0 ||
+          increaseMs / stats.madExecutionMs > executionTime.madMultiplier))) &&
     (percent === null || percent > executionTime.maxIncreasePercent);
   return { increaseMs, percent, regression };
 }

@@ -494,3 +494,40 @@ test("fractional execution limits agree with the explained percentage at equalit
     }
   }
 });
+
+test("single and repeated comparisons require a strict increase beyond fractional MAD limits", async () => {
+  const profile = "ci";
+  async function baseline(center: number, spread: number) {
+    const runs = await Promise.all(
+      [-2, -1, 0, 1, 2].map((i) => sample(center + i * spread, "run-" + i)),
+    );
+    return api.createRecordingTimingBaseline(runs.map(source), { profile });
+  }
+  const timingBaseline = await baseline(1000, 100);
+  const policy = {
+    version: 2 as const,
+    rules: [
+      {
+        workflowKey: "ci",
+        stepId: "build",
+        executionTime: { maxIncreaseMs: 0, maxIncreasePercent: 0, madMultiplier: 0.29 },
+      },
+    ],
+  };
+  const original = await sample(1000);
+  for (const [ms, expected] of [
+    [1028, "pass"],
+    [1029, "pass"],
+    [1030, "regression"],
+  ] as const) {
+    const report = await api.compareRecordings(source(original), source(await sample(ms)));
+    assert.equal(
+      api.evaluateRecordingPolicy(report, policy, { timingBaseline, profile }).status,
+      expected,
+    );
+    assert.equal(
+      api.compareTimingBaselines(timingBaseline, await baseline(ms, 1), policy).status,
+      expected,
+    );
+  }
+});
