@@ -28,6 +28,7 @@ const takesValue = new Set([
   "--top-regressions",
   "--format",
   "--recording",
+  "--max-spool-bytes",
   "--interval",
   "--max-index-bytes",
   "--policy",

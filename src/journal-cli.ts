@@ -1,7 +1,7 @@
 import { recordingArgs } from "./cli-options.js";
 import { createReadStream } from "node:fs";
-import { randomUUID } from "node:crypto";
-import { link, unlink, open, readdir } from "node:fs/promises";
+import { save, publish, exclusive, withSpool } from "./artifacts.js";
+import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { readCliJsonFile, runRecordingCommand, writeJsonReport, type CliIO } from "./cli-io.js";
 import { Journal, canonical } from "./journal.js";
@@ -59,18 +59,6 @@ export async function peekStdin(input: Readable, signal: AbortSignal) {
   return { native: !!line && nativeLine(line), stdin: Readable.from(replay()) };
 }
 
-export async function save(path: string, lines: AsyncIterable<string> | Iterable<string>) {
-  const file = await open(path, "wx", 0o600);
-  try {
-    for await (const line of lines) await file.writeFile(line);
-  } catch (error) {
-    await file.close();
-    await import("node:fs/promises").then((fs) => fs.unlink(path));
-    throw error;
-  } finally {
-    await file.close();
-  }
-}
 async function* migrate(input: string, reverse: boolean) {
   if (reverse) {
     for await (const { projection } of readEventRecords(createReadStream(input)))
@@ -176,20 +164,13 @@ export async function journalCommand(args: readonly string[], io: CliIO) {
       if (command === "recover") {
         const path = output();
         const [name] = files(1);
-        const file = await open(path, "wx", 0o600);
-        try {
+        await exclusive(path, async (file) => {
           const result = await inspectIntegrity(input(name), async (e) => {
             await file.writeFile(canonical(e));
           });
           if (!result.sequence) throw new Error("no recoverable prefix");
           await report(result);
-        } catch (error) {
-          await file.close();
-          await import("node:fs/promises").then((fs) => fs.unlink(path));
-          throw error;
-        } finally {
-          await file.close();
-        }
+        });
       } else {
         const result = await inspectIntegrity(input(files(rest.length ? 1 : 0)[0] ?? "-"));
         await report(result);
@@ -227,28 +208,43 @@ export async function journalCommand(args: readonly string[], io: CliIO) {
       return;
     }
     if (command === "merge") {
-      const path = output();
+      const path = output(),
+        spool = flag("--spool"),
+        budget = option("--max-spool-bytes"),
+        copy = flag("--copy-output");
       done();
-      if (!rest.length || rest.some((x) => x.startsWith("-")))
+      if (
+        !rest.length ||
+        rest.filter((x) => x === "-").length !== (spool ? 1 : 0) ||
+        !!budget !== spool ||
+        rest.some((x) => x.startsWith("-") && x !== "-")
+      )
         throw new Error("producer files required");
       const { mergeRecordingStreams } = await import("./merge.js");
-      const events = mergeRecordingStreams(rest.map((name) => () => input(name)));
-      async function* lines() {
-        let batch = "";
-        for await (const e of events) {
-          batch += canonical(e);
-          if (batch.length >= 65536) {
-            yield batch;
-            batch = "";
+      async function write(spooled?: string) {
+        const events = mergeRecordingStreams(
+          rest.map((name) => () => input(name === "-" ? spooled! : name)),
+        );
+        async function* lines() {
+          let batch = "";
+          for await (const e of events) {
+            batch += canonical(e);
+            if (batch.length >= 65536) {
+              yield batch;
+              batch = "";
+            }
           }
+          if (batch) yield batch;
         }
-        if (batch) yield batch;
+        await publish(path, lines(), copy);
       }
-      await publish(path, lines());
+      if (spool) await withSpool(input("-"), Number(budget), write);
+      else await write();
       return;
     }
     if (command === "export") {
-      const path = output();
+      const path = output(),
+        copy = flag("--copy-output");
       if (option("--format") !== "otlp-json") throw new Error("expected --format otlp-json");
       const options = {
         logs: flag("--include-logs"),
@@ -259,7 +255,7 @@ export async function journalCommand(args: readonly string[], io: CliIO) {
       };
       const [name] = files(1);
       const { traceJson } = await import("./export-entry.js");
-      await publish(path, traceJson(input(name), options));
+      await publish(path, traceJson(input(name), options), copy);
       return;
     }
     if (command === "baseline") {
@@ -443,14 +439,4 @@ export async function journalCommand(args: readonly string[], io: CliIO) {
     if (result?.status === "regression") return 1;
     return;
   });
-}
-
-async function publish(path: string, lines: AsyncIterable<string>) {
-  const temp = path + "." + randomUUID() + ".tmp";
-  await save(temp, lines);
-  try {
-    await link(temp, path);
-  } finally {
-    await unlink(temp);
-  }
 }

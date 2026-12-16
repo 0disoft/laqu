@@ -106,3 +106,24 @@ test("recording detail preserves the terminal snapshot and messages", async () =
     createTestRecording({ recording: { detail: "balanced", minIntervalMs: -1 } }),
   );
 });
+
+import { mkdtemp, readFile, rm, readdir } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { publish, withSpool } from "../src/artifacts.js";
+test("portable publication is exclusive and one-shot inputs are bounded", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "laqu-file-"));
+  try {
+    const path = join(dir, "out");
+    await withSpool(source("abc"), 3, async (p) => publish(path, [await readFile(p)], true));
+    await assert.rejects(publish(path, ["new"], true), /EEXIST/);
+    await assert.rejects(
+      withSpool(source("abc"), 2, async () => {}),
+      /limit/,
+    );
+    assert.equal(await readFile(path, "utf8"), "abc");
+    assert.deepEqual(await readdir(dir), ["out"]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

@@ -1,4 +1,5 @@
-import { appendFile, writeFile } from "node:fs/promises";
+import { save } from "./artifacts.js";
+import { appendFile } from "node:fs/promises";
 import { formatRecordingPolicyExplanation } from "./policy-format.js";
 import { profileOption, fileOption, isRecordingLimit, recordingLimit } from "./cli-options.js";
 import { readTimingBaseline } from "./baseline-cli.js";
@@ -266,7 +267,7 @@ function runReportCommand(
     if (summaryPath && explanation) {
       const body = formatRecordingPolicyExplanation(explanation, format ?? "markdown");
       if (github) await appendFile(summaryPath, "\n" + body + "\n", "utf8");
-      else await writeFile(summaryPath, body, { encoding: "utf8", flag: "wx" });
+      else await save(summaryPath, [body]);
     }
     await writeJsonReport(
       io.stdout,
