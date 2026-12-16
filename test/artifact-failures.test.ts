@@ -6,7 +6,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createTestRecording } from "../src/testing-entry.js";
 import { writeIndex } from "../src/seek.js";
-import { publish } from "../src/artifacts.js";
+import { Readable } from "node:stream";
+import { runRecordingCommand } from "../src/cli-io.js";
+import { publish, exclusive, ArtifactCleanupError } from "../src/artifacts.js";
 
 test("cancellation during file close rolls back unpublished copies, links and index replacements", async (t) => {
   const dir = await fs.mkdtemp(join(tmpdir(), "laqu-cancel-"));
@@ -51,6 +53,72 @@ test("cancellation during file close rolls back unpublished copies, links and in
         assert.deepEqual((await fs.readdir(dir)).sort(), ["run", "run.laqu-index"]);
       }
     }
+  } finally {
+    stub.mock.restore();
+    syncBuiltinESMExports();
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("failed cleanup retains the write failure and reports both errors to CLI callers", async (t) => {
+  const dir = await fs.mkdtemp(join(tmpdir(), "laqu-cleanup-"));
+  const path = join(dir, "output");
+  const primary = new Error("write failed");
+  const secondary = new Error("temporary cleanup denied");
+  const stub = t.mock.method(fs, "unlink", async () => {
+    throw secondary;
+  });
+  syncBuiltinESMExports();
+  try {
+    await assert.rejects(
+      exclusive(path, async (file) => {
+        await file.writeFile("original");
+        throw primary;
+      }),
+      (error) => {
+        assert.ok(error instanceof ArtifactCleanupError);
+        assert.equal(error.cause, primary);
+        assert.deepEqual(error.errors, [primary, secondary]);
+        return true;
+      },
+    );
+    let stderr = "";
+    const io = {
+      stdin: Readable.from([]),
+      env: {},
+      stdout: {
+        write() {
+          return true;
+        },
+      },
+      stderr: {
+        write(s: string) {
+          stderr += s;
+          return true;
+        },
+      },
+    };
+    const code = await runRecordingCommand(io, "failed", () =>
+      publish(path, ["replacement"], true),
+    );
+    assert.equal(code, 2);
+    assert.match(stderr, /EEXIST.*cleanup failed.*temporary cleanup denied/);
+    assert.equal(await fs.readFile(path, "utf8"), "original");
+    const controller = new AbortController();
+    const cancelled = await runRecordingCommand(
+      { ...io, signal: controller.signal },
+      "failed",
+      () =>
+        exclusive(
+          join(dir, "cancelled"),
+          async () => {
+            controller.abort(new Error("cancelled write"));
+          },
+          controller.signal,
+        ),
+    );
+    assert.equal(cancelled, 130);
+    assert.match(stderr, /cancelled write.*cleanup failed.*temporary cleanup denied/);
   } finally {
     stub.mock.restore();
     syncBuiltinESMExports();

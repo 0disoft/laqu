@@ -1,3 +1,4 @@
+import { ArtifactCleanupError } from "./artifacts.js";
 import { createReadStream } from "node:fs";
 import type { Readable } from "node:stream";
 import { EventLineLimitError } from "./event-decoder.js";
@@ -25,7 +26,8 @@ export async function runRecordingCommand(
   try {
     return (await run()) ?? 0;
   } catch (error) {
-    if (io.signal?.aborted === true) return 130;
+    const cancelled = io.signal?.aborted === true;
+    if (cancelled && !(error instanceof ArtifactCleanupError)) return 130;
     try {
       await message(
         io.stderr,
@@ -34,7 +36,7 @@ export async function runRecordingCommand(
     } catch {
       /* Output failure already determines exit status. */
     }
-    return 2;
+    return cancelled ? 130 : 2;
   }
 }
 

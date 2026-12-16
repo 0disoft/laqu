@@ -286,8 +286,8 @@ export function seekInput(
   return Readable.from(seek(path, input, target, limit));
 }
 
-import { publish, save } from "./artifacts.js";
-import { rename, unlink } from "node:fs/promises";
+import { publish, save, rollbackFile } from "./artifacts.js";
+import { rename } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 type Page = { sequence: number; elapsedMs: number; start: number; size: number; digest: string };
 type Root = { stamp: string; interval: number; checkpoints: number; pages: Page[] };
@@ -438,8 +438,7 @@ export async function writeIndex(
         signal?.throwIfAborted();
         await rename(temp, name);
       } catch (error) {
-        await unlink(temp);
-        throw error;
+        return rollbackFile(temp, error);
       }
     }
   }

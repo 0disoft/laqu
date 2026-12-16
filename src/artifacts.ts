@@ -4,6 +4,37 @@ import { createReadStream } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 export type Chunks = AsyncIterable<string | Uint8Array> | Iterable<string | Uint8Array>;
+export class ArtifactCleanupError extends AggregateError {
+  constructor(primary: unknown, cleanup: unknown) {
+    const describe = (error: unknown) =>
+      error instanceof Error ? error.message : "unknown failure";
+    super([primary, cleanup], describe(primary) + "; cleanup failed: " + describe(cleanup), {
+      cause: primary,
+    });
+  }
+}
+async function failAfterCleanup(error: unknown, cleanup: () => Promise<void>): Promise<never> {
+  try {
+    await cleanup();
+  } catch (secondary) {
+    throw new ArtifactCleanupError(error, secondary);
+  }
+  throw error;
+}
+export function rollbackFile(path: string, error: unknown) {
+  return failAfterCleanup(error, () => unlink(path));
+}
+async function withCleanup<T>(run: () => Promise<T>, cleanup: () => Promise<void>) {
+  let result: T;
+  try {
+    result = await run();
+  } catch (error) {
+    return failAfterCleanup(error, cleanup);
+  }
+  await cleanup();
+  return result;
+}
+
 export async function exclusive<T>(
   path: string,
   run: (file: FileHandle) => Promise<T>,
@@ -12,18 +43,17 @@ export async function exclusive<T>(
   signal?.throwIfAborted();
   const file = await open(path, "wx", 0o600);
   try {
-    let result: T;
-    try {
-      signal?.throwIfAborted();
-      result = await run(file);
-    } finally {
-      await file.close();
-    }
+    const result = await withCleanup(
+      () => {
+        signal?.throwIfAborted();
+        return run(file);
+      },
+      () => file.close(),
+    );
     signal?.throwIfAborted();
     return result;
   } catch (error) {
-    await unlink(path);
-    throw error;
+    return rollbackFile(path, error);
   }
 }
 export function save(path: string, lines: Chunks, signal?: AbortSignal) {
@@ -41,18 +71,19 @@ export function save(path: string, lines: Chunks, signal?: AbortSignal) {
 export async function publish(path: string, lines: Chunks, copy = false, signal?: AbortSignal) {
   const temp = path + "." + randomUUID() + ".tmp";
   await save(temp, lines, signal);
-  try {
-    signal?.throwIfAborted();
-    if (copy)
-      await exclusive(
-        path,
-        (file) => file.writeFile(createReadStream(temp, signal ? { signal } : {})),
-        signal,
-      );
-    else await link(temp, path);
-  } finally {
-    await unlink(temp);
-  }
+  await withCleanup(
+    async () => {
+      signal?.throwIfAborted();
+      if (copy)
+        await exclusive(
+          path,
+          (file) => file.writeFile(createReadStream(temp, signal ? { signal } : {})),
+          signal,
+        );
+      else await link(temp, path);
+    },
+    () => unlink(temp),
+  );
 }
 export async function withSpool(
   source: Chunks,
@@ -75,10 +106,11 @@ export async function withSpool(
     },
     signal,
   );
-  try {
-    signal?.throwIfAborted();
-    await run(path);
-  } finally {
-    await unlink(path);
-  }
+  await withCleanup(
+    async () => {
+      signal?.throwIfAborted();
+      await run(path);
+    },
+    () => unlink(path),
+  );
 }
