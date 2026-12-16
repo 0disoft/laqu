@@ -153,7 +153,7 @@ async function cached(path: string, target: Target) {
         );
         if (data.stamp !== (await stamp(path)) || checksum(data) !== expected) return;
         const i = locate(data.points, target);
-        if (i <= 0) return;
+        if (i < 0) return;
         const first = data.points[i]!;
         const active: TaskData[] = JSON.parse(await read(16 + n + first.start, first.size));
         if (checksum(active) !== first.digest) return;
@@ -165,7 +165,7 @@ async function cached(path: string, target: Target) {
       );
       if (data.stamp !== (await stamp(path)) || checksum(data) !== expected) return;
       const i = locate(data.points, target);
-      return i > 0 ? { points: data.points.slice(i), active: data.points[i]!.active } : undefined;
+      return i >= 0 ? { points: data.points.slice(i), active: data.points[i]!.active } : undefined;
     } finally {
       await file.close();
     }

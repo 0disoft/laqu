@@ -141,7 +141,31 @@ test("streaming merge matches one-shot and detects changed input", async () => {
 import { mkdtemp, writeFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { buildIndex, indexLines, seekInput } from "../src/seek.js";
+import { buildIndex, indexLines, inspectIndex, seekInput, writeIndex } from "../src/seek.js";
+test("a single legacy checkpoint can be inspected and rebuilt in both formats", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "laqu-legacy-"));
+  try {
+    const path = join(dir, "events");
+    const text = (await fixture()).stderr.text();
+    await writeFile(path, text);
+    const index = await buildIndex(path);
+    assert.equal(index.data.points.length, 1);
+    for (const body of [JSON.stringify(index), indexLines(index, 1000000).join("")]) {
+      await writeFile(path + ".laqu-index", body);
+      assert.equal((await inspectIndex(path)).status, "valid");
+      const target = { field: "sequence" as const, value: 1 };
+      assert.deepEqual(
+        await seekInput(path, source("invalid"), target).toArray(),
+        await seekInput(undefined, source(text), target).toArray(),
+      );
+      await writeIndex(path, 1024, 1000000, true);
+      assert.equal((await inspectIndex(path)).format, "LQ3");
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("paged and sequential bounded replay agree and omit whole-run summary", async () => {
   const text = (await fixture()).stderr.text();
   const dir = await mkdtemp(join(tmpdir(), "laqu-range-"));
