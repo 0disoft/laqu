@@ -124,6 +124,40 @@ test("comparison, critical path and trace outputs restrict external step metrics
   assert.doesNotMatch(JSON.stringify([report, profiles, spans]), /extraLabel|extraNote/);
 });
 
+test("baseline validation rejects sparse workflow paths before a JSON round trip", async () => {
+  const t = createTestRecording();
+  await t.runtime.workflow(
+    [
+      { id: "a", title: "a", task() {} },
+      { id: "b", title: "b", skip: true, task() {} },
+    ],
+    { recordingKey: "ci", workflowPath: ["main"] },
+  );
+  await t.close();
+  const base = await createRecordingTimingBaseline([source(t.events())], { profile: "ci" });
+  assert.deepEqual(validateRecordingTimingBaseline(JSON.parse(JSON.stringify(base))), base);
+  const row = base.samples[0]!;
+  const workflowPath: string[] = [];
+  workflowPath.length = 1;
+  for (const field of ["measurements", "excluded", "retryEvidence"] as const) {
+    const entries = row[field];
+    assert.ok(entries?.length);
+    const changed = {
+      ...base,
+      samples: [{ ...row, [field]: entries.map((entry) => ({ ...entry, workflowPath })) }],
+      steps:
+        field === "measurements"
+          ? base.steps.map((step) => ({ ...step, workflowPath }))
+          : base.steps,
+    };
+    assert.throws(
+      () => validateRecordingTimingBaseline(changed),
+      /expected nonblank recording key/,
+    );
+    assert.throws(() => mergeTimingBaselines([changed]), /expected nonblank recording key/);
+  }
+});
+
 test("baseline validation rejects undeclared sample fields before listing or merging", async () => {
   const t = createTestRecording();
   await t.runtime.workflow(

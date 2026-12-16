@@ -113,7 +113,7 @@ export function summarize(profile: string, rows: Sample[], window?: number) {
           seenRetry.has(stepKey(e))
         )
           throw new Error("invalid retry evidence");
-        e.workflowPath.forEach(key);
+        for (const segment of e.workflowPath) key(segment);
         seenRetry.add(stepKey(e));
       }
     }
@@ -152,7 +152,7 @@ export function summarize(profile: string, rows: Sample[], window?: number) {
           steps.has(stepKey(entry))
         )
           throw new Error("invalid exclusion");
-        entry.workflowPath.forEach(key);
+        for (const segment of entry.workflowPath) key(segment);
         steps.add(stepKey(entry));
       }
     }
@@ -163,7 +163,7 @@ export function summarize(profile: string, rows: Sample[], window?: number) {
       key(stepId);
       key(invocationKey);
       if (!Array.isArray(workflowPath)) throw new Error("invalid path");
-      workflowPath.forEach(key);
+      for (const segment of workflowPath) key(segment);
       const k = stepKey(measurement);
       if (steps.has(k) || !Number.isFinite(executionMs) || executionMs < 0)
         throw new Error("invalid measurement");
