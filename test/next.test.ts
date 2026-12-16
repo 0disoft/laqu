@@ -397,3 +397,27 @@ test("policy diff cannot pass a step when an unmatched rule blocks attempt check
   }
   assert.equal(diff.steps.find((s) => s.stepId === "test")?.after.status, "unselected");
 });
+
+test("concurrency recommendation includes the exact 15 percent boundary", async () => {
+  for (const extra of [14, 15, 16]) {
+    const t = createTestRecording();
+    await t.runtime.workflow(
+      ["build", "test"].map((id) => ({
+        id,
+        title: id,
+        task() {
+          t.clock.advance(id === "build" ? 100 : extra);
+        },
+      })),
+      { recordingKey: "ci" },
+    );
+    await t.close();
+    const [row] = await api.recommendConcurrency(source(t.stderr.text()), [2, 1], 15);
+    assert.ok(row?.available);
+    assert.deepEqual(
+      row.estimates.map((e) => e.elapsedMs),
+      [100 + extra, 100],
+    );
+    assert.equal(row.recommended, extra <= 15 ? 1 : 2);
+  }
+});

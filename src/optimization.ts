@@ -170,9 +170,8 @@ export function recommendations(results: ReturnType<typeof simulateEvidence>, th
           prior && savedMs !== null ? savedMs / (e.concurrency - prior.concurrency) : null,
       };
     });
-    const recommended = ordered.find(
-      (e) => e.elapsedMs <= fastest * (1 + threshold / 100),
-    )!.concurrency;
+    const limit = fastest + (fastest * threshold) / 100;
+    const recommended = ordered.find((e) => e.elapsedMs <= limit)!.concurrency;
     return { ...row, estimates, threshold, recommended };
   });
 }
