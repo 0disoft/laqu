@@ -39,9 +39,7 @@ try {
     const { rest, literalCount, option } = recordingArgs(args, true);
     const requested = Number(option("--max-line-bytes"));
     const probeBytes =
-      Number.isSafeInteger(requested) && requested > defaultMaxEventLineBytes
-        ? requested
-        : defaultMaxEventLineBytes;
+      Number.isSafeInteger(requested) && requested > 0 ? requested : defaultMaxEventLineBytes;
     const path = rest[0];
     if (
       (path === "-" || (!path && args[0] === "inspect")) &&

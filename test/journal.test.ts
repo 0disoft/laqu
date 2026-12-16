@@ -337,6 +337,43 @@ test("native CLI detection honors raised input line limits for files and stdin",
   }
 });
 
+test("v2 detection applies the byte limit per line and preserves physical line numbers", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "laqu-leading-"));
+  try {
+    const cli = fileURLToPath(new URL("../src/cli.js", import.meta.url));
+    const prefix = (" ".repeat(600_000) + "\n").repeat(2);
+    const input = prefix + (await sample());
+    await writeFile(join(dir, "run"), input);
+    function inspect(path: string, text: string, limit: number) {
+      return spawnSync(
+        process.execPath,
+        [cli, "inspect", path, "--json", "--max-line-bytes", String(limit)],
+        {
+          cwd: dir,
+          input: text,
+          encoding: "utf8",
+        },
+      );
+    }
+    for (const path of ["run", "-"]) {
+      const result = inspect(path, path === "-" ? input : "", 600_000);
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(JSON.parse(result.stdout).version, 2);
+    }
+    const invalid = inspect("-", input.trimEnd() + "\n{", 600_000);
+    assert.equal(invalid.status, 2);
+    assert.match(
+      invalid.stderr,
+      new RegExp("line " + (input.trimEnd().split("\n").length + 1) + ":"),
+    );
+    const oversized = inspect("-", " \n" + " ".repeat(1025) + "\n" + (await sample()), 1024);
+    assert.equal(oversized.status, 2);
+    assert.match(oversized.stderr, /line 2: record exceeds 1024 bytes/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("incremental CLI separates provisional scopes from a missing or corrupt final seal", async () => {
   const dir = await mkdtemp(join(tmpdir(), "laqu-scope-"));
   try {

@@ -27,38 +27,62 @@ function nativeLine(line: string) {
     return false;
   }
 }
-export async function peekStdin(input: Readable, signal: AbortSignal, probeBytes: number) {
+export async function peekStdin(
+  input: Readable,
+  signal: AbortSignal | undefined,
+  maxLineBytes: number,
+) {
   const iterator = input[Symbol.asyncIterator]();
   const chunks: Buffer[] = [];
   let size = 0;
-  while (size <= probeBytes) {
+  let blankLines = 0;
+  let native = false;
+  probe: while (true) {
     const next = await iterator.next().catch((error: unknown) => {
-      if (signal.aborted) return { done: true as const };
+      if (signal?.aborted) return { done: true as const };
       throw error;
     });
-    if (next.done) break;
-    const b: Buffer = next.value;
-    chunks.push(b);
-    size += b.length;
-    if (
-      b.includes(10) &&
-      Buffer.concat(chunks)
-        .toString()
-        .split("\n")
-        .slice(0, -1)
-        .some((l) => l.trim())
-    )
+    if (next.done) {
+      native = nativeLine(Buffer.concat(chunks).toString());
       break;
+    }
+    const b: Buffer = next.value;
+    let start = 0;
+    while (start < b.length) {
+      const newline = b.indexOf(10, start);
+      const end = newline < 0 ? b.length : newline;
+      size += end - start;
+      if (size > Math.max(defaultMaxEventLineBytes, maxLineBytes)) {
+        chunks.push(b.subarray(start));
+        break probe;
+      }
+      if (newline < 0) {
+        chunks.push(b.subarray(start));
+        break;
+      }
+      const line = Buffer.concat([...chunks, b.subarray(start, end)]).toString();
+      if (line.trim() || size > maxLineBytes) {
+        native = nativeLine(line);
+        chunks.push(b.subarray(start));
+        break probe;
+      }
+      blankLines++;
+      chunks.length = 0;
+      size = 0;
+      start = end + 1;
+    }
   }
-  const line = Buffer.concat(chunks)
-    .toString()
-    .split("\n")
-    .find((l) => l.trim());
   async function* replay() {
+    // Preserve physical line numbers without retaining unbounded leading whitespace.
+    while (blankLines > 0) {
+      const count = Math.min(blankLines, 65536);
+      yield Buffer.alloc(count, 10);
+      blankLines -= count;
+    }
     yield* chunks;
     yield* iterator;
   }
-  return { native: !!line && nativeLine(line), stdin: Readable.from(replay()) };
+  return { native, stdin: Readable.from(replay()) };
 }
 
 function recordingWriter(file: FileHandle, signal?: AbortSignal) {
@@ -109,19 +133,12 @@ async function detectNativeFile(
   probeBytes = defaultMaxEventLineBytes,
 ) {
   signal?.throwIfAborted();
-  let prefix = "";
-  for await (const chunk of createReadStream(path, {
-    encoding: "utf8",
-    end: probeBytes - 1,
-    ...(signal && { signal }),
-  })) {
-    prefix += chunk;
-    const lines = prefix.split("\n");
-    prefix = lines.pop()!;
-    const first = lines.find((l) => l.trim());
-    if (first) return nativeLine(first);
+  const input = createReadStream(path, signal ? { signal } : {});
+  try {
+    return (await peekStdin(input, signal, probeBytes)).native;
+  } finally {
+    input.destroy();
   }
-  return nativeLine(prefix);
 }
 export async function nativeFile(path: string | undefined, probeBytes: number) {
   if (!path || path === "-") return false;
