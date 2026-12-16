@@ -20,7 +20,7 @@ import { policyV1, type RecordingComparisonPolicy } from "./journal-report.js";
 import { Readable } from "node:stream";
 function nativeLine(line: string) {
   try {
-    return JSON.parse(line)?.version === 2;
+    return JSON.parse(line.startsWith("\uFEFF") ? line.slice(1) : line)?.version === 2;
   } catch {
     return false;
   }

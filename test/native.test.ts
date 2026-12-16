@@ -310,6 +310,13 @@ test("native analysis CLI publishes complete artifacts, preserves existing files
     }
     const write = (name: string, data: string) => writeFile(join(dir, name), data);
     await write("run", text);
+    const withBom = "\uFEFF" + text;
+    await write("bom", withBom);
+    const expected = JSON.parse(run("inspect --coverage run").stdout);
+    assert.equal(expected.integrity, "verified");
+    assert.deepEqual(JSON.parse(run("inspect --coverage bom").stdout), expected);
+    assert.deepEqual(JSON.parse(run("inspect --coverage -", 0, withBom).stdout), expected);
+    assert.equal(JSON.parse(run("compare bom run").stdout).version, 2);
     await write(
       "p",
       JSON.stringify({ version: 2, rules: [{ workflowKey: "ci", failOnNewFailure: true }] }),
