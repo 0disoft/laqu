@@ -133,7 +133,7 @@ export function runViewCommand(args: readonly string[], io: CliIO): Promise<numb
           ? (await import("./seek.js")).seekInput(path, input, target, limits.maxLineBytes)
           : input,
         io,
-        { plain, maxRows, ...limits, requireSummary },
+        { plain, maxRows, ...limits, requireSummary, projected: target !== undefined },
       ),
     );
   });
@@ -149,6 +149,7 @@ async function view(
     maxLineBytes,
     maxRetainedBytes,
     requireSummary,
+    projected,
   }: {
     plain: boolean;
     maxRows: number;
@@ -156,6 +157,7 @@ async function view(
     maxLineBytes: number | undefined;
     maxRetainedBytes: number | undefined;
     requireSummary: boolean;
+    projected: boolean;
   },
 ): Promise<void> {
   const live =
@@ -249,7 +251,9 @@ async function view(
     if (outputSignal.aborted) throw outputSignal.reason;
     if (live && target.on !== undefined && target.off !== undefined) target.on("resize", onResize);
     let count = 0;
-    for await (const record of readViewEventRecords(input, maxLineBytes)) {
+    // seekInput already checked the source lines. A snapshot can combine several deltas.
+    const lineLimit = projected ? Number.MAX_SAFE_INTEGER : maxLineBytes;
+    for await (const record of readViewEventRecords(input, lineLimit)) {
       io.signal?.throwIfAborted();
       state.applyRecord(record);
       dirty = true;

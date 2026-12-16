@@ -129,6 +129,37 @@ test("viewer can raise its UTF-8 line limit while preserving display validation 
   ok(invalid.stderr.text().includes("line 1: invalid title"));
 });
 
+test("seek limits source lines separately from reconstructed task bytes", async () => {
+  const t = createTestRecording();
+  const job = t.runtime.createTask("a".repeat(1000));
+  job.setMessage("b".repeat(1000));
+  job.setMessage("");
+  job.succeed();
+  await t.close();
+  const input = t.stderr.text();
+  const limit = Math.max(...input.split("\n").map((line) => Buffer.byteLength(line)));
+  ok(limit < 2000);
+  const args = ["view", "--plain", "--require-summary", "--max-line-bytes"];
+  const seek = ["--from-sequence", "1"];
+  const original = io(input);
+  const replay = io(input);
+  strictEqual(await runViewCommand([...args, String(limit)], original), 0);
+  strictEqual(await runViewCommand([...args, String(limit), ...seek], replay), 0);
+  strictEqual(replay.stderr.text(), original.stderr.text());
+  const oversized = io(input);
+  strictEqual(await runViewCommand([...args, String(limit - 1), ...seek], oversized), 2);
+  ok(oversized.stderr.text().includes("increase --max-line-bytes"));
+  const retained = io(input);
+  strictEqual(
+    await runViewCommand(
+      [...args, String(limit), ...seek, "--max-retained-bytes", "2000"],
+      retained,
+    ),
+    2,
+  );
+  ok(retained.stderr.text().includes("retained bytes exceed"));
+});
+
 test("native updates charge the restored task without changing reader line bytes", async () => {
   const t = createTestRecording();
   const job = t.runtime.createTask("a".repeat(1000));
