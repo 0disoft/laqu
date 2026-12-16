@@ -1,3 +1,4 @@
+import { defaultMaxEventLineBytes } from "./event-decoder.js";
 import { runNativeBaseline } from "./native-baseline-cli.js";
 import { recordingArgs } from "./cli-options.js";
 import { createReadStream } from "node:fs";
@@ -26,11 +27,11 @@ function nativeLine(line: string) {
     return false;
   }
 }
-export async function peekStdin(input: Readable, signal: AbortSignal) {
+export async function peekStdin(input: Readable, signal: AbortSignal, probeBytes: number) {
   const iterator = input[Symbol.asyncIterator]();
   const chunks: Buffer[] = [];
   let size = 0;
-  while (size <= 1048576) {
+  while (size <= probeBytes) {
     const next = await iterator.next().catch((error: unknown) => {
       if (signal.aborted) return { done: true as const };
       throw error;
@@ -102,12 +103,16 @@ async function* migrate(input: string, reverse: boolean, signal?: AbortSignal) {
   }
   signal?.throwIfAborted();
 }
-async function detectNativeFile(path: string, signal?: AbortSignal) {
+async function detectNativeFile(
+  path: string,
+  signal?: AbortSignal,
+  probeBytes = defaultMaxEventLineBytes,
+) {
   signal?.throwIfAborted();
   let prefix = "";
   for await (const chunk of createReadStream(path, {
     encoding: "utf8",
-    end: 1048575,
+    end: probeBytes - 1,
     ...(signal && { signal }),
   })) {
     prefix += chunk;
@@ -118,10 +123,10 @@ async function detectNativeFile(path: string, signal?: AbortSignal) {
   }
   return nativeLine(prefix);
 }
-export async function nativeFile(path: string | undefined) {
+export async function nativeFile(path: string | undefined, probeBytes: number) {
   if (!path || path === "-") return false;
   try {
-    return await detectNativeFile(path);
+    return await detectNativeFile(path, undefined, probeBytes);
   } catch {
     return false;
   }

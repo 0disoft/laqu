@@ -308,6 +308,35 @@ test("sealed scope decisions survive a partial run but never grant an overall pa
 
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+test("native CLI detection honors raised input line limits for files and stdin", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "laqu-probe-"));
+  try {
+    const cli = fileURLToPath(new URL("../src/cli.js", import.meta.url));
+    const input = " ".repeat(1_200_000) + (await sample());
+    const limit = String(Buffer.byteLength(input.split("\n")[0]!));
+    await writeFile(join(dir, "run"), input);
+    for (const args of [
+      ["inspect", "run"],
+      ["inspect", "-"],
+      ["compare", "run", "run"],
+    ]) {
+      const child = spawnSync(
+        process.execPath,
+        [cli, ...args, "--json", "--max-line-bytes", limit],
+        {
+          cwd: dir,
+          input: args.includes("-") ? input : "",
+          encoding: "utf8",
+        },
+      );
+      assert.equal(child.status, 0, child.stderr);
+      assert.equal(JSON.parse(child.stdout).version, 2);
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("incremental CLI separates provisional scopes from a missing or corrupt final seal", async () => {
   const dir = await mkdtemp(join(tmpdir(), "laqu-scope-"));
   try {

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { defaultMaxEventLineBytes } from "./event-decoder.js";
 import { recordingArgs } from "./cli-options.js";
 import { usesNativeBaseline } from "./native-baseline-cli.js";
 import { runBaselineCommand } from "./baseline-cli.js";
@@ -35,7 +36,12 @@ try {
     !options.includes("--help") &&
     !options.includes("-h")
   ) {
-    const { rest, literalCount } = recordingArgs(args, true);
+    const { rest, literalCount, option } = recordingArgs(args, true);
+    const requested = Number(option("--max-line-bytes"));
+    const probeBytes =
+      Number.isSafeInteger(requested) && requested > defaultMaxEventLineBytes
+        ? requested
+        : defaultMaxEventLineBytes;
     const path = rest[0];
     if (
       (path === "-" || (!path && args[0] === "inspect")) &&
@@ -43,11 +49,11 @@ try {
       !options.includes("--v2")
     ) {
       controller.signal.addEventListener("abort", stopInput, { once: true });
-      const peek = await peekStdin(process.stdin, controller.signal);
+      const peek = await peekStdin(process.stdin, controller.signal, probeBytes);
       stdin = peek.stdin;
       native = peek.native;
     } else if (path && (!path.startsWith("-") || literalCount === rest.length))
-      native = await nativeFile(path);
+      native = await nativeFile(path, probeBytes);
   }
   switch (args[0]) {
     case "compare":
