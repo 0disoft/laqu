@@ -1,4 +1,4 @@
-import { deepStrictEqual, ok, strictEqual, throws } from "node:assert";
+import { deepStrictEqual, ok, rejects, strictEqual, throws } from "node:assert";
 import { EventEmitter } from "node:events";
 import test from "node:test";
 
@@ -7,6 +7,7 @@ import { taskEvent } from "../src/events.js";
 import { AnsiLiveRenderer, PlainLogRenderer } from "../src/renderer.js";
 import { setCompletedProgress } from "../src/progress.js";
 import { TaskStore, type TaskSnapshot } from "../src/task-store.js";
+import { createTestRecording } from "../src/testing-entry.js";
 import { compileTheme } from "../src/theme.js";
 import { formatDuration, ProgressTiming, timingColumns, timingValue } from "../src/timing.js";
 import { displayWidth } from "../src/width.js";
@@ -32,6 +33,25 @@ function fixture() {
     },
   };
 }
+
+test("cancelled task timing stays frozen when scoped cleanup rethrows the abort reason", async () => {
+  const t = createTestRecording({ timing: true });
+  const controller = new AbortController();
+  const reason = new Error("stop");
+  const result = t.runtime.task("copy", { signal: controller.signal, total: 10 }, (task) => {
+    t.clock.advance(1000);
+    task.advance(5);
+    controller.abort(reason);
+    t.clock.advance(5000);
+    throw reason;
+  });
+  await rejects(result, (error) => error === reason);
+  await t.close();
+  const finished = t.events().filter((event) => event.type === "task.finished");
+  strictEqual(finished.length, 1);
+  strictEqual(finished[0]?.task.status, "cancelled");
+  deepStrictEqual(finished[0]?.task.timing, { elapsedMs: 1000, ratePerSecond: 5 });
+});
 
 test("timing measures rate and ETA from monotonic samples and freezes on completion", () => {
   const f = fixture();

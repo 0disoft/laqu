@@ -32,6 +32,7 @@ export class ProgressTiming {
   }
 
   update(progress: ProgressState, terminal: boolean): void {
+    if (this.#endedAt !== undefined) return;
     const now = this.now();
     const current = count(progress);
     const previous = count(this.#progress);
