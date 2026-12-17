@@ -5,6 +5,26 @@ Notable user-facing changes to `@0disoft/laqu` are recorded here. The project fo
 
 ## [Unreleased]
 
+## [3.38.0] - 2026-12-17
+
+### Upgrading from 2.18.0
+
+**Breaking change.** The root package and `/events` now use lifecycle events
+(`laqu.event` v2) for machine output. Use `@0disoft/laqu/compat/v1` for snapshot
+consumers. Give recorded workflows a `recordingKey`, unique step IDs and distinct
+`invocationKey` values for repeated runs.
+
+Keep original recordings and policies, run `laqu migrate check DIR`, and rebuild
+timing baselines from original runs. To roll back, reinstall `@0disoft/laqu@2.18.0`
+and restore the originals. See the [migration guide](https://github.com/0disoft/laqu/blob/v3.38.0/docs/library/v3.md).
+
+### Comparison and analysis fixes
+
+- Keep skipped attempt checks indeterminate in policy diffs and reject missing workflow path segments.
+- Respect inclusive execution, MAD and concurrency thresholds. Preserve simultaneous finishes when simulating step reductions.
+
+### Included milestones
+
 - 3.38.0 Diagnose scoped CI regressions in a single report.
 
 - 3.37.0 Compare concurrency choices and step speedups.
