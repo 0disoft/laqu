@@ -11,6 +11,7 @@ import {
   mergeTimingBaselines,
   validateRecordingTimingBaseline,
   mergeRecordings,
+  mergeRecordingStreams,
   compareRecordings,
   workflowProfiles,
 } from "../src/events-entry.js";
@@ -519,4 +520,36 @@ test("task creation requires an active parent and matching depth before trace ex
     parentSpan = findTask(parent.id);
   assert.ok(childSpan && parentSpan);
   assert.equal(childSpan.parentSpanId, parentSpan.spanId);
+});
+
+test("merged runs without inner events retain synthetic trace timing", async () => {
+  const producers = ["a", "b"];
+  const inputs = await Promise.all(
+    producers.map(async (producerId) => {
+      const t = createTestRecording({ recordingManifest: { runId: "ci", producerId, producers } });
+      t.clock.advance(producerId === "a" ? 10 : 20);
+      await t.close();
+      const events = t.events();
+      const [original] = await trace(events);
+      assert.ok(original);
+      assert.equal(
+        original.attributes.some((a) => a.key === "laqu.timeline"),
+        false,
+      );
+      return () => source(events);
+    }),
+  );
+  const merged = await mergeRecordings(inputs);
+  const streamed = [];
+  for await (const event of mergeRecordingStreams(inputs)) streamed.push(event);
+  assert.deepEqual(streamed, merged);
+  assert.equal(merged.length, 2);
+  const spans = await trace(merged);
+  assert.equal(spans.length, 1);
+  const [run] = spans;
+  assert.ok(run);
+  assert.equal(BigInt(run.endTimeUnixNano) - BigInt(run.startTimeUnixNano), 30000000n);
+  assert.deepEqual(run.attributes.find((a) => a.key === "laqu.timeline")?.value, {
+    stringValue: "synthetic",
+  });
 });

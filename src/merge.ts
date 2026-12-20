@@ -104,7 +104,6 @@ async function* merge(
   for (let n = 0; n < ids.length; n++) {
     const index = ready ? ready.take()! : n;
     const part = parts.get(ids[index]!)!;
-    if (n === 0) yield add({ ...part.head, elapsedMs: 0, producers: [producerId], causes: [] });
     const base = occurrence;
     function mapped(id: string) {
       const n = Number(id.slice(5));
@@ -135,6 +134,14 @@ async function* merge(
         case "run.started":
           if (canonical(e) !== canonical(part.head))
             throw new Error("producer changed during merge");
+          if (n === 0) {
+            // Header-only runs have no inner event to mark their synthetic timeline.
+            const onlyRunEvents = ids.every((id) => parts.get(id)?.count === 2);
+            yield add(
+              { ...part.head, elapsedMs: 0, producers: [producerId], causes: [] },
+              onlyRunEvents ? origin : undefined,
+            );
+          }
           break;
         case "run.finished":
           for (const k of Object.keys(totals) as (keyof typeof totals)[]) totals[k] += e.tasks[k];
