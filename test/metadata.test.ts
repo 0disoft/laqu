@@ -644,3 +644,60 @@ test("steps without attempts can accumulate queue time but not execution or retr
   assert.ok(checked);
   assert.equal(verifier.integrity, "verified");
 });
+
+test("retry waits require a failure, including when cancelled during the first delay", async () => {
+  const t = createTestRecording();
+  await t.runtime.workflow(
+    [
+      {
+        id: "build",
+        title: "build",
+        task() {
+          t.clock.advance(10);
+        },
+      },
+    ],
+    { recordingKey: "ci" },
+  );
+  await t.close();
+  const changed = t.events().map((event): JournalEvent => {
+    if (event.type !== "task.finished" || !event.task.workflowStepMetrics) return event;
+    return {
+      ...event,
+      task: {
+        ...event.task,
+        workflowStepMetrics: { ...event.task.workflowStepMetrics, retryWaitMs: 100 },
+      },
+    };
+  });
+  assert.throws(() => reseal(changed), /retry wait without a failed attempt/);
+
+  const retry = createTestRecording();
+  const controller = new AbortController();
+  const run = retry.runtime.workflow(
+    [
+      {
+        id: "build",
+        title: "build",
+        retry: 1,
+        retryDelayMs() {
+          queueMicrotask(() => {
+            retry.clock.advance(25);
+            controller.abort(new Error("stop"));
+          });
+          return 4000;
+        },
+        task() {
+          throw new Error("retry");
+        },
+      },
+    ],
+    { recordingKey: "ci", signal: controller.signal },
+  );
+  await assert.rejects(run, /stop/);
+  await retry.close();
+  const [profile] = await workflowProfiles(source(retry.events()));
+  const step = profile?.steps[0];
+  assert.equal(step?.attempts, 1);
+  assert.equal(step?.retryWaitMs, 25);
+});

@@ -242,6 +242,8 @@ export class Verifier {
                   metrics.executionMs === 0 && metrics.retryWaitMs === 0,
                   "execution or retry time without an attempt",
                 );
+              if (state.attempt === 1 && state.phase !== "failed")
+                check(metrics.retryWaitMs === 0, "retry wait without a failed attempt");
               if (task.status === "skipped")
                 check(state.attempt === 0, "skipped step cannot have attempts");
               if (task.status === "succeeded")
