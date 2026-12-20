@@ -34,13 +34,23 @@ export class Verifier {
     {
       task: TaskData;
       attempt: number;
-      phase: "idle" | "running" | Extract<JournalEvent, { type: "attempt.finished" }>["outcome"];
+      phase:
+        | "idle"
+        | "blocked"
+        | "running"
+        | Extract<JournalEvent, { type: "attempt.finished" }>["outcome"];
     }
   >();
   readonly plans = new Map<number, Plan>();
   private declarations = new Set<string>();
   // Pending steps retain prerequisites, running steps hold null, finished steps are removed.
-  private remaining = new Map<number, Map<string, readonly string[] | null>>();
+  private progress = new Map<
+    number,
+    {
+      remaining: Map<string, readonly string[] | null>;
+      unsuccessful: Set<string>;
+    }
+  >();
   seal(record: JournalEvent) {
     sealScope(this.hash, record);
   }
@@ -148,7 +158,7 @@ export class Verifier {
           check(!this.declarations.has(id), "duplicate invocation");
           this.declarations.add(id);
           this.plans.set(e.sequence, plan);
-          if (remaining.size) this.remaining.set(e.sequence, remaining);
+          if (remaining.size) this.progress.set(e.sequence, { remaining, unsuccessful: new Set() });
           break;
         }
         case "task.started": {
@@ -161,23 +171,36 @@ export class Verifier {
             "invalid task creation",
           );
           const step = e.task.workflowStep;
+          let blocked = false;
           if (step || e.planSequence !== undefined) {
             check(step && e.planSequence !== undefined && step.planSequence === e.planSequence);
             const plan = this.plans.get(e.planSequence);
-            const remaining = this.remaining.get(e.planSequence);
+            const progress = this.progress.get(e.planSequence);
+            const remaining = progress?.remaining;
             const dependencies = remaining?.get(step.stepId);
             check(
               plan &&
                 plan.workflowKey === step.workflowKey &&
+                progress &&
                 remaining &&
                 dependencies &&
                 (step.blockedBy === undefined || dependencies.includes(step.blockedBy)),
               "undeclared or repeated step",
             );
             check(!dependencies.some((id) => remaining.has(id)), "unfinished step dependency");
+            const blocker = dependencies.find((id) => progress.unsuccessful.has(id));
+            check(
+              step.blockedBy === undefined || step.blockedBy === blocker,
+              "incorrect blocking dependency",
+            );
+            blocked = blocker !== undefined;
             remaining.set(step.stepId, null);
           }
-          this.active.set(e.task.id, { task: structuredClone(e.task), attempt: 0, phase: "idle" });
+          this.active.set(e.task.id, {
+            task: structuredClone(e.task),
+            attempt: 0,
+            phase: blocked ? "blocked" : "idle",
+          });
           this.counts.total++;
           this.counts.running++;
           break;
@@ -225,9 +248,10 @@ export class Verifier {
           if (e.type === "task.finished") {
             const step = state.task.workflowStep;
             if (step?.planSequence !== undefined) {
-              const remaining = this.remaining.get(step.planSequence);
-              remaining?.delete(step.stepId);
-              if (remaining?.size === 0) this.remaining.delete(step.planSequence);
+              const progress = this.progress.get(step.planSequence);
+              progress?.remaining.delete(step.stepId);
+              if (progress?.remaining.size === 0) this.progress.delete(step.planSequence);
+              else if (task.status !== "succeeded") progress?.unsuccessful.add(step.stepId);
             }
             this.active.delete(id);
             this.counts.running--;
@@ -240,6 +264,7 @@ export class Verifier {
           const state = this.active.get(e.id);
           check(state?.task.workflowStep && Number.isSafeInteger(e.attempt));
           if (e.type === "attempt.started") {
+            check(state.phase !== "blocked", "blocked step cannot start an attempt");
             check(
               (state.phase === "idle" || state.phase === "failed") &&
                 e.attempt === state.attempt + 1,

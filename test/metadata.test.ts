@@ -424,3 +424,51 @@ test("verification rejects a skipped workflow step with recorded attempts", asyn
   assert.ok(checked);
   assert.equal(verifier.integrity, "verified");
 });
+
+test("verification enforces prerequisite outcomes and the declared blocker", async () => {
+  for (const status of ["failed", "skipped", "succeeded"]) {
+    const t = createTestRecording();
+    await t.runtime.workflow(
+      [
+        {
+          id: "a",
+          title: "A",
+          skip: status === "skipped",
+          task() {
+            if (status === "failed") throw new Error("fail");
+          },
+        },
+        { id: "b", title: "B", skip: status === "succeeded", task() {} },
+      ],
+      { recordingKey: "ci", exitOnError: false, concurrency: 1 },
+    );
+    await t.close();
+    const events = t.events();
+    reseal(events);
+    const changed = events.map((event): JournalEvent => {
+      if (event.type === "workflow.declared")
+        return {
+          ...event,
+          steps: event.steps.map((step) =>
+            step.id === "b" ? { ...step, dependsOn: ["a"] } : step,
+          ),
+        };
+      if (
+        status === "succeeded" &&
+        event.type === "task.started" &&
+        event.task.workflowStep?.stepId === "b"
+      )
+        return {
+          ...event,
+          task: { ...event.task, workflowStep: { ...event.task.workflowStep, blockedBy: "a" } },
+        };
+      return event;
+    });
+    assert.throws(
+      () => reseal(changed),
+      status === "succeeded"
+        ? /incorrect blocking dependency/
+        : /blocked step cannot start an attempt/,
+    );
+  }
+});
