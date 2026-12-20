@@ -5,6 +5,17 @@ Notable user-facing changes to `@0disoft/laqu` are recorded here. The project fo
 
 ## [Unreleased]
 
+## [3.38.1] - 2026-12-20
+
+- Balanced recording now handles exact decimal progress thresholds in both directions.
+  Updates that emit no event leave the recording interval unchanged.
+- Bounded replay stops at the requested index page, even when the next page is unreadable.
+- Recording verification checks parent and child relationships, workflow dependencies,
+  attempt outcomes and elapsed execution and retry times. Timing baselines reject
+  contradictory retry histories. Previously accepted inconsistent inputs may now fail validation.
+- Merging preserves task references in updates and marks synthetic trace timing even
+  when producers only emitted run start and finish events.
+
 ## [3.38.0] - 2026-12-17
 
 ### Upgrading from 2.18.0
