@@ -105,10 +105,10 @@ export function summarize(profile: string, rows: Sample[], window?: number) {
           !Number.isSafeInteger(e.attempts) ||
           e.attempts < 1 ||
           !Number.isSafeInteger(e.failedAttempts) ||
-          e.failedAttempts < 0 ||
+          e.failedAttempts < e.attempts - 1 ||
           e.failedAttempts > e.attempts ||
           (e.succeeded && e.failedAttempts === e.attempts) ||
-          (e.failedAttempts === 0 && e.failedAttemptTimeMs !== 0) ||
+          (e.failedAttempts === 0 && (e.failedAttemptTimeMs !== 0 || e.retryWaitMs !== 0)) ||
           typeof e.succeeded !== "boolean" ||
           e.recovered !== (e.succeeded && e.attempts > 1) ||
           ![e.failedAttemptTimeMs, e.retryWaitMs].every((n) => Number.isFinite(n) && n >= 0) ||

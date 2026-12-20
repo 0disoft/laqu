@@ -701,3 +701,35 @@ test("retry waits require a failure, including when cancelled during the first d
   assert.equal(step?.attempts, 1);
   assert.equal(step?.retryWaitMs, 25);
 });
+
+test("baseline retry counts require a failure for each subsequent attempt", async () => {
+  const t = createTestRecording();
+  await t.runtime.workflow(
+    [
+      {
+        id: "build",
+        title: "build",
+        retry: 2,
+        task({ attempt }) {
+          if (attempt < 3) throw new Error("retry");
+        },
+      },
+    ],
+    { recordingKey: "ci" },
+  );
+  await t.close();
+  const base = await createRecordingTimingBaseline([source(t.events())], { profile: "ci" });
+  const row = base.samples[0];
+  const retry = row?.retryEvidence?.[0];
+  assert.ok(row && retry);
+  assert.equal(retry.failedAttempts, 2);
+  assert.equal(baselineStability(base).steps[0]?.recovered, 1);
+  for (const patch of [
+    { attempts: 2, failedAttempts: 0 },
+    { attempts: 3, failedAttempts: 1 },
+    { attempts: 1, failedAttempts: 0, recovered: false, retryWaitMs: 100 },
+  ]) {
+    const changed = { ...base, samples: [{ ...row, retryEvidence: [{ ...retry, ...patch }] }] };
+    assert.throws(() => baselineStability(changed), /invalid retry evidence/);
+  }
+});
