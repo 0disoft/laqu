@@ -350,8 +350,8 @@ export class Journal {
         )
           changes[k] = after;
       }
-      if (removed.length || Object.keys(changes).length)
-        this.emit({ type: "task.updated", id, changes, removed });
+      if (!removed.length && !Object.keys(changes).length) return;
+      this.emit({ type: "task.updated", id, changes, removed });
     }
     this.active.set(id, task);
     if (this.policy.detail === "balanced") this.last.set(id, this.now());

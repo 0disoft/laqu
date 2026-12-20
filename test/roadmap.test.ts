@@ -840,3 +840,26 @@ test("balanced recording keeps each one-percent change in both directions", asyn
     assert.deepEqual(updates, expected);
   }
 });
+
+test("balanced recording keeps the last emission time across unchanged updates", async () => {
+  for (const repeat of ["progress", "message"]) {
+    const t = createTestRecording({ recording: { detail: "balanced" } });
+    const task = t.runtime.createTask("copy", { total: 1000 });
+    task.setMessage("start");
+    t.clock.advance(100);
+    if (repeat === "progress") task.setCompleted(0);
+    else task.setMessage("start");
+    t.clock.advance(1);
+    task.setCompleted(1);
+    task.succeed();
+    await t.close();
+    const updates = t.events().filter((e) => e.type === "task.updated");
+    assert.deepEqual(
+      updates.map((e) => e.elapsedMs),
+      [0, 101],
+    );
+    const progress = updates[1]?.changes.ownProgress;
+    assert.ok(progress?.kind === "determinate");
+    assert.equal(progress.ratio, 0.001);
+  }
+});
