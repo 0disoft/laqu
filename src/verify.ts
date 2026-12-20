@@ -206,6 +206,8 @@ export class Verifier {
             }
             if (task.workflowStep) {
               check(task.workflowStepMetrics?.attempts === state.attempt, "attempt count mismatch");
+              if (task.status === "skipped")
+                check(state.attempt === 0, "skipped step cannot have attempts");
               if (task.status === "succeeded")
                 check(
                   state.phase === "succeeded",

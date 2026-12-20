@@ -391,3 +391,36 @@ test("verification waits for prerequisites to finish before a dependent starts",
   }
   assert.fail("missing prerequisite finish");
 });
+
+test("verification rejects a skipped workflow step with recorded attempts", async () => {
+  const t = createTestRecording();
+  await t.runtime.workflow(
+    [
+      { id: "cached", title: "Cached", skip: true, task() {} },
+      {
+        id: "build",
+        title: "Build",
+        task() {
+          t.clock.advance(4);
+        },
+      },
+    ],
+    { recordingKey: "ci" },
+  );
+  await t.close();
+  const events = t.events();
+  reseal(events);
+  const verifier = new RecordingVerifier();
+  let checked = false;
+  for (const event of events) {
+    if (event.type === "task.finished" && event.task.workflowStep?.stepId === "build") {
+      const changed: JournalEvent = { ...event, task: { ...event.task, status: "skipped" } };
+      verifier.seal(changed);
+      assert.throws(() => verifier.apply(changed), /skipped step cannot have attempts/);
+      checked = true;
+    }
+    verifier.apply(event);
+  }
+  assert.ok(checked);
+  assert.equal(verifier.integrity, "verified");
+});
