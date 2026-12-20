@@ -553,3 +553,50 @@ test("merged runs without inner events retain synthetic trace timing", async () 
     stringValue: "synthetic",
   });
 });
+
+test("merge remaps identity fields repeated in verified task updates", async () => {
+  const producers = ["a", "b"];
+  async function producer(producerId: string) {
+    const t = createTestRecording({ recordingManifest: { runId: "ci", producerId, producers } });
+    await t.runtime.workflow(
+      [
+        {
+          id: "build",
+          title: "build",
+          task({ task }) {
+            task.setMessage("processing");
+          },
+        },
+      ],
+      { recordingKey: "ci" },
+    );
+    await t.close();
+    return t.events();
+  }
+  const a = await producer("a"),
+    b = await producer("b");
+  const start = b.find((e) => e.type === "task.started" && e.task.workflowStep);
+  assert.ok(start?.type === "task.started");
+  const { id, parentId, workflowStep } = start.task;
+  assert.ok(parentId && workflowStep);
+  const update = b.find((e) => e.type === "task.updated" && e.id === id);
+  assert.ok(update?.type === "task.updated");
+  update.changes = { ...update.changes, id, parentId, workflowStep };
+  reseal(b);
+  const inputs = [() => source(a), () => source(b)];
+  const merged = await mergeRecordings(inputs);
+  const streamed = [];
+  for await (const e of mergeRecordingStreams(inputs)) streamed.push(e);
+  assert.deepEqual(streamed, merged);
+  const step = merged.find(
+    (e) => e.origin?.producerId === "b" && e.type === "task.started" && e.task.workflowStep,
+  );
+  assert.ok(step?.type === "task.started");
+  assert.notEqual(step.task.id, id);
+  const delta = merged.find((e) => e.type === "task.updated" && e.id === step.task.id);
+  assert.ok(delta?.type === "task.updated");
+  assert.equal(delta.changes.id, step.task.id);
+  assert.equal(delta.changes.parentId, step.task.parentId);
+  assert.deepEqual(delta.changes.workflowStep, step.task.workflowStep);
+  assert.equal(delta.changes.message, "processing");
+});

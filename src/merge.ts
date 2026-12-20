@@ -112,9 +112,8 @@ async function* merge(
       return "task-" + (base + n);
     }
     const plans = new Map<number, number>();
-    const task = (t: TaskData): TaskData => ({
-      ...t,
-      id: mapped(t.id),
+    const references = (t: Partial<TaskData>) => ({
+      ...(t.id && { id: mapped(t.id) }),
       ...(t.parentId && { parentId: mapped(t.parentId) }),
       ...(t.workflowStep && {
         workflowStep: { ...t.workflowStep, planSequence: plans.get(t.workflowStep.planSequence!)! },
@@ -156,7 +155,7 @@ async function* merge(
           yield add(
             {
               ...e,
-              task: task(e.task),
+              task: { ...e.task, ...references(e.task) },
               occurrenceId: occurrence,
               ...(e.planSequence && { planSequence: plans.get(e.planSequence)! }),
             },
@@ -164,9 +163,17 @@ async function* merge(
           );
           break;
         case "task.finished":
-          yield add({ ...e, task: task(e.task) }, origin);
+          yield add({ ...e, task: { ...e.task, ...references(e.task) } }, origin);
           break;
-        case "task.updated":
+        case "task.updated": {
+          const changes = { ...e.changes };
+          for (const field of e.removed) Reflect.deleteProperty(changes, field);
+          yield add(
+            { ...e, id: mapped(e.id), changes: { ...changes, ...references(changes) } },
+            origin,
+          );
+          break;
+        }
         case "attempt.started":
         case "attempt.finished":
           yield add({ ...e, id: mapped(e.id) }, origin);
