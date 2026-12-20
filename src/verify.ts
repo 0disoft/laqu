@@ -170,6 +170,13 @@ export class Verifier {
               e.task.status === "running",
             "invalid task creation",
           );
+          const { parentId, depth } = e.task;
+          if (parentId === undefined) check(depth === 0, "invalid root task depth");
+          else {
+            const parent = this.active.get(parentId);
+            check(parent, "inactive task parent");
+            check(depth === parent.task.depth + 1, "invalid child task depth");
+          }
           const step = e.task.workflowStep;
           let blocked = false;
           if (step || e.planSequence !== undefined) {

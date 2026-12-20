@@ -472,3 +472,51 @@ test("verification enforces prerequisite outcomes and the declared blocker", asy
     );
   }
 });
+
+test("task creation requires an active parent and matching depth before trace export", async () => {
+  const t = createTestRecording();
+  const parent = t.runtime.createTask("parent");
+  const child = parent.child("child");
+  child.succeed();
+  parent.succeed();
+  const next = t.runtime.createTask("next");
+  next.succeed();
+  await t.close();
+  const events = t.events();
+  const verifier = new RecordingVerifier();
+  for (const event of events) {
+    if (event.type === "task.started") {
+      const reject = (patch: { parentId?: string; depth?: number }, reason: RegExp) => {
+        assert.throws(
+          () => verifier.apply({ ...event, task: { ...event.task, ...patch } }),
+          reason,
+        );
+      };
+      if (event.task.id === parent.id) reject({ depth: 1 }, /invalid root task depth/);
+      if (event.task.id === child.id) {
+        reject({ parentId: child.id }, /inactive task parent/);
+        reject({ parentId: "task-99" }, /inactive task parent/);
+        reject({ depth: 2 }, /invalid child task depth/);
+      }
+      if (event.task.id === next.id)
+        reject({ parentId: parent.id, depth: 1 }, /inactive task parent/);
+    }
+    verifier.apply(event);
+  }
+  assert.equal(verifier.integrity, "verified");
+  const invalid = events.map((event): JournalEvent =>
+    event.type === "task.started" && event.task.id === child.id
+      ? { ...event, task: { ...event.task, parentId: child.id } }
+      : event,
+  );
+  await assert.rejects(trace(invalid), /inactive task parent/);
+  const spans = await trace(events);
+  const findTask = (id: string) =>
+    spans.find((span) =>
+      span.attributes.some((a) => a.key === "laqu.task.id" && a.value.stringValue === id),
+    );
+  const childSpan = findTask(child.id),
+    parentSpan = findTask(parent.id);
+  assert.ok(childSpan && parentSpan);
+  assert.equal(childSpan.parentSpanId, parentSpan.spanId);
+});
