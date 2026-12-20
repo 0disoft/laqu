@@ -127,8 +127,9 @@ export function recordingOptions(options: RecordingOptions) {
 }
 function meetsRatioChange(a: number, b: number, minimum: number) {
   const delta = Math.abs(a - b);
-  if (delta >= minimum) return true;
-  if (delta === 0 || minimum - delta > Number.EPSILON * Math.max(a, b, minimum)) return false;
+  if (minimum === 0) return true;
+  if (delta === 0) return false;
+  if (Math.abs(delta - minimum) > Number.EPSILON * Math.max(a, b, minimum)) return delta > minimum;
 
   // At a rounding boundary compare the decimal values written to the journal.
   // For example, 0.03 - 0.02 is slightly below 0.01 in binary.

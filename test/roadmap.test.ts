@@ -863,3 +863,22 @@ test("balanced recording keeps the last emission time across unchanged updates",
     assert.equal(progress.ratio, 0.001);
   }
 });
+
+test("balanced recording skips subthreshold changes rounded up to the limit", async () => {
+  const t = createTestRecording({ recording: { detail: "balanced", minRatioChange: 0.5 } });
+  const task = t.runtime.createTask("copy");
+  task.setRatio(1e-17);
+  task.setRatio(0.5);
+  task.setRatio(0.51);
+  task.succeed();
+  await t.close();
+  const ratios = t
+    .events()
+    .filter((e) => e.type === "task.updated")
+    .map((e) => {
+      const progress = e.changes.ownProgress;
+      assert.ok(progress?.kind === "ratio");
+      return progress.ratio;
+    });
+  assert.deepEqual(ratios, [1e-17, 0.51]);
+});
