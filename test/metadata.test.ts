@@ -347,3 +347,47 @@ test("verification requires failure before retry and success before step success
     }
   }
 });
+
+test("verification waits for prerequisites to finish before a dependent starts", async () => {
+  const t = createTestRecording();
+  await t.runtime.workflow(
+    [
+      { id: "a", title: "A", task() {} },
+      { id: "b", title: "B", task() {} },
+    ],
+    { recordingKey: "ci", concurrency: 1 },
+  );
+  await t.close();
+  const events = t.events();
+  function withDependency(dependent: string, prerequisite: string) {
+    return events.map((event) =>
+      event.type === "workflow.declared"
+        ? {
+            ...event,
+            steps: event.steps.map((step) =>
+              step.id === dependent ? { ...step, dependsOn: [prerequisite] } : step,
+            ),
+          }
+        : event,
+    );
+  }
+  assert.throws(() => reseal(withDependency("a", "b")), /unfinished step dependency/);
+  const ordered = withDependency("b", "a");
+  reseal(ordered);
+  const verifier = new RecordingVerifier();
+  for (const event of ordered) {
+    if (event.type === "task.finished" && event.task.workflowStep?.stepId === "a") {
+      const next = ordered.find(
+        (e) => e.type === "task.started" && e.task.workflowStep?.stepId === "b",
+      );
+      assert.ok(next);
+      assert.throws(
+        () => verifier.apply({ ...next, sequence: event.sequence }),
+        /unfinished step dependency/,
+      );
+      return;
+    }
+    verifier.apply(event);
+  }
+  assert.fail("missing prerequisite finish");
+});

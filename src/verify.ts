@@ -39,7 +39,8 @@ export class Verifier {
   >();
   readonly plans = new Map<number, Plan>();
   private declarations = new Set<string>();
-  private remaining = new Map<number, Map<string, readonly string[]>>();
+  // Pending steps retain prerequisites, running steps hold null, finished steps are removed.
+  private remaining = new Map<number, Map<string, readonly string[] | null>>();
   seal(record: JournalEvent) {
     sealScope(this.hash, record);
   }
@@ -135,7 +136,7 @@ export class Verifier {
           key(e.invocationKey);
           check(Array.isArray(e.workflowPath) && Array.isArray(e.steps));
           for (const segment of e.workflowPath) key(segment);
-          const remaining = new Map<string, readonly string[]>();
+          const remaining = new Map<string, readonly string[] | null>();
           const plan = structuredClone(e);
           for (const s of plan.steps) {
             key(s.id);
@@ -164,16 +165,17 @@ export class Verifier {
             check(step && e.planSequence !== undefined && step.planSequence === e.planSequence);
             const plan = this.plans.get(e.planSequence);
             const remaining = this.remaining.get(e.planSequence);
+            const dependencies = remaining?.get(step.stepId);
             check(
               plan &&
                 plan.workflowKey === step.workflowKey &&
                 remaining &&
-                (step.blockedBy === undefined ||
-                  remaining.get(step.stepId)?.includes(step.blockedBy)) &&
-                remaining.delete(step.stepId),
+                dependencies &&
+                (step.blockedBy === undefined || dependencies.includes(step.blockedBy)),
               "undeclared or repeated step",
             );
-            if (!remaining.size) this.remaining.delete(e.planSequence);
+            check(!dependencies.some((id) => remaining.has(id)), "unfinished step dependency");
+            remaining.set(step.stepId, null);
           }
           this.active.set(e.task.id, { task: structuredClone(e.task), attempt: 0, phase: "idle" });
           this.counts.total++;
@@ -219,6 +221,12 @@ export class Verifier {
           if (mode === "native") decodeTask(task, limits, false);
           else projected = decode({ type: "task", task });
           if (e.type === "task.finished") {
+            const step = state.task.workflowStep;
+            if (step?.planSequence !== undefined) {
+              const remaining = this.remaining.get(step.planSequence);
+              remaining?.delete(step.stepId);
+              if (remaining?.size === 0) this.remaining.delete(step.planSequence);
+            }
             this.active.delete(id);
             this.counts.running--;
             this.counts[task.status]++;
