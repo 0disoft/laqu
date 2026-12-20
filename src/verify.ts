@@ -235,7 +235,13 @@ export class Verifier {
               check(copy.scopeDigest === e.scopeDigest, "scope digest mismatch");
             }
             if (task.workflowStep) {
-              check(task.workflowStepMetrics?.attempts === state.attempt, "attempt count mismatch");
+              const metrics = task.workflowStepMetrics;
+              check(metrics?.attempts === state.attempt, "attempt count mismatch");
+              if (state.attempt === 0)
+                check(
+                  metrics.executionMs === 0 && metrics.retryWaitMs === 0,
+                  "execution or retry time without an attempt",
+                );
               if (task.status === "skipped")
                 check(state.attempt === 0, "skipped step cannot have attempts");
               if (task.status === "succeeded")

@@ -600,3 +600,47 @@ test("merge remaps identity fields repeated in verified task updates", async () 
   assert.deepEqual(delta.changes.workflowStep, step.task.workflowStep);
   assert.equal(delta.changes.message, "processing");
 });
+
+test("steps without attempts can accumulate queue time but not execution or retry time", async () => {
+  const t = createTestRecording();
+  await t.runtime.workflow(
+    [
+      {
+        id: "build",
+        title: "Build",
+        task() {
+          t.clock.advance(10);
+        },
+      },
+      { id: "cached", title: "Cached", skip: true, task() {} },
+    ],
+    { recordingKey: "ci", concurrency: 1 },
+  );
+  await t.close();
+  const events = t.events();
+  const [profile] = await workflowProfiles(source(events));
+  assert.ok(profile?.complete);
+  assert.equal(profile.durationMs, 10);
+  assert.equal(profile.steps.find((step) => step.id === "cached")?.queueWaitMs, 10);
+  const verifier = new RecordingVerifier();
+  let checked = false;
+  for (const event of events) {
+    if (event.type === "task.finished" && event.task.status === "skipped") {
+      const metrics = event.task.workflowStepMetrics;
+      assert.ok(metrics);
+      assert.equal(metrics.attempts, 0);
+      for (const field of ["executionMs", "retryWaitMs"]) {
+        const changed: JournalEvent = {
+          ...event,
+          task: { ...event.task, workflowStepMetrics: { ...metrics, [field]: 100 } },
+        };
+        verifier.seal(changed);
+        assert.throws(() => verifier.apply(changed), /execution or retry time without an attempt/);
+      }
+      checked = true;
+    }
+    verifier.apply(event);
+  }
+  assert.ok(checked);
+  assert.equal(verifier.integrity, "verified");
+});
