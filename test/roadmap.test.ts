@@ -812,3 +812,31 @@ test("report CLI, bounded spooling, index and baseline commands", async () => {
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("balanced recording keeps each one-percent change in both directions", async () => {
+  for (const mode of ["completed", "ratio"]) {
+    const t = createTestRecording({ recording: { detail: "balanced" } });
+    const task = t.runtime.createTask("copy", { total: 100 });
+    const expected: number[] = [];
+    for (let i = 1; i <= 200; i++) {
+      const n = i <= 100 ? i : 200 - i;
+      if (mode === "completed") task.setCompleted(n);
+      else {
+        if (i === 3) task.setRatio(0.029999999999999995);
+        task.setRatio(n / 100);
+      }
+      expected.push(n / 100);
+    }
+    task.succeed();
+    await t.close();
+    const updates = t
+      .events()
+      .filter((e) => e.type === "task.updated")
+      .map((e) => {
+        const p = e.changes.ownProgress;
+        assert.ok(p && "ratio" in p);
+        return p.ratio;
+      });
+    assert.deepEqual(updates, expected);
+  }
+});

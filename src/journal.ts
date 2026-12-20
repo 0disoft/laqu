@@ -125,6 +125,26 @@ export function recordingOptions(options: RecordingOptions) {
     throw new Error("invalid recording options");
   return { detail, minIntervalMs, minRatioChange };
 }
+function meetsRatioChange(a: number, b: number, minimum: number) {
+  const delta = Math.abs(a - b);
+  if (delta >= minimum) return true;
+  if (delta === 0 || minimum - delta > Number.EPSILON * Math.max(a, b, minimum)) return false;
+
+  // At a rounding boundary compare the decimal values written to the journal.
+  // For example, 0.03 - 0.02 is slightly below 0.01 in binary.
+  function decimal(value: number) {
+    const [mantissa = "", exponent = "0"] = value.toString().split("e");
+    const [whole = "", fraction = ""] = mantissa.split(".");
+    return { digits: BigInt(whole + fraction), power: Number(exponent) - fraction.length };
+  }
+  const high = decimal(Math.max(a, b)),
+    low = decimal(Math.min(a, b)),
+    limit = decimal(minimum);
+  const base = Math.min(high.power, low.power, limit.power);
+  const scaled = (part: ReturnType<typeof decimal>) =>
+    part.digits * 10n ** BigInt(part.power - base);
+  return scaled(high) - scaled(low) >= scaled(limit);
+}
 export class Journal {
   private readonly policy: ReturnType<typeof recordingOptions>;
   private readonly last = new Map<string, number>();
@@ -146,7 +166,7 @@ export class Journal {
       this.now() - (this.last.get(id) ?? this.start) >= this.policy.minIntervalMs ||
       ("ratio" in old &&
         "ratio" in p &&
-        Math.abs(old.ratio - p.ratio) >= this.policy.minRatioChange)
+        meetsRatioChange(old.ratio, p.ratio, this.policy.minRatioChange))
     );
   }
   private hash = createHash("sha256");
