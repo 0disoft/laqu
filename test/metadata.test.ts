@@ -313,3 +313,37 @@ test("baseline inspection and stability reject contradictory retry evidence", as
   delete legacy.retryEvidence;
   assert.equal(baselineStability({ ...base, samples: [legacy] }).unknownSamples, 1);
 });
+
+test("verification requires failure before retry and success before step success", async () => {
+  for (const retry of [0, 1]) {
+    const t = createTestRecording();
+    await t.runtime.workflow(
+      [
+        {
+          id: "build",
+          title: "build",
+          retry,
+          task({ attempt }) {
+            t.clock.advance(4);
+            if (retry && attempt === 1) throw new Error("retry");
+          },
+        },
+      ],
+      { recordingKey: "ci" },
+    );
+    await t.close();
+    const original = t.events();
+    reseal(original);
+    for (const outcome of ["failed", "succeeded", "cancelled"] as const) {
+      const events = structuredClone(original);
+      const first = events.find((e) => e.type === "attempt.finished");
+      assert.ok(first);
+      if (first.outcome === outcome) continue;
+      first.outcome = outcome;
+      assert.throws(
+        () => reseal(events),
+        retry ? /invalid event lifecycle/ : /successful final attempt/,
+      );
+    }
+  }
+});

@@ -29,7 +29,14 @@ function check(value: unknown, reason = "invalid event lifecycle"): asserts valu
 export class Verifier {
   private hash = createHash("sha256");
   private counts = { total: 0, running: 0, failed: 0, succeeded: 0, skipped: 0, cancelled: 0 };
-  private active = new Map<string, { task: TaskData; attempt: number; busy: boolean }>();
+  private active = new Map<
+    string,
+    {
+      task: TaskData;
+      attempt: number;
+      phase: "idle" | "running" | Extract<JournalEvent, { type: "attempt.finished" }>["outcome"];
+    }
+  >();
   readonly plans = new Map<number, Plan>();
   private declarations = new Set<string>();
   private remaining = new Map<number, Map<string, readonly string[]>>();
@@ -168,7 +175,7 @@ export class Verifier {
             );
             if (!remaining.size) this.remaining.delete(e.planSequence);
           }
-          this.active.set(e.task.id, { task: structuredClone(e.task), attempt: 0, busy: false });
+          this.active.set(e.task.id, { task: structuredClone(e.task), attempt: 0, phase: "idle" });
           this.counts.total++;
           this.counts.running++;
           break;
@@ -188,15 +195,21 @@ export class Verifier {
             }
             check(task.status === "running");
           } else {
-            check(!state.busy && isTerminalStatus(task.status));
+            check(state.phase !== "running" && isTerminalStatus(task.status));
             if (e.scopeDigest !== undefined) {
               const copy = { ...e };
               delete copy.scopeDigest;
               sealScope(this.hash, copy);
               check(copy.scopeDigest === e.scopeDigest, "scope digest mismatch");
             }
-            if (task.workflowStep)
+            if (task.workflowStep) {
               check(task.workflowStepMetrics?.attempts === state.attempt, "attempt count mismatch");
+              if (task.status === "succeeded")
+                check(
+                  state.phase === "succeeded",
+                  "successful step requires a successful final attempt",
+                );
+            }
           }
           for (const k of ["id", "parentId", "depth", "title", "workflowStep"] as const)
             check(
@@ -217,16 +230,19 @@ export class Verifier {
           const state = this.active.get(e.id);
           check(state?.task.workflowStep && Number.isSafeInteger(e.attempt));
           if (e.type === "attempt.started") {
-            check(!state.busy && e.attempt === state.attempt + 1);
+            check(
+              (state.phase === "idle" || state.phase === "failed") &&
+                e.attempt === state.attempt + 1,
+            );
             state.attempt++;
-            state.busy = true;
+            state.phase = "running";
           } else {
             check(
-              state.busy &&
+              state.phase === "running" &&
                 e.attempt === state.attempt &&
                 ["succeeded", "failed", "cancelled"].includes(e.outcome),
             );
-            state.busy = false;
+            state.phase = e.outcome;
           }
           break;
         }
