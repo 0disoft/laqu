@@ -295,12 +295,6 @@ async function* seek(
       hash = createHash("sha256");
     }
     if (target.end !== undefined && e[target.field] > target.end && boundary) return;
-    if (i === points.length && pages?.[pageIndex]) {
-      points.length = 0;
-      points = await loadPage(path!, pages[pageIndex++]!);
-      i = 0;
-      if (info) info.pages++;
-    }
     if (target.end !== undefined && e[target.field] > target.end) continue;
     let payload: object | undefined;
     if (e.type === "task.started") {
@@ -327,6 +321,15 @@ async function* seek(
           viewerEventLimits,
         ),
       );
+    const nextPage = pages?.[pageIndex];
+    if (i === points.length && nextPage) {
+      if (target.end !== undefined && nextPage[target.field] > target.end) return;
+      points.length = 0;
+      points = await loadPage(path!, nextPage);
+      pageIndex++;
+      i = 0;
+      if (info) info.pages++;
+    }
   }
   if (i !== points.length || pageIndex !== (pages?.length ?? 0))
     throw new Error("truncated indexed input");

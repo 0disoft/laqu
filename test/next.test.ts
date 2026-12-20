@@ -107,7 +107,7 @@ test("journal diagnostics count bytes without changing recorded events", async (
   await off.close();
   assert.equal(getOutputStats(off.runtime), undefined);
 });
-import { mkdtemp, writeFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, writeFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { writeIndex, seekInput, type SeekInfo } from "../src/seek.js";
@@ -121,7 +121,7 @@ test("paged seek visits only consumed pages and verifies cross-page ranges", asy
       text = t.stderr.text();
     await writeFile(path, text);
     await writeIndex(path, 1, 1000000);
-    for (const end of [20, 134, 400]) {
+    for (const end of [20, 127, 128, 129, 134, 256, 400]) {
       const target = { field: "sequence" as const, value: 10, end };
       const info: SeekInfo = { format: "", pages: 0, offset: 0, restored: 0, reason: null };
       assert.deepEqual(
@@ -529,5 +529,40 @@ test("single and repeated comparisons require a strict increase beyond fractiona
       api.compareTimingBaselines(timingBaseline, await baseline(ms, 1), policy).status,
       expected,
     );
+  }
+});
+
+test("bounded replay checks only pages intersecting the inclusive range", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "laqu-page-end-"));
+  try {
+    const t = createTestRecording();
+    for (let i = 1; i <= 140; i++) {
+      t.clock.advance(1);
+      t.runtime.log("row" + i);
+    }
+    await t.close();
+    const path = join(dir, "run");
+    const text = t.stderr.text();
+    await writeFile(path, text);
+    await writeIndex(path, 1, 1000000);
+    const index = await readFile(path + ".laqu-index");
+    const offset = index.indexOf('"sequence":129');
+    assert.ok(offset >= 0);
+    index.write('"sequence":139', offset);
+    await writeFile(path + ".laqu-index", index);
+    for (const field of ["sequence", "elapsedMs"] as const) {
+      const end = field === "sequence" ? 128 : 127;
+      const target = { field, value: 10, end };
+      assert.deepEqual(
+        await seekInput(path, source("bad"), target).toArray(),
+        await seekInput(undefined, source(text), target).toArray(),
+      );
+      await assert.rejects(
+        seekInput(path, source("bad"), { ...target, end: end + 1 }).toArray(),
+        /invalid directory page/,
+      );
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
   }
 });
