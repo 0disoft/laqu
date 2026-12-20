@@ -6,6 +6,8 @@ import {
   RecordingVerifier,
   createRecordingTimingBaseline,
   baselineSamples,
+  baselineStability,
+  inspectTimingBaseline,
   mergeTimingBaselines,
   validateRecordingTimingBaseline,
   mergeRecordings,
@@ -262,4 +264,52 @@ test("a sparse workflow path cannot enter a verified recording", async () => {
     verifier.apply(event);
   }
   assert.equal(verifier.integrity, "verified");
+});
+
+test("baseline inspection and stability reject contradictory retry evidence", async () => {
+  const t = createTestRecording();
+  await t.runtime.workflow(
+    [
+      {
+        id: "build",
+        title: "build",
+        task() {
+          t.clock.advance(10);
+        },
+      },
+    ],
+    { recordingKey: "ci" },
+  );
+  await t.close();
+  const base = await createRecordingTimingBaseline([source(t.events())], { profile: "ci" });
+  const row = base.samples[0];
+  const retry = row?.retryEvidence?.[0];
+  assert.ok(row && retry);
+  assert.equal(inspectTimingBaseline(base).steps[0]?.accepted, 1);
+  assert.equal(baselineStability(base).steps[0]?.failed, 0);
+  for (const patch of [
+    { succeeded: false },
+    { failedAttempts: 1 },
+    { failedAttemptTimeMs: 4 },
+    { stepId: "other" },
+  ]) {
+    const excluded = [
+      {
+        workflowKey: "ci",
+        workflowPath: [],
+        invocationKey: "default",
+        stepId: "other",
+        reason: "failed" as const,
+      },
+    ];
+    const changed = {
+      ...base,
+      samples: [{ ...row, excluded, retryEvidence: [{ ...retry, ...patch }] }],
+    };
+    assert.throws(() => inspectTimingBaseline(changed), /retry evidence/);
+    assert.throws(() => baselineStability(changed), /retry evidence/);
+  }
+  const legacy = { ...row };
+  delete legacy.retryEvidence;
+  assert.equal(baselineStability({ ...base, samples: [legacy] }).unknownSamples, 1);
 });

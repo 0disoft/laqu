@@ -107,6 +107,8 @@ export function summarize(profile: string, rows: Sample[], window?: number) {
           !Number.isSafeInteger(e.failedAttempts) ||
           e.failedAttempts < 0 ||
           e.failedAttempts > e.attempts ||
+          (e.succeeded && e.failedAttempts === e.attempts) ||
+          (e.failedAttempts === 0 && e.failedAttemptTimeMs !== 0) ||
           typeof e.succeeded !== "boolean" ||
           e.recovered !== (e.succeeded && e.attempts > 1) ||
           ![e.failedAttemptTimeMs, e.retryWaitMs].every((n) => Number.isFinite(n) && n >= 0) ||
@@ -138,7 +140,7 @@ export function summarize(profile: string, rows: Sample[], window?: number) {
   }
   const selected = [...seen.values()].slice(window === undefined ? 0 : -window);
   for (const row of selected) {
-    const steps = new Set<string>();
+    const successByStep = new Map<string, boolean | undefined>();
     if (row.excluded !== undefined) {
       if (!Array.isArray(row.excluded)) throw new Error("invalid exclusions");
       for (const entry of row.excluded) {
@@ -149,11 +151,11 @@ export function summarize(profile: string, rows: Sample[], window?: number) {
         if (
           !Array.isArray(entry.workflowPath) ||
           !["failed", "notExecuted", "missingMetrics"].includes(entry.reason) ||
-          steps.has(stepKey(entry))
+          successByStep.has(stepKey(entry))
         )
           throw new Error("invalid exclusion");
         for (const segment of entry.workflowPath) key(segment);
-        steps.add(stepKey(entry));
+        successByStep.set(stepKey(entry), entry.reason === "failed" ? false : undefined);
       }
     }
     for (const measurement of row.measurements) {
@@ -165,12 +167,17 @@ export function summarize(profile: string, rows: Sample[], window?: number) {
       if (!Array.isArray(workflowPath)) throw new Error("invalid path");
       for (const segment of workflowPath) key(segment);
       const k = stepKey(measurement);
-      if (steps.has(k) || !Number.isFinite(executionMs) || executionMs < 0)
+      if (successByStep.has(k) || !Number.isFinite(executionMs) || executionMs < 0)
         throw new Error("invalid measurement");
-      steps.add(k);
+      successByStep.set(k, true);
       const values = groups.get(k) ?? [];
       values.push(executionMs);
       groups.set(k, values);
+    }
+    for (const retry of row.retryEvidence ?? []) {
+      const succeeded = successByStep.get(stepKey(retry));
+      if (succeeded !== undefined && succeeded !== retry.succeeded)
+        throw new Error("inconsistent retry evidence");
     }
   }
   const steps = [...groups.keys()].sort().map((k) => {
